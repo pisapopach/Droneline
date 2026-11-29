@@ -22,6 +22,8 @@ export interface TelegramChannelMeta {
 }
 
 export type TelegramIntelEventKind =
+  | 'air_takeoff'
+  | 'air_missile_launch'
   | 'entered'
   | 'tracking'
   | 'climbed'
@@ -44,6 +46,10 @@ export interface TelegramPost {
   count?: number;
   munitionId?: MunitionId;
   carrierAircraftId?: RussianAircraftId;
+  airfieldName?: string;
+  ferryTargetAirfieldName?: string;
+  isFerryFlight?: boolean;
+  isInterceptorPatrol?: boolean;
   targetCity?: string;
   nearCity?: string;
   raionName?: string;
@@ -255,6 +261,89 @@ const CHANNEL_BY_OBLAST = new Map<string, TelegramChannelMeta>(
 
 export function getTelegramChannelByOblast(oblast: string): TelegramChannelMeta | null {
   return CHANNEL_BY_OBLAST.get(oblast) ?? null;
+}
+
+const CHANNEL_ANCHOR_COORDS: Record<string, { lat: number; lng: number }> = {
+  'м. Київ': { lat: 50.45, lng: 30.52 },
+  'Київська область': { lat: 50.25, lng: 30.35 },
+  'Харківська область': { lat: 49.99, lng: 36.23 },
+  'Дніпропетровська область': { lat: 48.46, lng: 35.05 },
+  'Одеська область': { lat: 46.48, lng: 30.72 },
+  'Запорізька область': { lat: 47.84, lng: 35.14 },
+  'Миколаївська область': { lat: 46.97, lng: 32.0 },
+  'Полтавська область': { lat: 49.59, lng: 34.55 },
+  'Сумська область': { lat: 50.91, lng: 34.8 },
+  'Чернігівська область': { lat: 51.5, lng: 31.29 },
+  'Черкаська область': { lat: 49.44, lng: 32.06 },
+  'Житомирська область': { lat: 50.25, lng: 28.66 },
+  'Вінницька область': { lat: 49.23, lng: 28.47 },
+  'Кіровоградська область': { lat: 48.51, lng: 32.26 },
+  'Хмельницька область': { lat: 49.42, lng: 26.99 },
+  'Рівненська область': { lat: 50.62, lng: 26.25 },
+  'Волинська область': { lat: 50.75, lng: 25.32 },
+  'Львівська область': { lat: 49.84, lng: 24.03 },
+  'Тернопільська область': { lat: 49.55, lng: 25.59 },
+  'Івано-Франківська область': { lat: 48.92, lng: 24.71 },
+  'Чернівецька область': { lat: 48.29, lng: 25.94 },
+  'Закарпатська область': { lat: 48.62, lng: 22.3 },
+  'Херсонська область': { lat: 46.64, lng: 32.62 },
+  'Донецька область': { lat: 48.02, lng: 37.8 },
+  'Луганська область': { lat: 48.57, lng: 39.31 },
+  'АР Крим': { lat: 44.95, lng: 34.1 },
+  'м. Севастополь': { lat: 44.61, lng: 33.52 },
+  'Белгородская область': { lat: 50.6, lng: 36.59 },
+  'Курская область': { lat: 51.74, lng: 36.19 },
+  'Брянская область': { lat: 53.25, lng: 34.37 },
+  'Воронежская область': { lat: 51.67, lng: 39.21 },
+  'Ростовская область': { lat: 47.24, lng: 39.72 },
+  'Краснодарский край': { lat: 45.04, lng: 38.98 },
+  'Волгоградская область': { lat: 48.71, lng: 44.51 },
+  'Саратовская область': { lat: 51.53, lng: 46.03 },
+  'Орловская область': { lat: 52.97, lng: 36.06 },
+  'Липецкая область': { lat: 52.61, lng: 39.59 },
+  'Тульская область': { lat: 54.19, lng: 37.62 },
+  'Калужская область': { lat: 54.51, lng: 36.26 },
+  'Рязанская область': { lat: 54.63, lng: 39.74 },
+  'Тамбовская область': { lat: 52.72, lng: 41.45 },
+  'Смоленская область': { lat: 54.78, lng: 32.05 },
+  'Тверская область': { lat: 56.86, lng: 35.91 },
+  'Московская область': { lat: 55.65, lng: 37.6 },
+  'г. Москва': { lat: 55.75, lng: 37.62 },
+  'Ленинградская область': { lat: 59.85, lng: 30.35 },
+  'г. Санкт-Петербург': { lat: 59.93, lng: 30.36 },
+  'Псковская область': { lat: 57.82, lng: 28.33 },
+  'Нижегородская область': { lat: 56.33, lng: 44.01 },
+  'Татарстан': { lat: 55.8, lng: 49.11 },
+  'Самарская область': { lat: 53.2, lng: 50.1 },
+  'Ульяновская область': { lat: 54.31, lng: 48.4 },
+  'Пензенская область': { lat: 53.2, lng: 45.0 },
+  'Ярославская область': { lat: 57.63, lng: 39.87 },
+  'Новгородская область': { lat: 58.52, lng: 31.27 },
+  'Астраханская область': { lat: 46.35, lng: 48.03 },
+  'Ставропольский край': { lat: 45.04, lng: 41.97 },
+  'Республика Северная Осетия-Алания': { lat: 43.02, lng: 44.68 },
+  'Мурманская область': { lat: 68.96, lng: 33.08 },
+  'Калининградская область': { lat: 54.71, lng: 20.45 },
+};
+
+export function findNearestTelegramChannelByCountry(
+  lat: number,
+  lng: number,
+  country: 'UA' | 'RU',
+): TelegramChannelMeta {
+  const pool = country === 'RU' ? RUSSIA_TELEGRAM_CHANNELS : UKRAINE_TELEGRAM_CHANNELS;
+  let best = pool[0];
+  let bestDist = Infinity;
+  for (const ch of pool) {
+    const coords = CHANNEL_ANCHOR_COORDS[ch.oblast];
+    if (!coords) continue;
+    const d = haversineDistanceKm(lat, lng, coords.lat, coords.lng);
+    if (d < bestDist) {
+      bestDist = d;
+      best = ch;
+    }
+  }
+  return best;
 }
 
 export interface SettlementPoint {
@@ -824,6 +913,10 @@ export function buildTelegramMessageText(params: {
   count?: number;
   munitionId?: MunitionId;
   carrierAircraftId?: RussianAircraftId;
+  airfieldName?: string;
+  ferryTargetAirfieldName?: string;
+  isFerryFlight?: boolean;
+  isInterceptorPatrol?: boolean;
   targetCity?: string;
   nearCity?: string;
   transitOblast?: string;
@@ -839,6 +932,7 @@ export function buildTelegramMessageText(params: {
   const count = Math.max(1, params.count ?? 1);
   const isGroup = count > 1;
   const pvoWord = isRu ? 'ПВО' : 'ППО';
+  const enemyTag = isRu ? 'ВСУ' : 'РФ';
 
   if (params.eventKind === 'alert_off') {
     return isRu
@@ -917,15 +1011,63 @@ export function buildTelegramMessageText(params: {
     ? formatOblastTransitAccusative(params.transitOblast)
     : null;
 
+  if (params.eventKind === 'air_takeoff' && params.carrierAircraftId) {
+    const carrier = RUSSIAN_AIRCRAFT_BY_ID[params.carrierAircraftId];
+    const fromPart = params.airfieldName ? ` с аэродрома «${params.airfieldName}»` : '';
+    if (params.isFerryFlight) {
+      const destPart = params.ferryTargetAirfieldName
+        ? ` — перелёт на аэродром «${params.ferryTargetAirfieldName}»`
+        : ' — перелёт на другой аэродром';
+      return `✈️ Зафиксирован взлёт ${isGroup ? `${count}х ` : ''}${carrier.shortName} (${enemyTag})${fromPart}${destPart}.`;
+    }
+    if (params.isInterceptorPatrol) {
+      return `✈️ Вылет ${isGroup ? `${count}х ` : ''}${carrier.shortName} (${enemyTag})${fromPart} — патрулирование ${pvoWord === 'ПВО' ? 'ППО ВСУ' : 'ВКС РФ'}${
+        params.targetCity ? ` в районе ${params.targetCity}` : dirLabel ? ` (курс на ${dirLabel})` : ''
+      }.`;
+    }
+    return `✈️ ВНИМАНИЕ! Вылет ${isGroup ? `${count}х ` : ''}${carrier.shortName} (${enemyTag})${fromPart} — возможны пуски ракет ${mSpec?.shortName ?? ''}${
+      params.targetCity
+        ? ` в направлении ${params.targetCity}`
+        : transitAcc
+          ? ` (курс через ${transitAcc})`
+          : dirLabel
+            ? ` (курс на ${dirLabel})`
+            : ''
+    }!`;
+  }
+
+  if (params.eventKind === 'air_missile_launch' && params.carrierAircraftId && mSpec) {
+    const carrier = RUSSIAN_AIRCRAFT_BY_ID[params.carrierAircraftId];
+    return `🚀 ПУСКИ РАКЕТ (${enemyTag})! Борт ${carrier.shortName} выполнил пуск ${count > 1 ? `${count}× ` : ''}${mSpec.shortName}${
+      params.targetCity
+        ? ` в направлении ${params.targetCity}`
+        : transitAcc
+          ? ` — курс через ${transitAcc}`
+          : dirLabel
+            ? ` — курс на ${dirLabel}`
+            : ''
+    }!`;
+  }
+
   if (params.carrierAircraftId && mSpec) {
     const carrier = RUSSIAN_AIRCRAFT_BY_ID[params.carrierAircraftId];
-    return `✈️ В воздухе ${isGroup ? `${count}х ` : ''}${carrier.shortName} (носитель ${mSpec.shortName})${
+    if (params.isFerryFlight) {
+      return `✈️ ${isGroup ? `${count}х ` : ''}${carrier.shortName} (${enemyTag})${
+        transitAcc ? ` — транзит в ${transitAcc}` : dirLabel ? ` — курс на ${dirLabel}` : ''
+      }, перелёт${params.ferryTargetAirfieldName ? ` на аэродром «${params.ferryTargetAirfieldName}»` : ''}.`;
+    }
+    if (params.isInterceptorPatrol) {
+      return `✈️ В воздухе ${isGroup ? `${count}х ` : ''}${carrier.shortName} (${enemyTag}, патруль)${
+        transitAcc ? ` — транзит в ${transitAcc}` : dirLabel ? ` — курс на ${dirLabel}` : ''
+      }.`;
+    }
+    return `✈️ В воздухе ${isGroup ? `${count}х ` : ''}${carrier.shortName} (${enemyTag}, носитель ${mSpec.shortName})${
       transitAcc
         ? ` — транзит в ${transitAcc}`
         : dirLabel
           ? ` — курс на ${dirLabel}`
           : ''
-    }.`;
+    } — возможны пуски ракет!`;
   }
 
   const threatLabel = formatThreatLabelWithCount(params.munitionId, count, isShahed);

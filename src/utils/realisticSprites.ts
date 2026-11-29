@@ -1,6 +1,13 @@
 import type { AirDefenseId, BuildingId, MunitionId } from '../data/munitions';
 import type { RussianAircraftId } from '../data/airfields';
-import { bakeBuilding3DCanvas, bakePvoMenu3DCanvas } from './threeModelBaker';
+import {
+  bakeAircraftMenu3DCanvas,
+  bakeAircraftTopDown3DCanvas,
+  bakeBuilding3DCanvas,
+  bakeMunitionMenu3DCanvas,
+  bakeMunitionTopDown3DCanvas,
+  bakePvoMenu3DCanvas,
+} from './threeModelBaker';
 
 // Cached offscreen canvases & data URLs (populated lazily on first use in browser)
 const buildingCanvasCache: Partial<Record<BuildingId | 'airfield', HTMLCanvasElement>> = {};
@@ -1354,23 +1361,19 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
     ctx.fill();
     ctx.stroke();
 
-    // Nose radome / sensor pitot
-    ctx.fillStyle = '#1E232A';
-    ctx.beginPath();
-    ctx.moveTo(28, 0);
-    ctx.lineTo(17.5, -2.5);
-    ctx.lineTo(17.5, 2.5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#94A3B8';
-    ctx.lineWidth = 0.7;
-    ctx.beginPath();
-    ctx.moveTo(28, 0);
-    ctx.lineTo(31.5, 0);
-    ctx.stroke();
-
+    // Nose radome / sensor pitot + signature blue or silver accents matching reference photos
     if (isJet) {
-      // Dorsal turbojet intake scoop + exhaust ring
+      // Shahed-238 / Geran-4 jet: weathered pale silver nose cap + silver rear turbojet housing
+      ctx.fillStyle = '#CBD5E1';
+      ctx.beginPath();
+      ctx.moveTo(28, 0);
+      ctx.quadraticCurveTo(22, -2.5, 16, -2.7);
+      ctx.lineTo(16, 2.7);
+      ctx.quadraticCurveTo(22, 2.5, 28, 0);
+      ctx.closePath();
+      ctx.fill();
+
+      // Dorsal turbojet intake scoop + brushed silver jet cowling + dark exhaust nozzle
       ctx.fillStyle = '#111419';
       ctx.strokeStyle = '#737C86';
       ctx.lineWidth = 0.55;
@@ -1378,7 +1381,22 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
       ctx.roundRect(-10, -2.1, 13, 4.2, 1.4);
       ctx.fill();
       ctx.stroke();
+
+      ctx.fillStyle = '#D5DDE6';
+      ctx.fillRect(-21.8, -2.5, 5.8, 5.0);
+      ctx.fillStyle = '#161A20';
+      ctx.fillRect(-23.2, -1.7, 1.8, 3.4);
     } else {
+      // Shahed-136: streamlined light composite nosecone + royal blue circumferential collar band
+      ctx.fillStyle = '#25328C';
+      ctx.fillRect(16.2, -2.5, 2.2, 5.0);
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(28, 0);
+      ctx.lineTo(31.5, 0);
+      ctx.stroke();
+
       // Rear pusher engine + 2-blade wooden/composite prop
       ctx.fillStyle = '#252A30';
       ctx.fillRect(-22.5, -2.4, 3.2, 4.8);
@@ -1470,33 +1488,31 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
     ctx.fillStyle = '#181C22';
     ctx.fillRect(-24.2, -5.2, 1.6, 10.4);
   } else if (id === 'palyanytsya') {
+    // Dark matte slate-grey straight-wing missile with rounded pale-grey nose (fallback 2D)
     paintCylindricalMissile(ctx, -26, 28, 3.4, 9, {
-      top: '#D8E0E8',
-      mid: '#9BA5B0',
-      dark: '#525B64',
-      nose: '#272D34',
-      wing: '#B0BAC4',
+      top: '#78828D',
+      mid: '#4C545D',
+      dark: '#252A30',
+      nose: '#949EA8',
+      wing: '#5E6770',
       hasMidWings: true,
-      wingSpan: 20,
-      wingSweep: 13,
+      wingSpan: 22,
+      wingSweep: 4,
       hasDorsalPod: false,
-      bandColor: '#EAB308',
     });
-    ctx.fillStyle = '#1C2229';
-    ctx.beginPath();
-    ctx.roundRect(-8, -1.8, 10, 3.6, 1.2);
-    ctx.fill();
   } else if (id === 'peklo') {
+    // Light grey streamlined missile "069" with rear dorsal pod + red trim (fallback 2D)
     paintCylindricalMissile(ctx, -27, 28, 3.1, 8.5, {
       top: '#E6ECF2',
-      mid: '#A6B0BA',
-      dark: '#5B646E',
-      nose: '#222830',
-      wing: '#CBD4DD',
+      mid: '#BCC5CE',
+      dark: '#69727C',
+      nose: '#CBD2DA',
+      wing: '#D0D7DF',
       hasMidWings: true,
-      wingSpan: 21,
-      wingSweep: 11,
+      wingSpan: 22,
+      wingSweep: 10,
       hasDorsalPod: true,
+      bandColor: '#DC2626',
     });
   } else if (id === 'banderol') {
     paintCylindricalMissile(ctx, -25, 27, 2.8, 8.2, {
@@ -1524,85 +1540,93 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
     });
   } else if (id === 'kh101') {
     paintCylindricalMissile(ctx, -30, 31, 3.6, 10, {
-      top: '#909AA4',
-      mid: '#5D6670',
-      dark: '#2A3038',
-      nose: '#3C434D',
-      wing: '#7D8792',
+      top: '#F4F7FA',
+      mid: '#CBD5E1',
+      dark: '#64748B',
+      nose: '#E2E8F0',
+      wing: '#F1F5F9',
       hasMidWings: true,
       wingSpan: 25,
       wingSweep: 16,
+      bandColor: '#1E293B',
     });
   } else if (id === 'neptune') {
+    // Satin-white R-360 Neptune with dark grey ogive nose & UA yellow-blue flash (fallback 2D)
     paintCylindricalMissile(ctx, -28, 30, 3.3, 9.5, {
-      top: '#B4BEC8',
-      mid: '#7C8792',
-      dark: '#3D464F',
-      nose: '#232930',
-      wing: '#94A0AA',
+      top: '#F1F5F9',
+      mid: '#CBD5E1',
+      dark: '#64748B',
+      nose: '#4B535C',
+      wing: '#E2E8F0',
       hasMidWings: true,
       wingSpan: 19,
       wingSweep: 9,
-      bandColor: '#FACC15',
+      bandColor: '#2563EB',
     });
   } else if (id === 'flamingo') {
-    paintCylindricalMissile(ctx, -29, 30, 4.4, 10, {
-      top: '#A4ADB6',
-      mid: '#6B747E',
-      dark: '#323840',
-      nose: '#9E4B66',
-      wing: '#8E97A1',
+    // Matte charcoal-black FP-5 Flamingo with long dorsal housing & silver nozzle (fallback 2D)
+    paintCylindricalMissile(ctx, -29, 30, 3.8, 10, {
+      top: '#4B525C',
+      mid: '#2E343C',
+      dark: '#16191D',
+      nose: '#252A30',
+      wing: '#373D46',
       hasMidWings: true,
-      wingSpan: 25,
-      wingSweep: 8,
+      wingSpan: 22,
+      wingSweep: 2,
       hasDorsalPod: true,
     });
   } else if (id === 'iskander') {
     paintCylindricalMissile(ctx, -31, 32, 4.8, 15, {
-      top: '#8A987B',
-      mid: '#56634B',
-      dark: '#2D3526',
-      nose: '#B8C2CC',
-      fin: '#232820',
+      top: '#788464',
+      mid: '#4D583E',
+      dark: '#2B3222',
+      nose: '#191C20',
+      fin: '#2F3824',
+      bandColor: '#6E7A5C',
     });
   } else if (id === 'sapsan') {
-    paintCylindricalMissile(ctx, -31, 32, 4.6, 14, {
-      top: '#8C9B84',
-      mid: '#586652',
-      dark: '#2D362A',
-      nose: '#9EA8B2',
-      fin: '#222820',
-      bandColor: '#FACC15',
+    // Sleek white Sapsan / Hrim-2 with royal-blue bands (fallback 2D)
+    paintCylindricalMissile(ctx, -31, 32, 4.0, 13.5, {
+      top: '#F8FAFC',
+      mid: '#CBD5E1',
+      dark: '#64748B',
+      nose: '#E2E8F0',
+      fin: '#CBD5E1',
+      bandColor: '#1D4ED8',
     });
   } else if (id === 'kinzhal') {
     paintCylindricalMissile(ctx, -31, 33, 3.8, 13.5, {
-      top: '#F1F5F9',
-      mid: '#B4BEC8',
-      dark: '#5D6670',
-      nose: '#1E232A',
-      fin: '#383F48',
+      top: '#F8FAFC',
+      mid: '#CBD5E1',
+      dark: '#64748B',
+      nose: '#E2E8F0',
+      fin: '#CBD5E1',
+      bandColor: '#1E293B',
     });
   } else if (id === 'kh22') {
     paintCylindricalMissile(ctx, -30, 32, 4.3, 12, {
-      top: '#E4EBF2',
-      mid: '#A2ACB6',
-      dark: '#545D67',
-      nose: '#242A32',
-      wing: '#BAC4CE',
+      top: '#FAF8F0',
+      mid: '#DFDBD0',
+      dark: '#8E8A80',
+      nose: '#C92A2A',
+      wing: '#F1EFE7',
       hasMidWings: true,
       wingSpan: 22,
       wingSweep: 16,
+      bandColor: '#C92A2A',
     });
   } else if (id === 'kh69') {
     paintCylindricalMissile(ctx, -28, 30, 3.5, 9.5, {
-      top: '#828C96',
-      mid: '#515A64',
-      dark: '#252A31',
-      nose: '#343B44',
-      wing: '#6D7680',
+      top: '#C7CFD7',
+      mid: '#9AA3AD',
+      dark: '#525A64',
+      nose: '#CBD2DA',
+      wing: '#B0B8C2',
       hasMidWings: true,
       wingSpan: 21,
       wingSweep: 14,
+      bandColor: '#DC2626',
     });
   } else if (id === 'kab') {
     paintCylindricalMissile(ctx, -24, 26, 4.4, 10, {
@@ -1620,25 +1644,77 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
       top: '#A5B1BE',
       mid: '#6B7785',
       dark: '#313942',
-      nose: '#252C34',
+      nose: '#D97706',
       wing: '#8C97A4',
       hasMidWings: true,
       wingSpan: 24,
       wingSweep: 15,
-      bandColor: '#38BDF8',
+      bandColor: '#F59E0B',
     });
   } else if (id === 'aasm-hammer') {
     paintCylindricalMissile(ctx, -25, 26, 4.1, 10, {
-      top: '#94A3B8',
-      mid: '#5B6876',
-      dark: '#2B333D',
-      nose: '#1E252D',
-      wing: '#CBD5E1',
+      top: '#6E7F4F',
+      mid: '#4B5736',
+      dark: '#252B1B',
+      nose: '#3C472A',
+      wing: '#5B6941',
       hasMidWings: true,
-      wingSpan: 20,
+      wingSpan: 19,
       wingSweep: 9,
-      bandColor: '#60A5FA',
+      bandColor: '#111827',
     });
+  } else if (id === 'aim9') {
+    paintCylindricalMissile(ctx, -27, 29, 2.7, 9, {
+      top: '#F8FAFC',
+      mid: '#CBD5E1',
+      dark: '#64748B',
+      nose: '#4B5536',
+      wing: '#E2E8F0',
+      hasMidWings: true,
+      wingSpan: 15,
+      wingSweep: 9,
+      bandColor: '#1D4ED8',
+    });
+  } else if (id === 'meteor') {
+    paintCylindricalMissile(ctx, -26, 28, 3.0, 9.5, {
+      top: '#F1F5F9',
+      mid: '#94A3B8',
+      dark: '#475569',
+      nose: '#F8FAFC',
+      wing: '#E2E8F0',
+      hasMidWings: true,
+      wingSpan: 15,
+      wingSweep: 10,
+      bandColor: '#92400E',
+    });
+  } else if (id === 'r77') {
+    paintCylindricalMissile(ctx, -26, 28, 2.9, 9.2, {
+      top: '#4A515B',
+      mid: '#2D323A',
+      dark: '#171A1F',
+      nose: '#262B32',
+      wing: '#22262C',
+      hasMidWings: true,
+      wingSpan: 15,
+      wingSweep: 6,
+      bandColor: '#E2E8F0',
+    });
+  } else if (id === 'heli-ammo') {
+    // Ammo box + linked brass rounds fallback sprite
+    ctx.fillStyle = '#3F4B2C';
+    ctx.strokeStyle = '#1E2614';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(-16, -9, 20, 18);
+    ctx.strokeRect(-16, -9, 20, 18);
+    ctx.fillStyle = '#53623B';
+    ctx.fillRect(-18, -11, 22, 4);
+    for (let i = 0; i < 4; i++) {
+      const y = -6 + i * 4;
+      ctx.fillStyle = '#D97706';
+      ctx.fillRect(4, y - 1, 8, 2.2);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(12, y - 0.8, 4, 1.8);
+    }
   } else if (id === 'airstrike' || id === 'su57-kab') {
     drawJetFighterTopDown(ctx, id === 'su57-kab' ? 'su57' : 'su34');
   }
@@ -1649,15 +1725,182 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
 
 function drawJetFighterTopDown(
   ctx: CanvasRenderingContext2D,
-  variant: 'su57' | 'su34' | 'mig31' | 'tu22' | 'tu95' | 'tu160' | 'su24m' | 'mig29ua' | 'f16am',
+  variant:
+    | 'su57'
+    | 'su34'
+    | 'mig31'
+    | 'tu22'
+    | 'tu95'
+    | 'tu160'
+    | 'su24m'
+    | 'mig29ua'
+    | 'f16am'
+    | 'mirage2000'
+    | 'su35'
+    | 'ka52'
+    | 'mi8'
+    | 'mi28nm'
+    | 'orion',
 ) {
-  if (variant === 'su57' || variant === 'su34') {
+  if (variant === 'orion') {
+    const g = ctx.createLinearGradient(0, -24, 0, 24);
+    g.addColorStop(0, '#94A3B8');
+    g.addColorStop(0.5, '#64748B');
+    g.addColorStop(1, '#334155');
+    ctx.fillStyle = g;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.lineWidth = 0.7;
+    // High-aspect straight wings
+    ctx.beginPath();
+    ctx.moveTo(4, -2.5);
+    ctx.lineTo(1, -24);
+    ctx.lineTo(-3, -24);
+    ctx.lineTo(-3, 24);
+    ctx.lineTo(1, 24);
+    ctx.lineTo(4, 2.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // V-tail
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(-13, s * 1.5);
+      ctx.lineTo(-19, s * 7.5);
+      ctx.lineTo(-21, s * 6.0);
+      ctx.lineTo(-17, s * 1.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    // Underwing Banderol missiles
+    ctx.fillStyle = '#CBD5E1';
+    ctx.fillRect(-3.5, -7.2, 8.5, 1.8);
+    ctx.fillRect(-3.5, 5.4, 8.5, 1.8);
+    // Slender fuselage
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(22, 0);
+    ctx.quadraticCurveTo(14, -2.6, 7, -2.4);
+    ctx.lineTo(-19, -1.8);
+    ctx.lineTo(-19, 1.8);
+    ctx.lineTo(7, 2.4);
+    ctx.quadraticCurveTo(14, 2.6, 22, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // EO ball nose cue & rear pusher prop
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.arc(14, 0, 1.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.65)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(-20.2, -4.5);
+    ctx.lineTo(-20.2, 4.5);
+    ctx.stroke();
+    return;
+  }
+
+  if (variant === 'ka52' || variant === 'mi8' || variant === 'mi28nm') {
+    const isKa52 = variant === 'ka52';
+    const isMi28 = variant === 'mi28nm';
+    ctx.strokeStyle = 'rgba(203, 213, 225, 0.35)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(-1, 0, isKa52 || isMi28 ? 19 : 21, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = isKa52 ? '#2B3036' : isMi28 ? '#586442' : '#4C5B44';
+    ctx.strokeStyle = 'rgba(12, 16, 22, 0.85)';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(-4, -2.2);
+    ctx.lineTo(-22, -1.3);
+    ctx.lineTo(-22, 1.3);
+    ctx.lineTo(-4, 2.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isKa52 ? '#32383F' : isMi28 ? '#B5A06E' : '#58684E';
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(4, s * 3.0);
+      ctx.lineTo(-1, s * (isKa52 ? 11.5 : 8.5));
+      ctx.lineTo(-5, s * (isKa52 ? 11.0 : 8.0));
+      ctx.lineTo(-4, s * 3.0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    const fg = ctx.createLinearGradient(0, -4.5, 0, 4.5);
+    if (isKa52) {
+      fg.addColorStop(0, '#454C55');
+      fg.addColorStop(0.5, '#2C3137');
+      fg.addColorStop(1, '#191C20');
+    } else if (isMi28) {
+      fg.addColorStop(0, '#B5A06E');
+      fg.addColorStop(0.5, '#606D47');
+      fg.addColorStop(1, '#3B442C');
+    } else {
+      fg.addColorStop(0, '#6F7F64');
+      fg.addColorStop(0.5, '#4E5B45');
+      fg.addColorStop(1, '#2E3629');
+    }
+    ctx.fillStyle = fg;
+    ctx.beginPath();
+    ctx.moveTo(15, 0);
+    ctx.quadraticCurveTo(10, -4.2, 2, -4.2);
+    ctx.lineTo(-8, -3.5);
+    ctx.lineTo(-8, 3.5);
+    ctx.lineTo(2, 4.2);
+    ctx.quadraticCurveTo(10, 4.2, 15, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#141D29';
+    ctx.beginPath();
+    ctx.ellipse(9, 0, 4.2, 2.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (!isKa52 && !isMi28) {
+      ctx.fillStyle = '#2563EB';
+      ctx.fillRect(-19, -1.2, 2.5, 1.2);
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(-19, 0, 2.5, 1.2);
+    }
+
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+    ctx.lineWidth = 1.4;
+    const angles = isKa52 ? [0.4, 1.97, 3.54, 5.11] : [0.3, 1.55, 2.8, 4.05, 5.3];
+    for (const a of angles) {
+      ctx.beginPath();
+      ctx.moveTo(-1, 0);
+      ctx.lineTo(-1 + Math.cos(a) * (isKa52 || isMi28 ? 19 : 21), Math.sin(a) * (isKa52 || isMi28 ? 19 : 21));
+      ctx.stroke();
+    }
+    ctx.fillStyle = isMi28 ? '#C8B98B' : '#1E242B';
+    ctx.beginPath();
+    ctx.arc(-1, 0, isMi28 ? 2.8 : 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+
+  if (variant === 'su57' || variant === 'su34' || variant === 'su35') {
     const isStealth = variant === 'su57';
+    const isSu35 = variant === 'su35';
     const g = ctx.createLinearGradient(0, -24, 0, 24);
     if (isStealth) {
-      g.addColorStop(0, '#96A2AF');
-      g.addColorStop(0.45, '#5E6976');
-      g.addColorStop(1, '#2D343E');
+      g.addColorStop(0, '#E4E9EF');
+      g.addColorStop(0.5, '#C9D2DC');
+      g.addColorStop(1, '#9BA6B4');
+    } else if (isSu35) {
+      g.addColorStop(0, '#E0C684');
+      g.addColorStop(0.5, '#C7A965');
+      g.addColorStop(1, '#8C7442');
     } else {
       g.addColorStop(0, '#78889A');
       g.addColorStop(0.5, '#4B5969');
@@ -1690,28 +1933,49 @@ function drawJetFighterTopDown(
       ctx.stroke();
     }
 
-    // Splinter digital camo patches on Su-57
+    // Steel-white + dark slate-blue digital pixel camo pattern on Su-57
     if (isStealth) {
-      ctx.fillStyle = 'rgba(203, 213, 225, 0.28)';
-      ctx.beginPath();
-      ctx.moveTo(-2, -14);
-      ctx.lineTo(-10, -18);
-      ctx.lineTo(-12, -10);
-      ctx.lineTo(-5, -8);
-      ctx.closePath();
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(-2, 14);
-      ctx.lineTo(-10, 18);
-      ctx.lineTo(-12, 10);
-      ctx.lineTo(-5, 8);
-      ctx.closePath();
-      ctx.fill();
+      ctx.fillStyle = '#38506B';
+      for (const [px, py, pw, ph] of [
+        [-4, -15, 7, 4],
+        [-10, -18, 6, 4.5],
+        [-12, -11, 8, 3.5],
+        [4, -8, 5.5, 3],
+        [-4, 11, 7, 4],
+        [-10, 13.5, 6, 4.5],
+        [-12, 7.5, 8, 3.5],
+        [4, 5, 5.5, 3],
+        [15, -2.2, 6, 1.8],
+        [12, 0.6, 7, 1.8],
+      ]) {
+        ctx.fillRect(px, py, pw, ph);
+      }
+    } else if (isSu35) {
+      // Olive-green & charcoal splinter camo patches on Su-35S
+      ctx.fillStyle = '#4F6A47';
+      for (const [px, py, pw, ph] of [
+        [-5, -16, 7, 5],
+        [-12, -12, 6, 4.5],
+        [-5, 11, 7, 5],
+        [-12, 7.5, 6, 4.5],
+        [2, -5, 6, 3],
+      ]) {
+        ctx.fillRect(px, py, pw, ph);
+      }
+      ctx.fillStyle = '#2B2F34';
+      for (const [px, py, pw, ph] of [
+        [-10, -19, 5, 3.5],
+        [-10, 15.5, 5, 3.5],
+        [6, 1.2, 6, 2.5],
+        [-16, -8, 4.5, 3],
+      ]) {
+        ctx.fillRect(px, py, pw, ph);
+      }
     }
 
     // Twin engine nacelles + nozzles
     for (const ey of [-3.6, 3.6]) {
-      ctx.fillStyle = '#4B5562';
+      ctx.fillStyle = isSu35 || isStealth ? '#3D434C' : '#4B5562';
       ctx.fillRect(-23, ey - 1.8, 11, 3.6);
       ctx.fillStyle = '#1E232A';
       ctx.fillRect(-25.5, ey - 1.4, 3, 2.8);
@@ -1728,6 +1992,15 @@ function drawJetFighterTopDown(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+
+    // Nose radome
+    ctx.fillStyle = isStealth ? '#EEF2F6' : isSu35 ? '#7A838D' : '#CBD5E1';
+    ctx.beginPath();
+    ctx.moveTo(31, 0);
+    ctx.lineTo(22, -2.5);
+    ctx.lineTo(22, 2.5);
+    ctx.closePath();
+    ctx.fill();
 
     // Tinted canopy with golden specular glint
     ctx.fillStyle = '#161C24';
@@ -1787,9 +2060,9 @@ function drawJetFighterTopDown(
 
   if (variant === 'tu22') {
     const g = ctx.createLinearGradient(0, -23, 0, 23);
-    g.addColorStop(0, '#8A94A0');
-    g.addColorStop(0.5, '#59626E');
-    g.addColorStop(1, '#2D333B');
+    g.addColorStop(0, '#6B7480');
+    g.addColorStop(0.5, '#4A515B');
+    g.addColorStop(1, '#262B31');
     ctx.fillStyle = g;
     ctx.strokeStyle = 'rgba(12, 16, 22, 0.85)';
     ctx.lineWidth = 0.7;
@@ -1886,11 +2159,11 @@ function drawJetFighterTopDown(
   }
 
   if (variant === 'su24m') {
-    // Variable-geometry Su-24M Fencer (grey-white belly / pixel air-superiority top)
+    // Variable-geometry Su-24M Fencer (digital blue-grey/white pixel camo + white radome)
     const g = ctx.createLinearGradient(0, -21, 0, 21);
-    g.addColorStop(0, '#9DA8B4');
-    g.addColorStop(0.5, '#687482');
-    g.addColorStop(1, '#363F4B');
+    g.addColorStop(0, '#D4DCE4');
+    g.addColorStop(0.5, '#68829A');
+    g.addColorStop(1, '#3A4E62');
     ctx.fillStyle = g;
     ctx.strokeStyle = 'rgba(12, 16, 22, 0.85)';
     ctx.lineWidth = 0.7;
@@ -1923,7 +2196,14 @@ function drawJetFighterTopDown(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    // UA pixel blue/yellow tail flash
+    // White nose radome
+    ctx.fillStyle = '#F1F5F9';
+    ctx.beginPath();
+    ctx.moveTo(27, 0);
+    ctx.lineTo(18, -2.5);
+    ctx.lineTo(18, 2.5);
+    ctx.closePath();
+    ctx.fill();
     ctx.fillStyle = '#2563EB';
     ctx.fillRect(-16, -2.1, 4, 2.1);
     ctx.fillStyle = '#FACC15';
@@ -1936,11 +2216,11 @@ function drawJetFighterTopDown(
   }
 
   if (variant === 'mig29ua') {
-    // Ukrainian Air Force MiG-29 Fulcrum (digital grey-blue pixel camo)
+    // Ukrainian Air Force MiG-29 Fulcrum (vibrant 3-tone cyan/blue/charcoal camo + white radome)
     const g = ctx.createLinearGradient(0, -19, 0, 19);
-    g.addColorStop(0, '#96A6B8');
-    g.addColorStop(0.5, '#5D6E80');
-    g.addColorStop(1, '#313C49');
+    g.addColorStop(0, '#7DD3FC');
+    g.addColorStop(0.5, '#0284C7');
+    g.addColorStop(1, '#1E293B');
     ctx.fillStyle = g;
     ctx.strokeStyle = 'rgba(12, 16, 22, 0.85)';
     ctx.lineWidth = 0.7;
@@ -1965,7 +2245,7 @@ function drawJetFighterTopDown(
       ctx.stroke();
     }
     for (const ey of [-3.0, 3.0]) {
-      ctx.fillStyle = '#475569';
+      ctx.fillStyle = '#334155';
       ctx.fillRect(-21, ey - 1.6, 10, 3.2);
     }
     ctx.fillStyle = g;
@@ -1978,6 +2258,13 @@ function drawJetFighterTopDown(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath();
+    ctx.moveTo(27, 0);
+    ctx.lineTo(18.5, -2.3);
+    ctx.lineTo(18.5, 2.3);
+    ctx.closePath();
+    ctx.fill();
     ctx.fillStyle = '#2563EB';
     ctx.fillRect(-14, -2.0, 3.5, 2.0);
     ctx.fillStyle = '#FACC15';
@@ -1990,11 +2277,11 @@ function drawJetFighterTopDown(
   }
 
   if (variant === 'f16am') {
-    // F-16AM Fighting Falcon (single-engine cropped delta + Have Glass V grey)
+    // F-16AM Fighting Falcon (Have Glass V dark slate grey + wingtip AIM-9L missiles)
     const g = ctx.createLinearGradient(0, -18, 0, 18);
-    g.addColorStop(0, '#9AA3AE');
-    g.addColorStop(0.5, '#68717D');
-    g.addColorStop(1, '#3B424D');
+    g.addColorStop(0, '#858D96');
+    g.addColorStop(0.5, '#59616B');
+    g.addColorStop(1, '#323842');
     ctx.fillStyle = g;
     ctx.strokeStyle = 'rgba(12, 16, 22, 0.85)';
     ctx.lineWidth = 0.7;
@@ -2017,6 +2304,10 @@ function drawJetFighterTopDown(
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(-11.5, s * 17.2 - 0.5, 6.8, 1.0);
+      ctx.fillStyle = g;
     }
     ctx.fillStyle = g;
     ctx.beginPath();
@@ -2037,9 +2328,50 @@ function drawJetFighterTopDown(
     ctx.beginPath();
     ctx.ellipse(13.5, 0, 5.4, 1.5, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(250, 204, 21, 0.35)';
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.5)';
     ctx.beginPath();
-    ctx.ellipse(14.5, -0.35, 2.8, 0.55, 0, 0, Math.PI * 2);
+    ctx.ellipse(14.5, -0.35, 3.1, 0.65, 0, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+
+  if (variant === 'mirage2000') {
+    // Mirage 2000-5F pure tailless delta-wing air-defense interceptor
+    const g = ctx.createLinearGradient(0, -19, 0, 19);
+    g.addColorStop(0, '#96A6B8');
+    g.addColorStop(0.5, '#5C6F84');
+    g.addColorStop(1, '#313E4E');
+    ctx.fillStyle = g;
+    ctx.strokeStyle = 'rgba(12, 16, 22, 0.85)';
+    ctx.lineWidth = 0.7;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(11, s * 2.2);
+      ctx.lineTo(-14, s * 17.8);
+      ctx.lineTo(-16.5, s * 15.2);
+      ctx.lineTo(-16.5, s * 2.4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(27, 0);
+    ctx.quadraticCurveTo(17, -3.1, 10, -2.8);
+    ctx.lineTo(-20, -3.0);
+    ctx.lineTo(-20, 3.0);
+    ctx.lineTo(10, 2.8);
+    ctx.quadraticCurveTo(17, 3.1, 27, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#2563EB';
+    ctx.fillRect(-16, -1.8, 3.2, 1.8);
+    ctx.fillStyle = '#FACC15';
+    ctx.fillRect(-16, 0, 3.2, 1.8);
+    ctx.fillStyle = '#181E26';
+    ctx.beginPath();
+    ctx.ellipse(13.5, 0, 5.2, 1.45, 0, 0, Math.PI * 2);
     ctx.fill();
     return;
   }
@@ -2098,16 +2430,24 @@ function bakeAircraftSprite(id: RussianAircraftId): HTMLCanvasElement {
   ctx.scale(2.2, 2.2);
   const map: Record<
     RussianAircraftId,
-    'mig31' | 'tu95' | 'tu22' | 'tu160' | 'su57' | 'su24m' | 'mig29ua' | 'f16am'
+    'mig31' | 'tu95' | 'tu22' | 'tu160' | 'su57' | 'su24m' | 'mig29ua' | 'f16am' | 'mirage2000' | 'su35' | 'ka52' | 'mi8' | 'mi28nm' | 'orion'
   > = {
     mig31k: 'mig31',
     tu95: 'tu95',
     tu22m3: 'tu22',
     tu160: 'tu160',
     'su57-x69': 'su57',
+    orion: 'orion',
+    mi28nm: 'mi28nm',
+    'su35-cap': 'su35',
+    'mig31bm-cap': 'mig31',
+    'ka52-hunter': 'ka52',
     su24m: 'su24m',
     mig29ua: 'mig29ua',
     f16am: 'f16am',
+    'f16-cap': 'f16am',
+    'mirage2000-cap': 'mirage2000',
+    'mi8-hunter': 'mi8',
   };
   drawJetFighterTopDown(ctx, map[id]);
   ctx.restore();
@@ -2117,7 +2457,7 @@ function bakeAircraftSprite(id: RussianAircraftId): HTMLCanvasElement {
 export function getMunitionSpriteCanvas(id: MunitionId): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
   if (!munitionCanvasCache[id]) {
-    munitionCanvasCache[id] = bakeMunitionSprite(id);
+    munitionCanvasCache[id] = bakeMunitionTopDown3DCanvas(id) ?? bakeMunitionSprite(id);
   }
   return munitionCanvasCache[id] ?? null;
 }
@@ -2134,13 +2474,20 @@ export function getMunitionSpriteDataUrl(id: MunitionId): string {
 export function getAircraftSpriteCanvas(id: RussianAircraftId): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
   if (!aircraftCanvasCache[id]) {
-    aircraftCanvasCache[id] = bakeAircraftSprite(id);
+    aircraftCanvasCache[id] = bakeAircraftTopDown3DCanvas(id) ?? bakeAircraftSprite(id);
   }
   return aircraftCanvasCache[id] ?? null;
 }
 
 export function getAircraftSpriteDataUrl(id: RussianAircraftId): string {
   if (aircraftUrlCache[id]) return aircraftUrlCache[id]!;
+  if (typeof document === 'undefined') return '';
+  const baked3d = bakeAircraftMenu3DCanvas(id);
+  if (baked3d) {
+    const url = baked3d.toDataURL('image/png');
+    aircraftUrlCache[id] = url;
+    return url;
+  }
   const c = getAircraftSpriteCanvas(id);
   if (!c) return '';
   const url = c.toDataURL('image/png');
@@ -2205,13 +2552,13 @@ export function drawRealisticLauncherChassis(
     // Armored KamAZ / KrAZ cab at front
     const cabGrad = ctx.createLinearGradient(0, -9.2, 0, 9.2);
     if (isUa) {
-      cabGrad.addColorStop(0, '#5B6C4E');
-      cabGrad.addColorStop(0.5, '#47563D');
-      cabGrad.addColorStop(1, '#2D3826');
+      cabGrad.addColorStop(0, '#324729');
+      cabGrad.addColorStop(0.5, '#24351D');
+      cabGrad.addColorStop(1, '#162111');
     } else {
-      cabGrad.addColorStop(0, '#55614C');
-      cabGrad.addColorStop(0.5, '#414B3A');
-      cabGrad.addColorStop(1, '#293024');
+      cabGrad.addColorStop(0, '#2E4227');
+      cabGrad.addColorStop(0.5, '#21311B');
+      cabGrad.addColorStop(1, '#141E10');
     }
     ctx.fillStyle = cabGrad;
     ctx.strokeStyle = rim;
@@ -2306,9 +2653,9 @@ export function drawRealisticLauncherChassis(
     }
 
     const bodyGrad = ctx.createLinearGradient(0, -9.8, 0, 9.8);
-    bodyGrad.addColorStop(0, '#6A7860');
-    bodyGrad.addColorStop(0.5, '#525E4A');
-    bodyGrad.addColorStop(1, '#333B2E');
+    bodyGrad.addColorStop(0, '#304429');
+    bodyGrad.addColorStop(0.5, '#22321C');
+    bodyGrad.addColorStop(1, '#141E10');
     ctx.fillStyle = bodyGrad;
     ctx.strokeStyle = rim;
     ctx.lineWidth = 0.9;
@@ -2318,7 +2665,7 @@ export function drawRealisticLauncherChassis(
     ctx.stroke();
 
     // Subtle olive camo blotches
-    ctx.fillStyle = 'rgba(42, 50, 38, 0.55)';
+    ctx.fillStyle = 'rgba(20, 32, 16, 0.65)';
     ctx.beginPath();
     ctx.ellipse(-8, -5, 6, 3, 0.3, 0, Math.PI * 2);
     ctx.ellipse(2, 4, 7, 3.5, -0.2, 0, Math.PI * 2);
@@ -2326,7 +2673,7 @@ export function drawRealisticLauncherChassis(
 
     // Split twin armored forward cabs (characteristic MZKT-7930 front)
     for (const cy of [-6.2, 1.4]) {
-      ctx.fillStyle = '#4B5744';
+      ctx.fillStyle = '#25361F';
       ctx.strokeStyle = rim;
       ctx.lineWidth = 0.7;
       ctx.beginPath();
@@ -2370,8 +2717,8 @@ export function drawRealisticLauncherChassis(
       ctx.fillRect(wx - 3.1, 9, 6.2, 2.5);
     }
     const g = ctx.createLinearGradient(0, -9.5, 0, 9.5);
-    g.addColorStop(0, '#5E6E5E');
-    g.addColorStop(1, '#323C34');
+    g.addColorStop(0, '#2F4328');
+    g.addColorStop(1, '#182414');
     ctx.fillStyle = g;
     ctx.strokeStyle = rim;
     ctx.lineWidth = 0.9;
@@ -2390,7 +2737,7 @@ export function drawRealisticLauncherChassis(
     // 4 cylindrical launch canisters
     [-6.2, -2.2, 1.8, 5.8].forEach((cy, idx) => {
       const loaded = idx < ammo;
-      ctx.fillStyle = loaded ? '#4A594D' : '#11161C';
+      ctx.fillStyle = loaded ? '#253820' : '#11161C';
       ctx.strokeStyle = rim;
       ctx.lineWidth = 0.7;
       ctx.beginPath();
@@ -2413,8 +2760,8 @@ export function drawRealisticLauncherChassis(
       ctx.fillRect(wx - 3.1, 8.7, 6.2, 2.3);
     }
     const g = ctx.createLinearGradient(0, -9, 0, 9);
-    g.addColorStop(0, '#55606B');
-    g.addColorStop(1, '#2D343C');
+    g.addColorStop(0, '#2D3F27');
+    g.addColorStop(1, '#172213');
     ctx.fillStyle = g;
     ctx.strokeStyle = rim;
     ctx.lineWidth = 0.9;
@@ -2497,8 +2844,8 @@ export function drawRealisticLauncherChassis(
     ctx.fillRect(wx - 3, 8.9, 6, 2.3);
   }
   const cg = ctx.createLinearGradient(0, -9, 0, 9);
-  cg.addColorStop(0, '#5A6454');
-  cg.addColorStop(1, '#30372C');
+  cg.addColorStop(0, '#2E4126');
+  cg.addColorStop(1, '#182314');
   ctx.fillStyle = cg;
   ctx.strokeStyle = rim;
   ctx.lineWidth = 0.9;
@@ -2514,7 +2861,7 @@ export function drawRealisticLauncherChassis(
   for (const gx of [-13.5, -2.5]) {
     for (const gy of [-6.2, 1.2]) {
       const loaded = cellIdx < ammo;
-      ctx.fillStyle = loaded ? '#4B5546' : '#0C1014';
+      ctx.fillStyle = loaded ? '#25371F' : '#0C1014';
       ctx.strokeStyle = '#1C221A';
       ctx.lineWidth = 0.8;
       ctx.fillRect(gx, gy, 8.5, 5);
@@ -2655,30 +3002,8 @@ export function getShipSpriteDataUrl(): string {
 export function getLauncherSpriteDataUrl(id: MunitionId): string {
   if (launcherUrlCache[id]) return launcherUrlCache[id]!;
   if (typeof document === 'undefined') return '';
-  // Drones & air-launched / pure missiles show the realistic 3D drone/missile model in the menu;
-  // iconic ground TEL systems (Iskander-M, Sapsan, Neptune, Flamingo) show the photorealistic TEL launcher!
-  const showVehicleInMenu =
-    id === 'iskander' || id === 'sapsan' || id === 'neptune' || id === 'flamingo';
-  if (!showVehicleInMenu) {
-    const url = getMunitionSpriteDataUrl(id);
-    launcherUrlCache[id] = url;
-    return url;
-  }
-
-  const W = 220;
-  const H = 150;
-  const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
-  const ctx = c.getContext('2d')!;
-  ctx.save();
-  ctx.translate(W / 2, H / 2);
-  ctx.scale(3.6, 3.6);
-  const faction = id === 'iskander' ? 'RU' : 'UA';
-  const maxAmmo = id === 'neptune' ? 4 : 2;
-  drawRealisticLauncherChassis(ctx, id, faction, maxAmmo, true);
-  ctx.restore();
-  const url = c.toDataURL('image/png');
+  const baked3d = bakeMunitionMenu3DCanvas(id);
+  const url = baked3d ? baked3d.toDataURL('image/png') : getMunitionSpriteDataUrl(id);
   launcherUrlCache[id] = url;
   return url;
 }
@@ -2729,11 +3054,11 @@ export function drawRealisticPvoTopDown(
       }
     }
 
-    // Main olive-drab chassis body
+    // Main dark army green chassis body
     const bodyGrad = ctx.createLinearGradient(0, -6.6, 0, 6.6);
-    bodyGrad.addColorStop(0, '#667458');
-    bodyGrad.addColorStop(0.5, '#4A5640');
-    bodyGrad.addColorStop(1, '#2E3628');
+    bodyGrad.addColorStop(0, '#314529');
+    bodyGrad.addColorStop(0.5, '#22331C');
+    bodyGrad.addColorStop(1, '#152011');
     ctx.fillStyle = bodyGrad;
     ctx.strokeStyle = rim;
     ctx.lineWidth = 0.85;
@@ -2820,9 +3145,9 @@ export function drawRealisticPvoTopDown(
 
     // Tracked hull + armored side skirts
     const hullGrad = ctx.createLinearGradient(0, -7.8, 0, 7.8);
-    hullGrad.addColorStop(0, '#69775E');
-    hullGrad.addColorStop(0.5, '#4D5845');
-    hullGrad.addColorStop(1, '#31392B');
+    hullGrad.addColorStop(0, '#304328');
+    hullGrad.addColorStop(0.5, '#22311C');
+    hullGrad.addColorStop(1, '#141E10');
     ctx.fillStyle = hullGrad;
     ctx.strokeStyle = rim;
     ctx.lineWidth = 0.85;
@@ -2898,8 +3223,255 @@ export function drawRealisticPvoTopDown(
     return;
   }
 
-  if (id === 'iris-t' || id === 's300') {
-    // Heavy 8x8 TELAR / TEL Launcher (MAN HX 8x8 for IRIS-T SLM / MAZ-543 8x8 for S-300PS)
+  if (id === 'pantsir-s1') {
+    // 8x8 KamAZ-6560 + side mesh cages + twin 30mm guns + 12 missile tubes
+    ctx.fillStyle = '#12161B';
+    for (const wx of [-13, -5, 4, 12]) {
+      for (const wy of [-10.4, 8.0]) {
+        ctx.fillRect(wx - 2.4, wy, 4.8, 2.4);
+      }
+    }
+    ctx.fillStyle = '#4B5940';
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.roundRect(-15.5, -8.0, 31, 16, 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#101822';
+    ctx.fillRect(11.5, -6.2, 2.5, 12.4);
+    // Side mesh stowage racks
+    ctx.fillStyle = '#252C22';
+    ctx.fillRect(-13.5, -8.4, 10.5, 1.8);
+    ctx.fillRect(-13.5, 6.6, 10.5, 1.8);
+    // Twin 30mm guns
+    ctx.strokeStyle = '#7C8792';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-2, -5.6);
+    ctx.lineTo(13, -5.6);
+    ctx.moveTo(-2, 5.6);
+    ctx.lineTo(13, 5.6);
+    ctx.stroke();
+    // Turret + 2x6 tube pods
+    ctx.fillStyle = '#253720';
+    ctx.fillRect(-10, -5.2, 11.5, 10.4);
+    ctx.strokeRect(-10, -5.2, 11.5, 10.4);
+    ctx.fillStyle = '#2E4327';
+    ctx.fillRect(-9.2, -7.8, 11.2, 2.4);
+    ctx.fillRect(-9.2, 5.4, 11.2, 2.4);
+    return;
+  }
+
+  if (id === 'tor-m2') {
+    // 6x6 Wheeled MZKT-6922 Tor-M2K (matching reference photo!)
+    ctx.fillStyle = '#12161B';
+    for (const wx of [-12, -3.5, 9.5]) {
+      for (const wy of [-10.5, 8.1]) {
+        ctx.beginPath();
+        ctx.roundRect(wx - 2.6, wy, 5.2, 2.4, 0.7);
+        ctx.fill();
+      }
+    }
+    ctx.fillStyle = '#22331C';
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.roundRect(-15.5, -8.2, 31.5, 16.4, 2.4);
+    ctx.fill();
+    ctx.stroke();
+    // 3-pane armored front windshield
+    ctx.fillStyle = '#101822';
+    for (const py of [-5.2, -1.6, 2.0]) {
+      ctx.fillRect(10.8, py, 2.4, 3.2);
+    }
+    // Boxy Tor-M2 VLS combat turret + top search radar bar
+    ctx.fillStyle = '#2B3E24';
+    ctx.beginPath();
+    ctx.roundRect(-8.5, -6.0, 16, 12.0, 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#182215';
+    ctx.fillRect(-4.5, -3.8, 8.5, 7.6);
+    ctx.fillStyle = '#60735A';
+    ctx.fillRect(-9.2, -6.6, 2.4, 13.2);
+    return;
+  }
+
+  if (id === 'buk-m3' || id === 'buk-m1') {
+    const isM1 = id === 'buk-m1';
+    // Tracked GM-569 Chassis + Canisters (Buk-M3) or 4 White Exposed 9M38M1 Missiles (Buk-M1)
+    ctx.fillStyle = '#141815';
+    ctx.fillRect(-15.5, -10.2, 31, 3.0);
+    ctx.fillRect(-15.5, 7.2, 31, 3.0);
+    ctx.fillStyle = '#22331C';
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.roundRect(-14.5, -7.8, 29, 15.6, 1.8);
+    ctx.fill();
+    ctx.stroke();
+    if (!isM1) {
+      ctx.fillStyle = '#24351E';
+      ctx.beginPath();
+      ctx.roundRect(10.2, -6.8, 3.8, 13.6, 1.4);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#2B3E24';
+    ctx.beginPath();
+    ctx.roundRect(-8.5, -5.6, 16.5, 11.2, 2.2);
+    ctx.fill();
+    ctx.stroke();
+    if (isM1) {
+      ctx.fillStyle = '#9CA894';
+      ctx.beginPath();
+      ctx.arc(8.2, 0, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+      for (let i = 0; i < 4; i++) {
+        const loaded = i < ammo;
+        ctx.fillStyle = loaded ? '#D5DDD0' : '#1E293B';
+        ctx.fillRect(-10, -4.8 + i * 2.8, 17, 1.6);
+      }
+    } else {
+      for (let i = 0; i < 6; i++) {
+        const loaded = i < ammo;
+        ctx.fillStyle = loaded ? '#2D4226' : '#11161C';
+        ctx.fillRect(-11, -5.0 + i * 1.75, 18, 1.3);
+      }
+    }
+    return;
+  }
+
+  if (id === 'strela-10') {
+    ctx.fillStyle = '#141815';
+    ctx.fillRect(-14.5, -9.2, 29, 2.6);
+    ctx.fillRect(-14.5, 6.6, 29, 2.6);
+    ctx.fillStyle = '#22331C';
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.roundRect(-13.8, -7.0, 27.6, 14.0, 1.6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#2B3E24';
+    ctx.fillRect(-4.5, -3.5, 7, 7);
+    for (let i = 0; i < 4; i++) {
+      const side = i < 2 ? -1 : 1;
+      const row = i % 2;
+      ctx.fillStyle = i < ammo ? '#2E4327' : '#11161C';
+      ctx.fillRect(-6, side * (4.2 + row * 1.8) - 0.8, 13, 1.5);
+    }
+    return;
+  }
+
+  if (id === 'skynex') {
+    ctx.fillStyle = '#12161B';
+    for (const wx of [-13, -5, 4, 12]) {
+      for (const wy of [-10.4, 8.0]) {
+        ctx.fillRect(wx - 2.4, wy, 4.8, 2.4);
+      }
+    }
+    ctx.fillStyle = '#23341D';
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.roundRect(-15.5, -8.0, 31, 16, 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#101822';
+    ctx.fillRect(11.5, -6.2, 2.5, 12.4);
+    ctx.fillStyle = '#2C3F25';
+    ctx.fillRect(-8, -5.2, 11, 10.4);
+    ctx.strokeRect(-8, -5.2, 11, 10.4);
+    ctx.strokeStyle = '#6B786A';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(3, 0);
+    ctx.lineTo(18, 0);
+    ctx.stroke();
+    return;
+  }
+
+  if (id === 'nasams') {
+    ctx.fillStyle = '#12161B';
+    for (const wx of [-11.5, -0.5, 10.5]) {
+      for (const wy of [-10.0, 7.8]) {
+        ctx.fillRect(wx - 2.4, wy, 4.8, 2.2);
+      }
+    }
+    ctx.fillStyle = '#22331C';
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.roundRect(-14.8, -7.8, 29.6, 15.6, 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#101822';
+    ctx.fillRect(10.8, -6.0, 2.4, 12.0);
+    for (let col = 0; col < 3; col++) {
+      const cy = -4.6 + col * 3.4;
+      ctx.fillStyle = col * 2 < ammo ? '#2C4025' : '#15191F';
+      ctx.fillRect(-11.5, cy, 18.5, 2.6);
+      ctx.strokeRect(-11.5, cy, 18.5, 2.6);
+    }
+    return;
+  }
+
+  if (id === 'osa') {
+    ctx.fillStyle = '#12161B';
+    for (const wx of [-11.5, 0, 11]) {
+      for (const wy of [-10.2, 7.8]) {
+        ctx.fillRect(wx - 2.5, wy, 5.0, 2.4);
+      }
+    }
+    ctx.fillStyle = '#22331C';
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.roundRect(-15.5, -8.2, 31, 16.4, 2.4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#5F7159';
+    ctx.fillRect(-3.5, -6.0, 2.4, 12.0);
+    for (let i = 0; i < 6; i++) {
+      const side = i < 3 ? -1 : 1;
+      const col = i % 3;
+      ctx.fillStyle = i < ammo ? '#2E4327' : '#11161C';
+      ctx.fillRect(-8.5, side * (3.6 + col * 1.9) - 0.8, 16, 1.5);
+    }
+    return;
+  }
+
+  if (id === 'tunguska') {
+    ctx.fillStyle = '#141815';
+    ctx.fillRect(-15.5, -10.2, 31, 3.0);
+    ctx.fillRect(-15.5, 7.2, 31, 3.0);
+    ctx.fillStyle = '#22331C';
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.roundRect(-14.5, -7.8, 29, 15.6, 1.8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#6C786C';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, -5.6);
+    ctx.lineTo(14.5, -5.6);
+    ctx.moveTo(0, 5.6);
+    ctx.lineTo(14.5, 5.6);
+    ctx.stroke();
+    ctx.fillStyle = '#293B22';
+    ctx.fillRect(-9, -5.2, 11.5, 10.4);
+    ctx.strokeRect(-9, -5.2, 11.5, 10.4);
+    ctx.fillStyle = '#304528';
+    ctx.fillRect(-8.5, -8.2, 11, 2.4);
+    ctx.fillRect(-8.5, 5.8, 11, 2.4);
+    return;
+  }
+
+  if (id === 'iris-t' || id === 's300' || id === 's400' || id === 's300vm') {
+    // Heavy 8x8 TELAR / TEL Launcher (MAN HX 8x8 for IRIS-T SLM / MAZ-543 8x8 for S-300PS / GM-830 for S-300VM)
     ctx.fillStyle = '#12161B';
     for (const wx of [-13, -5, 4, 12]) {
       for (const wy of [-10.6, 8.2]) {
@@ -2922,9 +3494,9 @@ export function drawRealisticPvoTopDown(
     }
 
     const chassisGrad = ctx.createLinearGradient(0, -8.2, 0, 8.2);
-    chassisGrad.addColorStop(0, '#62705A');
-    chassisGrad.addColorStop(0.5, '#475340');
-    chassisGrad.addColorStop(1, '#293125');
+    chassisGrad.addColorStop(0, '#2F4328');
+    chassisGrad.addColorStop(0.5, '#21311B');
+    chassisGrad.addColorStop(1, '#141E10');
     ctx.fillStyle = chassisGrad;
     ctx.strokeStyle = rim;
     ctx.lineWidth = 0.85;
@@ -2933,26 +3505,30 @@ export function drawRealisticPvoTopDown(
     ctx.fill();
     ctx.stroke();
 
-    if (id === 's300') {
-      // Iconic MAZ-543 split twin-cab front with central radiator bay
-      ctx.fillStyle = '#53604B';
+    if (id === 's300' || id === 's400' || id === 's300vm') {
+      // Iconic MAZ-543 / BAZ-69092 / GM-830 split twin-cab front with central radiator bay
+      ctx.fillStyle = '#273921';
       ctx.strokeStyle = rim;
       ctx.lineWidth = 0.65;
       ctx.fillRect(9.2, -7.8, 6.2, 5.2);
       ctx.strokeRect(9.2, -7.8, 6.2, 5.2);
       ctx.fillRect(9.2, 2.6, 6.2, 5.2);
       ctx.strokeRect(9.2, 2.6, 6.2, 5.2);
-      ctx.fillStyle = '#1E251F';
+      ctx.fillStyle = '#151D13';
       ctx.fillRect(9.5, -2.5, 5.5, 5.0);
       ctx.fillStyle = '#101822';
       ctx.fillRect(13.2, -7.1, 1.7, 3.8);
       ctx.fillRect(13.2, 3.3, 1.7, 3.8);
+      if (id === 's400') {
+        ctx.fillStyle = '#DC2626';
+        ctx.fillRect(6.5, -8.2, 1.8, 1.8);
+      }
 
-      // 4 massive ribbed S-300PS 5P85S TEL cylindrical canisters
+      // 4 massive ribbed S-300PS / S-400 / S-300VM cylindrical canisters
       const canisterYs = [-5.8, -2.0, 1.8, 5.6];
       canisterYs.forEach((cy, idx) => {
         const loaded = idx < ammo;
-        ctx.fillStyle = loaded ? '#586452' : '#1A2026';
+        ctx.fillStyle = loaded ? '#283B22' : '#1A2026';
         ctx.strokeStyle = rim;
         ctx.lineWidth = 0.7;
         ctx.beginPath();
@@ -2960,14 +3536,15 @@ export function drawRealisticPvoTopDown(
         ctx.fill();
         ctx.stroke();
         // Canister stiffening ribs & end-cap ring
-        ctx.fillStyle = loaded ? '#798574' : '#2C333B';
+        ctx.fillStyle = loaded ? '#4B5D44' : '#2C333B';
         ctx.fillRect(-14.2, cy - 1.3, 1.5, 2.6);
         ctx.fillRect(6.5, cy - 1.3, 1.5, 2.6);
+        ctx.fillStyle = loaded ? '#3D4F37' : '#2C333B';
         ctx.fillRect(-5.5, cy - 1.3, 1.1, 2.6);
       });
     } else {
       // MAN HX armored cab + panoramic windshield
-      ctx.fillStyle = '#5A6751';
+      ctx.fillStyle = '#273921';
       ctx.strokeStyle = rim;
       ctx.lineWidth = 0.7;
       ctx.beginPath();
@@ -2981,7 +3558,7 @@ export function drawRealisticPvoTopDown(
       ctx.fillRect(15.0, 4.7, 0.9, 1.8);
 
       // IRIS-T SLM 8-cell VLS launcher rack frame
-      ctx.fillStyle = '#252D28';
+      ctx.fillStyle = '#1A2417';
       ctx.strokeStyle = rim;
       ctx.lineWidth = 0.75;
       ctx.beginPath();
@@ -2994,7 +3571,7 @@ export function drawRealisticPvoTopDown(
         for (const cy of [-3.4, 3.4]) {
           const loaded = cellIdx < ammo;
           cellIdx += 1;
-          ctx.fillStyle = loaded ? '#647264' : '#10151C';
+          ctx.fillStyle = loaded ? '#2A3D23' : '#10151C';
           ctx.strokeStyle = rim;
           ctx.lineWidth = 0.65;
           ctx.beginPath();
@@ -3002,7 +3579,7 @@ export function drawRealisticPvoTopDown(
           ctx.fill();
           ctx.stroke();
           if (loaded) {
-            ctx.fillStyle = '#97A89E';
+            ctx.fillStyle = '#4B6342';
             ctx.beginPath();
             ctx.arc(cx, cy, 1.1, 0, Math.PI * 2);
             ctx.fill();
@@ -3013,7 +3590,7 @@ export function drawRealisticPvoTopDown(
     return;
   }
 
-  if (id === 'radar') {
+  if (id === 'radar' || id === 'ru-radar') {
     // 36D6 / AN/MPQ-65 Mobile Surveillance Radar Complex (6x6 tractor + shelter + stabilizer legs)
     ctx.fillStyle = '#12161B';
     for (const wx of [-11.5, -1, 10]) {
@@ -3025,7 +3602,7 @@ export function drawRealisticPvoTopDown(
     }
 
     // Outrigger support struts
-    ctx.strokeStyle = '#6E7985';
+    ctx.strokeStyle = '#4A5745';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(-11, -7.5);
@@ -3039,9 +3616,9 @@ export function drawRealisticPvoTopDown(
     ctx.stroke();
 
     const g = ctx.createLinearGradient(0, -7.6, 0, 7.6);
-    g.addColorStop(0, '#586753');
-    g.addColorStop(0.5, '#424F3E');
-    g.addColorStop(1, '#283126');
+    g.addColorStop(0, '#2F4328');
+    g.addColorStop(0.5, '#21311B');
+    g.addColorStop(1, '#141E10');
     ctx.fillStyle = g;
     ctx.strokeStyle = rim;
     ctx.lineWidth = 0.85;
@@ -3055,15 +3632,15 @@ export function drawRealisticPvoTopDown(
     ctx.fillRect(10.6, -5.8, 2.8, 11.6);
 
     // Armored radar electronics shelter + cooling grilles
-    ctx.fillStyle = '#333F32';
+    ctx.fillStyle = '#1D2B18';
     ctx.strokeStyle = rim;
     ctx.lineWidth = 0.7;
     ctx.fillRect(-13.4, -6.2, 21.4, 12.4);
     ctx.strokeRect(-13.4, -6.2, 21.4, 12.4);
 
-    ctx.fillStyle = '#202721';
+    ctx.fillStyle = '#141D11';
     ctx.fillRect(-12.2, -4.6, 4.2, 9.2);
-    ctx.fillStyle = '#4B5A4C';
+    ctx.fillStyle = '#2B3E24';
     ctx.beginPath();
     ctx.arc(-1.5, 0, 4.6, 0, Math.PI * 2);
     ctx.fill();
@@ -3073,7 +3650,7 @@ export function drawRealisticPvoTopDown(
 
   // Patriot M901 M860 Semi-Trailer Launcher (4 canted PAC-2/PAC-3 rectangular canisters + outriggers + generator)
   // Heavy ground outrigger stabilizer pads
-  ctx.strokeStyle = '#6A737D';
+  ctx.strokeStyle = '#4B5746';
   ctx.lineWidth = 1.8;
   ctx.beginPath();
   ctx.moveTo(-12, -8.5);
@@ -3100,9 +3677,9 @@ export function drawRealisticPvoTopDown(
 
   // Semi-trailer flatbed deck
   const pg = ctx.createLinearGradient(0, -8.8, 0, 8.8);
-  pg.addColorStop(0, '#626F5A');
-  pg.addColorStop(0.5, '#4B5644');
-  pg.addColorStop(1, '#323A2E');
+  pg.addColorStop(0, '#2F4328');
+  pg.addColorStop(0.5, '#21311B');
+  pg.addColorStop(1, '#141E10');
   ctx.fillStyle = pg;
   ctx.strokeStyle = rim;
   ctx.lineWidth = 0.85;
@@ -3112,9 +3689,9 @@ export function drawRealisticPvoTopDown(
   ctx.stroke();
 
   // Rear generator & hydraulic turntable base
-  ctx.fillStyle = '#2D352B';
+  ctx.fillStyle = '#1B2817';
   ctx.fillRect(-14.4, -6.8, 4.2, 13.6);
-  ctx.fillStyle = '#3D4838';
+  ctx.fillStyle = '#25361F';
   ctx.beginPath();
   ctx.arc(0, 0, 6.2, 0, Math.PI * 2);
   ctx.fill();
@@ -3123,17 +3700,17 @@ export function drawRealisticPvoTopDown(
   for (let i = 0; i < 4; i++) {
     const cy = -7.0 + i * 3.8;
     const loaded = i < ammo;
-    ctx.fillStyle = loaded ? '#68755E' : '#15191F';
+    ctx.fillStyle = loaded ? '#2B3F25' : '#15191F';
     ctx.strokeStyle = rim;
     ctx.lineWidth = 0.7;
     ctx.fillRect(-10.5, cy, 24.5, 3.0);
     ctx.strokeRect(-10.5, cy, 24.5, 3.0);
 
     // Canister structural bands & frangible nose cover
-    ctx.fillStyle = loaded ? '#88957E' : '#252B33';
+    ctx.fillStyle = loaded ? '#3E5436' : '#252B33';
     ctx.fillRect(-2.5, cy + 0.2, 1.3, 2.6);
     ctx.fillRect(5.5, cy + 0.2, 1.3, 2.6);
-    ctx.fillStyle = loaded ? '#B2BEAB' : '#0E1217';
+    ctx.fillStyle = loaded ? '#5A6B52' : '#0E1217';
     ctx.fillRect(12.2, cy + 0.3, 1.6, 2.4);
   }
 }

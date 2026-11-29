@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowLeft,
+  ArrowUpCircle,
   BarChart3,
   BellRing,
   Building2,
@@ -40,7 +41,6 @@ import {
   AirfieldIcon,
   BuildingIcon,
   MunitionIcon,
-  RussianAircraftIcon,
   ShipIcon,
 } from './MunitionIcon';
 import type {
@@ -61,20 +61,19 @@ import {
   RUSSIAN_AIRCRAFT_BY_ID,
   UKRAINIAN_AIRBASE_PRESETS,
   type RussianAirbasePreset,
-  type RussianAircraftId,
 } from '../data/airfields';
-import {
-  INITIAL_AI_BUILDINGS,
-  INITIAL_AI_ENEMY_BUILDINGS,
-} from '../data/aiScenario';
 import {
   AIR_DEFENSE_BY_ID,
   AIR_DEFENSE_SYSTEMS,
   BUILDING_BY_ID,
   BUILDINGS,
+  MAX_BUILDING_LEVEL,
   MUNITION_BY_ID,
   MUNITIONS,
   UA_AIRFIELD_AI_COST,
+  getBuildingLevelStats,
+  getBuildingRepairCost,
+  getBuildingUpgradeCost,
   type AirDefenseId,
   type AltitudeMode,
   type BuildingId,
@@ -122,6 +121,8 @@ interface MobileHudProps {
   formatSimClock: (m: number) => string;
   money: number;
   aiIncomePerSec: number;
+  dailyBuildingsUsed: number;
+  dailyBuildingsMax: number;
   aiWaveNumber: number;
   aiWaveCountdownSec: number;
   aiSurvivedSec: number;
@@ -174,12 +175,9 @@ interface MobileHudProps {
   selectedAircraftMissileSpec: (typeof MUNITIONS)[number] | null;
   airfieldLaunchPoint: RoutePoint | null;
   airfieldMissileWaypoints: RoutePoint[];
-  airfieldModalStep: 'aircraft' | 'missiles' | null;
-  onSetAirfieldModalStep: (step: 'aircraft' | 'missiles' | null) => void;
+  onOpenAirfieldModal: () => void;
   onCancelAirfieldSelection: () => void;
   onSelectAirfield: (id: string | null) => void;
-  onChangeAirfieldAircraft: (airfieldId: string, aircraftId: RussianAircraftId) => void;
-  onChangeAirfieldSalvo: (airfieldId: string, count: number) => void;
   onRemoveAirfield: (id: string) => void;
   onLaunchAirfield: () => void;
   onUndoAirfieldWaypoint: () => void;
@@ -217,6 +215,8 @@ interface MobileHudProps {
   onReloadPvo: (id: string) => void;
   onRepairPvo: (id: string) => void;
   onRemoveBuilding: (id: string) => void;
+  onRepairBuilding: (id: string) => void;
+  onUpgradeBuilding: (id: string) => void;
 
   buildingScale: number;
   onChangeBuildingScale: (v: number) => void;
@@ -297,6 +297,8 @@ export function MobileHud(props: MobileHudProps) {
     formatSimClock,
     money,
     aiIncomePerSec,
+    dailyBuildingsUsed,
+    dailyBuildingsMax,
     aiWaveNumber,
     aiWaveCountdownSec,
     aiSurvivedSec,
@@ -344,12 +346,9 @@ export function MobileHud(props: MobileHudProps) {
     selectedAircraftMissileSpec,
     airfieldLaunchPoint,
     airfieldMissileWaypoints,
-    airfieldModalStep,
-    onSetAirfieldModalStep,
+    onOpenAirfieldModal,
     onCancelAirfieldSelection,
     onSelectAirfield,
-    onChangeAirfieldAircraft,
-    onChangeAirfieldSalvo,
     onRemoveAirfield,
     onLaunchAirfield,
     onUndoAirfieldWaypoint,
@@ -384,6 +383,8 @@ export function MobileHud(props: MobileHudProps) {
     onReloadPvo,
     onRepairPvo,
     onRemoveBuilding,
+    onRepairBuilding,
+    onUpgradeBuilding,
     buildingScale,
     onChangeBuildingScale,
     sirenEnabled,
@@ -421,7 +422,7 @@ export function MobileHud(props: MobileHudProps) {
 
   const [activeSheet, setActiveSheet] = useState<MobileSheet>('none');
   const [catalogTab, setCatalogTab] = useState<MobileCatalogTab>(
-    gameMode === 'ai' ? 'pvo' : 'strike',
+    gameMode === 'ai' ? 'infra' : 'strike',
   );
   const [statsTab, setStatsTab] = useState<'stats' | 'log'>('stats');
   const [journalFilter, setJournalFilter] = useState<'all' | 'intercept' | 'impact' | 'miss' | 'launch'>('all');
@@ -434,7 +435,7 @@ export function MobileHud(props: MobileHudProps) {
   const mapStyleOptions = getMapStyleOptions(lang);
 
   useEffect(() => {
-    setCatalogTab(gameMode === 'ai' ? 'pvo' : 'strike');
+    setCatalogTab(gameMode === 'ai' ? 'infra' : 'strike');
     setJournalFilter('all');
     setActiveSheet('none');
   }, [gameMode]);
@@ -521,33 +522,25 @@ export function MobileHud(props: MobileHudProps) {
         (selectedAirfield && selectedAircraftSpec && selectedAircraftMissileSpec),
     );
 
-  const selectedAirfieldAllowedIds: RussianAircraftId[] = (() => {
-    if (!selectedAirfield) return [];
-    if (selectedAirfield.availableAircraftIds?.length) {
-      return selectedAirfield.availableAircraftIds;
-    }
-    if (selectedAirfield.presetId) {
-      const preset =
-        RUSSIAN_AIRBASE_PRESETS.find((p) => p.id === selectedAirfield.presetId) ??
-        UKRAINIAN_AIRBASE_PRESETS.find((p) => p.id === selectedAirfield.presetId);
-      if (preset) return preset.availableAircraftIds;
-    }
-    return [selectedAirfield.selectedAircraftId];
-  })();
-  const airfieldAircraftOptions = ALL_AIRCRAFT.filter((ac) =>
-    selectedAirfieldAllowedIds.includes(ac.id),
-  );
-
   const totalAlerts = stats.droneAlertRaions + stats.missileAlertRaions;
   const playerBuildings = buildings.filter((b) => !b.isAi);
+  const alivePlayerBuildings = playerBuildings.filter((b) => b.hp > 0);
   const aiEnemyBuildings = buildings.filter((b) => Boolean(b.isAi));
+  const aliveAiEnemyBuildings = aiEnemyBuildings.filter((b) => b.hp > 0);
+  const playerAirDefenses = airDefenses.filter((p) => !p.isAi);
+  const alivePlayerAirDefenses = playerAirDefenses.filter((p) => p.hp > 0);
+  const aiEnemyPvo = airDefenses.filter((p) => Boolean(p.isAi));
+  const aliveAiEnemyPvo = aiEnemyPvo.filter((p) => p.hp > 0);
   const aiAirfields = airfields.filter((af) => af.isAi);
   const aiLaunchers = launchers.filter((l) => l.isAi);
   const playerUnitsCount =
-    playerAirfields.length + playerLaunchers.length + airDefenses.length + playerBuildings.length;
-  const damagedPvosCount = airDefenses.filter((p) => p.hp < p.maxHp).length;
-  const lowAmmoPvosCount = airDefenses.filter(
-    (p) => !AIR_DEFENSE_BY_ID[p.airDefenseId].isRadar && p.ammo === 0,
+    playerAirfields.length +
+    playerLaunchers.length +
+    alivePlayerAirDefenses.length +
+    alivePlayerBuildings.length;
+  const damagedPvosCount = playerAirDefenses.filter((p) => p.hp > 0 && p.hp < p.maxHp).length;
+  const lowAmmoPvosCount = playerAirDefenses.filter(
+    (p) => p.hp > 0 && !AIR_DEFENSE_BY_ID[p.airDefenseId].isRadar && p.ammo === 0,
   ).length;
   const visibleJournalEntries = eventLog.filter((ev) => {
     if (journalFilter === 'all') return true;
@@ -1338,69 +1331,116 @@ export function MobileHud(props: MobileHudProps) {
               </div>
             )
           ) : selectedAirfield && selectedAircraftSpec && selectedAircraftMissileSpec ? (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="truncate font-medium text-slate-100">
-                  <strong
-                    className={
-                      selectedAirfield.faction === 'UA' ? 'text-sky-300' : 'text-amber-300'
-                    }
+            selectedAircraftSpec.roleType === 'interceptor' ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate font-medium text-slate-100">
+                    <strong
+                      className={
+                        selectedAirfield.faction === 'UA' ? 'text-sky-300' : 'text-amber-300'
+                      }
+                    >
+                      {selectedAirfield.name}
+                    </strong>{' '}
+                    · {selectedAircraftSpec.shortName}
+                  </span>
+                  <span
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold shrink-0 ${
+                      selectedAircraftSpec.canInterceptMissiles
+                        ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
+                        : 'border-cyan-500/40 bg-cyan-500/15 text-cyan-300'
+                    }`}
                   >
-                    {selectedAirfield.name}
-                  </strong>{' '}
-                  · {selectedAircraftSpec.shortName} ({selectedAirfield.salvoCount}×{' '}
-                  {selectedAircraftMissileSpec.shortName})
-                </span>
-                <span className="font-mono-tabular text-[11px] text-rose-300 shrink-0">
-                  {airfieldLaunchPoint
-                    ? `${mt.targetsWord}: ${airfieldMissileWaypoints.length}`
-                    : mt.launchPt}
-                </span>
+                    {selectedAircraftSpec.canInterceptMissiles
+                      ? t.dronesAndMissilesBadge
+                      : t.dronesOnlyBadge}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-300 truncate">
+                  {selectedAircraftSpec.canInterceptMissiles
+                    ? t.interceptorMissileHint
+                    : t.interceptorPatrolHint}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onOpenAirfieldModal}
+                    className="flex-1 min-h-[44px] flex items-center justify-center gap-1 rounded-xl border border-amber-400/60 bg-amber-500/15 text-xs font-semibold text-amber-200 cursor-pointer"
+                  >
+                    <Plane className="h-3.5 w-3.5" />
+                    <span>{mt.aircraftBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onCancelAirfieldSelection}
+                    aria-label={mt.deselect}
+                    className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-[#0E1726] text-slate-300 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onSetAirfieldModalStep('aircraft')}
-                  className="flex-1 min-h-[44px] flex items-center justify-center gap-1 rounded-xl border border-amber-400/60 bg-amber-500/15 text-xs font-semibold text-amber-200 cursor-pointer"
-                >
-                  <Plane className="h-3.5 w-3.5" />
-                  <span>{mt.aircraftBtn}</span>
-                </button>
-                {airfieldLaunchPoint && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={airfieldMissileWaypoints.length === 0}
-                      onClick={onLaunchAirfield}
-                      className="flex-1 min-h-[44px] rounded-xl bg-amber-500 disabled:opacity-40 text-xs font-bold text-slate-950 cursor-pointer"
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate font-medium text-slate-100">
+                    <strong
+                      className={
+                        selectedAirfield.faction === 'UA' ? 'text-sky-300' : 'text-amber-300'
+                      }
                     >
-                      {mt.launchWord}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={airfieldMissileWaypoints.length === 0}
-                      onClick={onUndoAirfieldWaypoint}
-                      aria-label={t.back}
-                      className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-[#0E1726] disabled:opacity-40 text-slate-200 cursor-pointer"
-                    >
-                      <Undo2 className="h-4 w-4" />
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onResetAirfieldPoints();
-                    onSetAirfieldModalStep(null);
-                    onSelectAirfield(null);
-                  }}
-                  aria-label={mt.deselect}
-                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-[#0E1726] text-slate-300 cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                      {selectedAirfield.name}
+                    </strong>{' '}
+                    · {selectedAircraftSpec.shortName} ({selectedAirfield.salvoCount}×{' '}
+                    {selectedAircraftMissileSpec.shortName})
+                  </span>
+                  <span className="font-mono-tabular text-[11px] text-rose-300 shrink-0">
+                    {airfieldLaunchPoint
+                      ? `${mt.targetsWord}: ${airfieldMissileWaypoints.length}`
+                      : mt.launchPt}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onOpenAirfieldModal}
+                    className="flex-1 min-h-[44px] flex items-center justify-center gap-1 rounded-xl border border-amber-400/60 bg-amber-500/15 text-xs font-semibold text-amber-200 cursor-pointer"
+                  >
+                    <Plane className="h-3.5 w-3.5" />
+                    <span>{mt.aircraftBtn}</span>
+                  </button>
+                  {airfieldLaunchPoint && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={airfieldMissileWaypoints.length === 0}
+                        onClick={onLaunchAirfield}
+                        className="flex-1 min-h-[44px] rounded-xl bg-amber-500 disabled:opacity-40 text-xs font-bold text-slate-950 cursor-pointer"
+                      >
+                        {mt.launchWord}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={airfieldMissileWaypoints.length === 0}
+                        onClick={onUndoAirfieldWaypoint}
+                        aria-label={t.back}
+                        className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-[#0E1726] disabled:opacity-40 text-slate-200 cursor-pointer"
+                      >
+                        <Undo2 className="h-4 w-4" />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onCancelAirfieldSelection}
+                    aria-label={mt.deselect}
+                    className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-[#0E1726] text-slate-300 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
-            </div>
+            )
           ) : null}
         </div>
       )}
@@ -1537,9 +1577,6 @@ export function MobileHud(props: MobileHudProps) {
                                     : `${RUSSIAN_AIRBASE_PRESETS.length} баз`}
                                 </span>
                               </div>
-                              <div className="mt-0.5 text-[11px] text-slate-400 truncate">
-                                Ту-95МС, Ту-160, МиГ-31К, Су-57 · Х-101 / Кинжал
-                              </div>
                             </div>
                           </button>
 
@@ -1548,10 +1585,6 @@ export function MobileHud(props: MobileHudProps) {
                               {RUSSIAN_AIRBASE_PRESETS.map((preset) => {
                                 const isPlaced = airfields.some((a) => a.presetId === preset.id);
                                 const aircraft = RUSSIAN_AIRCRAFT_BY_ID[preset.defaultAircraftId];
-                                const missile = MUNITION_BY_ID[aircraft.missileId];
-                                const rosterNames = preset.availableAircraftIds
-                                  .map((id) => RUSSIAN_AIRCRAFT_BY_ID[id].shortName)
-                                  .join(' / ');
                                 return (
                                   <button
                                     key={preset.id}
@@ -1560,26 +1593,21 @@ export function MobileHud(props: MobileHudProps) {
                                       onDeployPresetAirbase(preset);
                                       setActiveSheet('none');
                                     }}
-                                    className={`w-full min-h-[52px] flex items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer ${
+                                    className={`w-full min-h-[48px] flex items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer ${
                                       isPlaced ? 'bg-amber-500/12' : 'active:bg-[#0D1522]'
                                     }`}
                                   >
-                                    <div className="min-w-0 flex-1">
-                                      <div className="flex items-center gap-1.5">
-                                        <Plane
-                                          className="h-3.5 w-3.5 shrink-0"
-                                          style={{ color: aircraft.accentColor }}
-                                        />
-                                        <span className="text-xs font-semibold text-slate-100 truncate">
-                                          {preset.name}
-                                        </span>
-                                        <span className="text-[10.5px] text-slate-500 truncate">
-                                          {preset.region}
-                                        </span>
-                                      </div>
-                                      <div className="mt-0.5 font-mono-tabular text-[10.5px] text-slate-400 truncate">
-                                        {rosterNames} · {aircraft.missileCount}× {missile.shortName}
-                                      </div>
+                                    <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                                      <Plane
+                                        className="h-3.5 w-3.5 shrink-0"
+                                        style={{ color: aircraft.accentColor }}
+                                      />
+                                      <span className="text-xs font-semibold text-slate-100 truncate">
+                                        {preset.name}
+                                      </span>
+                                      <span className="text-[10.5px] text-slate-500 truncate">
+                                        {preset.region}
+                                      </span>
                                     </div>
                                     <span
                                       className={`font-mono-tabular text-[11px] font-semibold whitespace-nowrap shrink-0 ${
@@ -1727,9 +1755,6 @@ export function MobileHud(props: MobileHudProps) {
                                       : t.basesCount(UKRAINIAN_AIRBASE_PRESETS.length)}
                                 </span>
                               </div>
-                              <div className="mt-0.5 text-[11px] text-slate-400 truncate">
-                                Су-24М, F-16AM, МиГ-29 · Storm Shadow / AASM
-                              </div>
                             </div>
                           </button>
 
@@ -1738,12 +1763,8 @@ export function MobileHud(props: MobileHudProps) {
                               {UKRAINIAN_AIRBASE_PRESETS.map((preset) => {
                                 const isPlaced = airfields.some((a) => a.presetId === preset.id);
                                 const aircraft = getAircraftLocalized(preset.defaultAircraftId, lang);
-                                const missile = getMunitionLocalized(aircraft.missileId, lang);
                                 const cantAffordAf =
                                   gameMode === 'ai' && !isPlaced && money < UA_AIRFIELD_AI_COST;
-                                const rosterNames = preset.availableAircraftIds
-                                  .map((id) => getAircraftLocalized(id, lang).shortName)
-                                  .join(' / ');
                                 return (
                                   <button
                                     key={preset.id}
@@ -1752,7 +1773,7 @@ export function MobileHud(props: MobileHudProps) {
                                       onDeployPresetAirbase(preset);
                                       if (!cantAffordAf) setActiveSheet('none');
                                     }}
-                                    className={`w-full min-h-[52px] flex items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer ${
+                                    className={`w-full min-h-[48px] flex items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer ${
                                       isPlaced
                                         ? 'bg-sky-500/14'
                                         : cantAffordAf
@@ -1760,22 +1781,17 @@ export function MobileHud(props: MobileHudProps) {
                                           : 'active:bg-[#0D1522]'
                                     }`}
                                   >
-                                    <div className="min-w-0 flex-1">
-                                      <div className="flex items-center gap-1.5">
-                                        <Plane
-                                          className="h-3.5 w-3.5 shrink-0"
-                                          style={{ color: aircraft.accentColor }}
-                                        />
-                                        <span className="text-xs font-semibold text-slate-100 truncate">
-                                          {preset.name}
-                                        </span>
-                                        <span className="text-[10.5px] text-slate-500 truncate">
-                                          {preset.region}
-                                        </span>
-                                      </div>
-                                      <div className="mt-0.5 font-mono-tabular text-[10.5px] text-slate-400 truncate">
-                                        {rosterNames} · {aircraft.missileCount}× {missile.shortName}
-                                      </div>
+                                    <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                                      <Plane
+                                        className="h-3.5 w-3.5 shrink-0"
+                                        style={{ color: aircraft.accentColor }}
+                                      />
+                                      <span className="text-xs font-semibold text-slate-100 truncate">
+                                        {preset.name}
+                                      </span>
+                                      <span className="text-[10.5px] text-slate-500 truncate">
+                                        {preset.region}
+                                      </span>
                                     </div>
                                     <span
                                       className={`font-mono-tabular text-[11px] font-semibold whitespace-nowrap shrink-0 ${
@@ -1876,77 +1892,106 @@ export function MobileHud(props: MobileHudProps) {
                   )}
 
                   {catalogTab === 'pvo' && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-baseline justify-between">
+                    <div className="space-y-2.5">
+                      <div className="flex items-baseline justify-between gap-2">
                         <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                           {t.pvoSectionTitle}
                         </span>
                         <span className="font-mono-tabular text-[10.5px] text-emerald-400">
-                          {t.autoInterceptTag}
+                          {gameMode === 'ai'
+                            ? `${t.autoInterceptTag} · ${t.unlimitedTag}`
+                            : t.autoInterceptTag}
                         </span>
                       </div>
-                      <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
-                        {AIR_DEFENSE_SYSTEMS.map((rawPvo) => {
-                          const pvo = getPvoLocalized(rawPvo.id, lang);
-                          const isPending =
-                            pendingPlacement?.kind === 'pvo' && pendingPlacement.id === pvo.id;
-                          const cantAfford = gameMode === 'ai' && money < pvo.cost;
-                          const unitWord =
-                            pvo.id === 'mg-pickup'
-                              ? t.roundsShort
-                              : pvo.isGun
-                                ? t.burstsShort
-                                : t.missilesShort;
-                          return (
-                            <button
-                              key={pvo.id}
-                              type="button"
-                              onClick={() => {
-                                onSelectPvoCatalog(pvo.id);
-                                if (!cantAfford) setActiveSheet('none');
-                              }}
-                              className={`w-full min-h-[60px] flex items-center gap-3 px-3 py-2.5 text-left cursor-pointer ${
-                                isPending
-                                  ? 'bg-emerald-500/14'
-                                  : cantAfford
-                                    ? 'opacity-50'
-                                    : 'active:bg-[#0D1522]'
-                              }`}
-                            >
-                              <AirDefenseIcon id={pvo.id} className="w-12 h-8 shrink-0" />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-xs font-semibold text-slate-100 truncate">
-                                    {pvo.name}
-                                  </span>
-                                  {isPending ? (
-                                    <span className="font-mono-tabular text-[11px] font-semibold text-emerald-300 whitespace-nowrap shrink-0">
-                                      {t.onMapWord}
-                                    </span>
-                                  ) : (
-                                    <span
-                                      className={`font-mono-tabular text-xs font-bold whitespace-nowrap shrink-0 ${
-                                        gameMode === 'ai'
-                                          ? cantAfford
-                                            ? 'text-red-400'
-                                            : 'text-amber-300'
-                                          : 'text-slate-300'
-                                      }`}
-                                    >
-                                      {gameMode === 'ai' ? `$${pvo.cost}` : `${pvo.maxHp} HP`}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="mt-0.5 font-mono-tabular text-[11px] text-slate-400 truncate">
-                                  {pvo.isRadar
-                                    ? t.radarOverview(pvo.rangeKm)
-                                    : t.pvoSpecsLine(pvo.rangeKm, pvo.maxAmmo, unitWord, pvo.cooldownSec)}
-                                </div>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
+
+                      {(gameMode === 'ai'
+                        ? [
+                            {
+                              title: t.pvoUaTitle,
+                              items: AIR_DEFENSE_SYSTEMS.filter((p) => p.faction !== 'RU'),
+                            },
+                          ]
+                        : [
+                            {
+                              title: t.pvoUaTitle,
+                              items: AIR_DEFENSE_SYSTEMS.filter((p) => p.faction !== 'RU'),
+                            },
+                            {
+                              title: t.pvoRuTitle,
+                              items: AIR_DEFENSE_SYSTEMS.filter((p) => p.faction === 'RU'),
+                            },
+                          ]
+                      ).map((group) => (
+                        <div key={group.title} className="space-y-1">
+                          {gameMode === 'sandbox' && (
+                            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 px-0.5">
+                              {group.title}
+                            </div>
+                          )}
+                          <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
+                            {group.items.map((rawPvo) => {
+                              const pvo = getPvoLocalized(rawPvo.id, lang);
+                              const isPending =
+                                pendingPlacement?.kind === 'pvo' && pendingPlacement.id === pvo.id;
+                              const cantAfford = gameMode === 'ai' && money < pvo.cost;
+                              const unitWord =
+                                pvo.id === 'mg-pickup'
+                                  ? t.roundsShort
+                                  : pvo.isGun
+                                    ? t.burstsShort
+                                    : t.missilesShort;
+                              return (
+                                <button
+                                  key={pvo.id}
+                                  type="button"
+                                  onClick={() => {
+                                    onSelectPvoCatalog(pvo.id);
+                                    if (!cantAfford) setActiveSheet('none');
+                                  }}
+                                  className={`w-full min-h-[60px] flex items-center gap-3 px-3 py-2.5 text-left cursor-pointer ${
+                                    isPending
+                                      ? 'bg-emerald-500/14'
+                                      : cantAfford
+                                        ? 'opacity-50'
+                                        : 'active:bg-[#0D1522]'
+                                  }`}
+                                >
+                                  <AirDefenseIcon id={pvo.id} className="w-12 h-8 shrink-0" />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-xs font-semibold text-slate-100 truncate">
+                                        {pvo.name}
+                                      </span>
+                                      {isPending ? (
+                                        <span className="font-mono-tabular text-[11px] font-semibold text-emerald-300 whitespace-nowrap shrink-0">
+                                          {t.onMapWord}
+                                        </span>
+                                      ) : (
+                                        <span
+                                          className={`font-mono-tabular text-xs font-bold whitespace-nowrap shrink-0 ${
+                                            gameMode === 'ai'
+                                              ? cantAfford
+                                                ? 'text-red-400'
+                                                : 'text-amber-300'
+                                              : 'text-slate-300'
+                                          }`}
+                                        >
+                                          {gameMode === 'ai' ? `$${pvo.cost}` : `${pvo.maxHp} HP`}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="mt-0.5 font-mono-tabular text-[11px] text-slate-400 truncate">
+                                      {pvo.isRadar
+                                        ? t.radarOverview(pvo.rangeKm)
+                                        : t.pvoSpecsLine(pvo.rangeKm, pvo.maxAmmo, unitWord, pvo.cooldownSec)}
+                                    </div>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   )}
 
@@ -2043,77 +2088,193 @@ export function MobileHud(props: MobileHudProps) {
                         </div>
                       ) : (
                         <>
+                          <div className="flex items-center justify-between rounded border border-slate-800 bg-[#070B12] px-3 py-2 text-xs font-mono-tabular">
+                            <span
+                              className={
+                                dailyBuildingsUsed >= dailyBuildingsMax
+                                  ? 'text-rose-300 font-semibold'
+                                  : 'text-sky-300 font-semibold'
+                              }
+                            >
+                              {t.dailyLimitLabel(dailyBuildingsUsed, dailyBuildingsMax)}
+                            </span>
+                            <span className="text-slate-400">{BUILDINGS.length}</span>
+                          </div>
+
                           <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
-                            <div className="flex items-center justify-between px-3 py-2 text-xs">
-                              <span className="text-slate-400">{t.objectsInOrder}</span>
-                              <strong className="font-mono-tabular text-emerald-300">
-                                {playerBuildings.length}/{INITIAL_AI_BUILDINGS.length} (
-                                {buildingsIntegrityPct}%)
-                              </strong>
-                            </div>
-                            {playerBuildings.map((b, idx) => {
-                              const spec = getBuildingLocalized(b.buildingId, lang);
+                            {BUILDINGS.map((rawBldg) => {
+                              const bldg = getBuildingLocalized(rawBldg.id, lang);
+                              const isPending =
+                                pendingPlacement?.kind === 'infra' &&
+                                pendingPlacement.id === bldg.id;
+                              const cantAfford = money < bldg.cost;
+                              const limitReached = dailyBuildingsUsed >= dailyBuildingsMax;
                               return (
                                 <button
-                                  key={b.id}
+                                  key={bldg.id}
                                   type="button"
                                   onClick={() => {
-                                    onFocusCoords({ lat: b.lat, lng: b.lng });
-                                    setActiveSheet('none');
+                                    onSelectInfraCatalog(bldg.id);
+                                    if (!cantAfford && !limitReached) setActiveSheet('none');
                                   }}
-                                  className="w-full min-h-[48px] flex items-center justify-between gap-2 px-3 py-2 text-left active:bg-[#0D1522] cursor-pointer"
+                                  className={`w-full min-h-[58px] flex items-center gap-3 px-3 py-2.5 text-left cursor-pointer ${
+                                    isPending
+                                      ? 'bg-sky-500/14'
+                                      : cantAfford || limitReached
+                                        ? 'opacity-50'
+                                        : 'active:bg-[#0D1522]'
+                                  }`}
                                 >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <Building2
-                                      className="h-4 w-4 shrink-0"
-                                      style={{ color: spec.accentColor }}
-                                    />
-                                    <span className="text-xs font-semibold text-slate-100 truncate">
-                                      #{idx + 1} · {spec.name}
-                                    </span>
+                                  <BuildingIcon id={bldg.id} className="w-12 h-8 shrink-0" />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-xs font-semibold text-slate-100 truncate">
+                                        {bldg.name}
+                                      </span>
+                                      {isPending ? (
+                                        <span className="font-mono-tabular text-[11px] font-semibold text-sky-300 whitespace-nowrap shrink-0">
+                                          {t.onMapWord}
+                                        </span>
+                                      ) : (
+                                        <span
+                                          className={`font-mono-tabular text-xs font-bold whitespace-nowrap shrink-0 ${
+                                            cantAfford || limitReached
+                                              ? 'text-red-400'
+                                              : 'text-amber-300'
+                                          }`}
+                                        >
+                                          ${bldg.cost}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="mt-0.5 font-mono-tabular text-[11px] text-slate-400 truncate">
+                                      +${bldg.incomePerSec}{t.perSecShort} · {bldg.maxHp} HP · {bldg.category}
+                                    </div>
                                   </div>
-                                  <span className="font-mono-tabular text-[11px] text-slate-400 whitespace-nowrap shrink-0">
-                                    {Math.ceil(b.hp)}/{b.maxHp} HP · +${spec.incomePerSec}
-                                    {t.perSecShort}
-                                  </span>
                                 </button>
                               );
                             })}
                           </div>
 
-                          <div className="border border-rose-900/50 rounded bg-[#10090C] divide-y divide-rose-950/70 overflow-hidden">
-                            <div className="flex items-center justify-between px-3 py-2 text-xs">
-                              <span className="text-rose-300 font-semibold">{t.enemyTargetsTitle}</span>
-                              <strong className="font-mono-tabular text-rose-300">
-                                {aiEnemyBuildings.length}/{INITIAL_AI_ENEMY_BUILDINGS.length}
-                              </strong>
-                            </div>
-                            {aiEnemyBuildings.map((b, idx) => {
-                              const spec = getBuildingLocalized(b.buildingId, lang);
-                              const tpl = INITIAL_AI_ENEMY_BUILDINGS.find((x) => x.id === b.id);
-                              return (
-                                <button
-                                  key={b.id}
-                                  type="button"
-                                  onClick={() => {
-                                    onFocusCoords({ lat: b.lat, lng: b.lng, zoom: 6 });
-                                    setActiveSheet('none');
-                                  }}
-                                  className="w-full min-h-[48px] flex items-center justify-between gap-2 px-3 py-2 text-left active:bg-rose-950/40 cursor-pointer"
-                                >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <Crosshair className="h-4 w-4 text-rose-400 shrink-0" />
-                                    <span className="text-xs font-semibold text-rose-100 truncate">
-                                      #{idx + 1} · {tpl ? tpl.label : spec.name}
-                                    </span>
+                          {playerBuildings.length > 0 && (
+                            <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
+                              <div className="flex items-center justify-between px-3 py-2 text-xs">
+                                <span className="text-slate-400">{t.objectsInOrder}</span>
+                                <strong className="font-mono-tabular text-emerald-300">
+                                  {alivePlayerBuildings.length} ({buildingsIntegrityPct}%)
+                                </strong>
+                              </div>
+                              {playerBuildings.map((b, idx) => {
+                                const spec = getBuildingLocalized(b.buildingId, lang);
+                                const isDead = b.hp <= 0;
+                                const bLvl = b.level ?? 1;
+                                const lvlStats = getBuildingLevelStats(b.buildingId, bLvl);
+                                const upgradeCost = getBuildingUpgradeCost(b.buildingId, bLvl);
+                                const repairCost = getBuildingRepairCost(b.buildingId, bLvl, b.hp, b.maxHp);
+                                return (
+                                  <div key={b.id} className={`px-3 py-2 space-y-1.5 ${isDead ? 'opacity-65 bg-[#05080D]' : ''}`}>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onFocusCoords({ lat: b.lat, lng: b.lng });
+                                        setActiveSheet('none');
+                                      }}
+                                      className="w-full min-h-[40px] flex items-center justify-between gap-2 text-left active:bg-[#0D1522] cursor-pointer"
+                                    >
+                                      <div className="flex items-center gap-2.5 min-w-0">
+                                        <Building2
+                                          className="h-4 w-4 shrink-0"
+                                          style={{ color: isDead ? '#475569' : spec.accentColor }}
+                                        />
+                                        <span className={`text-xs font-semibold truncate ${isDead ? 'text-slate-400 line-through' : 'text-slate-100'}`}>
+                                          #{idx + 1} · {spec.name}{' '}
+                                          <span className="font-mono-tabular text-[10px] text-sky-300">
+                                            {t.levelShort(bLvl)}
+                                          </span>
+                                        </span>
+                                      </div>
+                                      <span className={`font-mono-tabular text-[11px] whitespace-nowrap shrink-0 ${isDead ? 'text-rose-400/90' : 'text-slate-400'}`}>
+                                        {Math.max(0, Math.ceil(b.hp))}/{b.maxHp} HP · +${isDead ? 0 : lvlStats.incomePerSec}
+                                        {t.perSecShort}
+                                      </span>
+                                    </button>
+                                    {!isDead && (
+                                      <div className="flex items-center gap-2">
+                                        {b.hp < b.maxHp && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onRepairBuilding(b.id)}
+                                            className="flex-1 min-h-[36px] flex items-center justify-center gap-1 rounded border border-emerald-500/45 bg-emerald-500/15 text-xs font-semibold text-emerald-200 cursor-pointer"
+                                          >
+                                            <Wrench className="h-3.5 w-3.5" />
+                                            <span>
+                                              {t.repairBtn} {gameMode === 'ai' ? `$${repairCost}` : ''}
+                                            </span>
+                                          </button>
+                                        )}
+                                        {upgradeCost !== null ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => onUpgradeBuilding(b.id)}
+                                            className="flex-1 min-h-[36px] flex items-center justify-center gap-1 rounded border border-amber-500/45 bg-amber-500/15 text-xs font-semibold text-amber-200 cursor-pointer"
+                                          >
+                                            <ArrowUpCircle className="h-3.5 w-3.5" />
+                                            <span>
+                                              {gameMode === 'ai'
+                                                ? t.upgradeBtn(bLvl + 1, upgradeCost)
+                                                : t.levelShort(bLvl + 1)}
+                                            </span>
+                                          </button>
+                                        ) : (
+                                          <span className="rounded border border-slate-700 bg-slate-800/70 px-2 py-1 font-mono-tabular text-[10.5px] font-semibold text-amber-300">
+                                            {t.maxLevelBadge}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
                                   </div>
-                                  <span className="font-mono-tabular text-[11px] text-rose-300 whitespace-nowrap shrink-0">
-                                    {Math.ceil(b.hp)}/{b.maxHp} HP
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {aiEnemyBuildings.length > 0 && (
+                            <div className="border border-rose-900/50 rounded bg-[#10090C] divide-y divide-rose-950/70 overflow-hidden">
+                              <div className="flex items-center justify-between px-3 py-2 text-xs">
+                                <span className="text-rose-300 font-semibold">{t.enemyTargetsTitle}</span>
+                                <strong className="font-mono-tabular text-rose-300">
+                                  {aliveAiEnemyBuildings.length}
+                                </strong>
+                              </div>
+                              {aiEnemyBuildings.map((b, idx) => {
+                                const spec = getBuildingLocalized(b.buildingId, lang);
+                                const isDead = b.hp <= 0;
+                                return (
+                                  <button
+                                    key={b.id}
+                                    type="button"
+                                    onClick={() => {
+                                      onFocusCoords({ lat: b.lat, lng: b.lng, zoom: 6 });
+                                      setActiveSheet('none');
+                                    }}
+                                    className={`w-full min-h-[48px] flex items-center justify-between gap-2 px-3 py-2 text-left active:bg-rose-950/40 cursor-pointer ${
+                                      isDead ? 'opacity-60 bg-[#05080D]' : ''
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <Crosshair className={`h-4 w-4 shrink-0 ${isDead ? 'text-slate-500' : 'text-rose-400'}`} />
+                                      <span className={`text-xs font-semibold truncate ${isDead ? 'text-slate-400 line-through' : 'text-rose-100'}`}>
+                                        #{idx + 1} · {spec.name}
+                                      </span>
+                                    </div>
+                                    <span className={`font-mono-tabular text-[11px] whitespace-nowrap shrink-0 ${isDead ? 'text-slate-500' : 'text-rose-300'}`}>
+                                      {Math.max(0, Math.ceil(b.hp))}/{b.maxHp} HP
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </>
                       )}
                     </div>
@@ -2138,7 +2299,7 @@ export function MobileHud(props: MobileHudProps) {
                         <div className="border border-slate-800/90 rounded divide-y divide-slate-800/80 overflow-hidden bg-[#070B12]">
                           {playerAirfields.map((af) => {
                             const acSpec = getAircraftLocalized(af.selectedAircraftId, lang);
-                            const mSpec = getMunitionLocalized(acSpec.missileId, lang);
+                            const readyBoards = Object.values(af.hangarAircraft ?? {}).reduce((s, n) => s + (n ?? 0), 0);
                             return (
                               <div
                                 key={af.id}
@@ -2159,11 +2320,11 @@ export function MobileHud(props: MobileHudProps) {
                                   />
                                   <div className="min-w-0">
                                     <div className="text-xs font-semibold text-slate-100 truncate">
-                                      {af.name} · {acSpec.shortName}
+                                      {af.name}
                                     </div>
                                     <div className="font-mono-tabular text-[11px] text-slate-400 truncate">
                                       {af.faction === 'UA' ? t.territoryUa : t.territoryRu} ·{' '}
-                                      {af.salvoCount}× {mSpec.shortName}
+                                      {t.afInHangar}: {readyBoards}
                                     </div>
                                   </div>
                                 </button>
@@ -2245,12 +2406,13 @@ export function MobileHud(props: MobileHudProps) {
                             );
                           })}
 
-                          {airDefenses.map((p, idx) => {
+                          {playerAirDefenses.map((p, idx) => {
                             const spec = getPvoLocalized(p.airDefenseId, lang);
+                            const isDead = p.hp <= 0;
                             const reloadCost = Math.round(spec.cost * 0.35);
                             const repairCost = Math.round(spec.cost * 0.25);
                             return (
-                              <div key={p.id} className="px-3 py-2 space-y-1.5">
+                              <div key={p.id} className={`px-3 py-2 space-y-1.5 ${isDead ? 'opacity-65 bg-[#05080D]' : ''}`}>
                                 <div className="flex items-center justify-between gap-2">
                                   <button
                                     type="button"
@@ -2262,16 +2424,18 @@ export function MobileHud(props: MobileHudProps) {
                                   >
                                     <Shield
                                       className="h-4 w-4 shrink-0"
-                                      style={{ color: spec.accentColor }}
+                                      style={{ color: isDead ? '#475569' : spec.accentColor }}
                                     />
                                     <div className="min-w-0">
-                                      <div className="text-xs font-semibold text-slate-100 truncate">
+                                      <div className={`text-xs font-semibold truncate ${isDead ? 'text-slate-400 line-through' : 'text-slate-100'}`}>
                                         {t.pvoShort} #{idx + 1} · {spec.shortName}
                                       </div>
-                                      <div className="text-[11px] font-mono-tabular text-slate-400 truncate">
-                                        {spec.isRadar
-                                          ? `${t.radarLabel} · ${Math.ceil(p.hp)}/${p.maxHp} HP`
-                                          : `${p.ammo}/${p.maxAmmo} · ${Math.ceil(p.hp)}/${p.maxHp} HP`}
+                                      <div className={`text-[11px] font-mono-tabular truncate ${isDead ? 'text-rose-400/90' : 'text-slate-400'}`}>
+                                        {isDead
+                                          ? `0/${p.maxHp} HP`
+                                          : spec.isRadar
+                                            ? `${t.radarLabel} · ${Math.ceil(p.hp)}/${p.maxHp} HP`
+                                            : `${p.ammo}/${p.maxAmmo} · ${Math.ceil(p.hp)}/${p.maxHp} HP`}
                                       </div>
                                     </div>
                                   </button>
@@ -2284,7 +2448,7 @@ export function MobileHud(props: MobileHudProps) {
                                     <Trash2 className="h-4 w-4" />
                                   </button>
                                 </div>
-                                {((!spec.isRadar && p.ammo < p.maxAmmo) || p.hp < p.maxHp) && (
+                                {!isDead && ((!spec.isRadar && p.ammo < p.maxAmmo) || p.hp < p.maxHp) && (
                                   <div className="flex items-center gap-2">
                                     {!spec.isRadar && p.ammo < p.maxAmmo && (
                                       <button
@@ -2320,44 +2484,85 @@ export function MobileHud(props: MobileHudProps) {
 
                           {playerBuildings.map((b, idx) => {
                             const spec = getBuildingLocalized(b.buildingId, lang);
+                            const isDead = b.hp <= 0;
+                            const bLvl = b.level ?? 1;
+                            const lvlStats = getBuildingLevelStats(b.buildingId, bLvl);
+                            const upgradeCost = getBuildingUpgradeCost(b.buildingId, bLvl);
+                            const repairCost = getBuildingRepairCost(b.buildingId, bLvl, b.hp, b.maxHp);
                             return (
-                              <div
-                                key={b.id}
-                                className="flex items-center justify-between gap-2 px-3 py-2"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    onFocusCoords({ lat: b.lat, lng: b.lng });
-                                    setActiveSheet('none');
-                                  }}
-                                  className="flex flex-1 min-h-[44px] items-center gap-2.5 text-left min-w-0 cursor-pointer"
-                                >
-                                  <Building2
-                                    className="h-4 w-4 shrink-0"
-                                    style={{ color: spec.accentColor }}
-                                  />
-                                  <div className="min-w-0">
-                                    <div className="text-xs font-semibold text-slate-100 truncate">
-                                      #{idx + 1} · {spec.name}
-                                    </div>
-                                    <div className="text-[11px] font-mono-tabular text-slate-400 truncate">
-                                      {Math.ceil(b.hp)}/{b.maxHp} HP
-                                      {gameMode === 'ai'
-                                        ? ` · +$${spec.incomePerSec}${t.perSecShort}`
-                                        : ''}
-                                    </div>
-                                  </div>
-                                </button>
-                                {gameMode !== 'ai' && (
+                              <div key={b.id} className={`px-3 py-2 space-y-1.5 ${isDead ? 'opacity-65 bg-[#05080D]' : ''}`}>
+                                <div className="flex items-center justify-between gap-2">
                                   <button
                                     type="button"
-                                    onClick={() => onRemoveBuilding(b.id)}
-                                    aria-label={t.deleteBtn}
-                                    className="flex h-10 w-10 items-center justify-center rounded text-slate-400 active:text-red-300 cursor-pointer shrink-0"
+                                    onClick={() => {
+                                      onFocusCoords({ lat: b.lat, lng: b.lng });
+                                      setActiveSheet('none');
+                                    }}
+                                    className="flex flex-1 min-h-[40px] items-center gap-2.5 text-left min-w-0 cursor-pointer"
                                   >
-                                    <Trash2 className="h-4 w-4" />
+                                    <Building2
+                                      className="h-4 w-4 shrink-0"
+                                      style={{ color: isDead ? '#475569' : spec.accentColor }}
+                                    />
+                                    <div className="min-w-0">
+                                      <div className={`text-xs font-semibold truncate ${isDead ? 'text-slate-400 line-through' : 'text-slate-100'}`}>
+                                        #{idx + 1} · {spec.name}{' '}
+                                        <span className="font-mono-tabular text-[10px] text-sky-300">
+                                          {t.levelShort(bLvl)}
+                                        </span>
+                                      </div>
+                                      <div className={`text-[11px] font-mono-tabular truncate ${isDead ? 'text-rose-400/90' : 'text-slate-400'}`}>
+                                        {Math.max(0, Math.ceil(b.hp))}/{b.maxHp} HP
+                                        {gameMode === 'ai'
+                                          ? ` · +$${isDead ? 0 : lvlStats.incomePerSec}${t.perSecShort}`
+                                          : ''}
+                                      </div>
+                                    </div>
                                   </button>
+                                  {gameMode !== 'ai' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onRemoveBuilding(b.id)}
+                                      aria-label={t.deleteBtn}
+                                      className="flex h-10 w-10 items-center justify-center rounded text-slate-400 active:text-red-300 cursor-pointer shrink-0"
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </button>
+                                  )}
+                                </div>
+                                {!isDead && (
+                                  <div className="flex items-center gap-2">
+                                    {b.hp < b.maxHp && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onRepairBuilding(b.id)}
+                                        className="flex-1 min-h-[38px] flex items-center justify-center gap-1 rounded border border-emerald-500/45 bg-emerald-500/15 text-xs font-semibold text-emerald-200 cursor-pointer"
+                                      >
+                                        <Wrench className="h-3.5 w-3.5" />
+                                        <span>
+                                          {t.repairBtn} {gameMode === 'ai' ? `$${repairCost}` : ''}
+                                        </span>
+                                      </button>
+                                    )}
+                                    {upgradeCost !== null ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => onUpgradeBuilding(b.id)}
+                                        className="flex-1 min-h-[38px] flex items-center justify-center gap-1 rounded border border-amber-500/45 bg-amber-500/15 text-xs font-semibold text-amber-200 cursor-pointer"
+                                      >
+                                        <ArrowUpCircle className="h-3.5 w-3.5" />
+                                        <span>
+                                          {gameMode === 'ai'
+                                            ? t.upgradeBtn(bLvl + 1, upgradeCost)
+                                            : t.levelShort(bLvl + 1)}
+                                        </span>
+                                      </button>
+                                    ) : (
+                                      <span className="rounded border border-slate-700 bg-slate-800/70 px-2 py-1 font-mono-tabular text-[10.5px] font-semibold text-amber-300">
+                                        {t.maxLevelBadge}
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             );
@@ -2365,14 +2570,14 @@ export function MobileHud(props: MobileHudProps) {
                         </div>
                       )}
 
-                      {gameMode === 'ai' && (aiAirfields.length > 0 || aiLaunchers.length > 0) && (
+                      {gameMode === 'ai' && (aiAirfields.length > 0 || aiLaunchers.length > 0 || aiEnemyPvo.length > 0) && (
                         <div className="space-y-1.5 pt-2">
                           <div className="flex items-baseline justify-between">
                             <span className="text-[11px] font-semibold uppercase tracking-wider text-rose-300/90">
                               {mt.aiTechHeader}
                             </span>
                             <span className="font-mono-tabular text-[11px] font-semibold text-rose-300">
-                              {aiAirfields.length + aiLaunchers.length} {t.unitsShort}
+                              {aiAirfields.length + aiLaunchers.length + aliveAiEnemyPvo.length} {t.unitsShort}
                             </span>
                           </div>
                           <div className="border border-rose-900/45 rounded divide-y divide-rose-950/60 overflow-hidden bg-[#10090C]">
@@ -2400,7 +2605,7 @@ export function MobileHud(props: MobileHudProps) {
                                     </div>
                                   </div>
                                   <span className="text-[10.5px] font-mono-tabular text-rose-300 shrink-0">
-                                    {mt.readOnlyTag}
+                                    {acSpec.roleType === 'interceptor' ? t.patrolShort : mt.readOnlyTag}
                                   </span>
                                 </button>
                               );
@@ -2440,6 +2645,39 @@ export function MobileHud(props: MobileHudProps) {
                                   </div>
                                   <span className="text-[10.5px] font-mono-tabular text-rose-300 shrink-0">
                                     {l.ammo}/{l.maxAmmo}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                            {aiEnemyPvo.map((p, idx) => {
+                              const spec = getPvoLocalized(p.airDefenseId, lang);
+                              const isDead = p.hp <= 0;
+                              const territory = getTerritoryAt(p.lat, p.lng);
+                              return (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  onClick={() => {
+                                    onFocusCoords({ lat: p.lat, lng: p.lng });
+                                    setActiveSheet('none');
+                                  }}
+                                  className={`w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 text-left active:bg-rose-950/40 cursor-pointer ${
+                                    isDead ? 'opacity-60 bg-[#05080D]' : ''
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <Shield className={`h-4 w-4 shrink-0 ${isDead ? 'text-slate-500' : 'text-rose-400'}`} />
+                                    <div className="min-w-0">
+                                      <div className={`text-xs font-semibold truncate ${isDead ? 'text-slate-400 line-through' : 'text-rose-100'}`}>
+                                        {t.pvoShort} #{idx + 1} · {spec.shortName}
+                                      </div>
+                                      <div className="text-[10.5px] font-mono-tabular text-rose-300/80">
+                                        {territory === 'UA' ? t.territoryOccupied : t.territoryRu} · {spec.rangeKm} {t.kmShort}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <span className={`text-[10.5px] font-mono-tabular shrink-0 ${isDead ? 'text-slate-500' : 'text-rose-300'}`}>
+                                    {isDead ? `0/${p.maxHp} HP` : spec.isRadar ? t.radarLabel : `${p.ammo}/${p.maxAmmo}`}
                                   </span>
                                 </button>
                               );
@@ -2710,6 +2948,20 @@ export function MobileHud(props: MobileHudProps) {
                                 ) : post.eventKind === 'dorozvedka' ? (
                                   <span className="truncate font-semibold text-sky-300">
                                     Дорозведка: {formatOblastShortLabel(post.oblast)}
+                                  </span>
+                                ) : post.eventKind === 'air_missile_launch' ? (
+                                  <span className="truncate font-semibold text-rose-300">
+                                    {t.tgAirMissileLaunch}: {post.targetCity ?? post.oblast}
+                                  </span>
+                                ) : post.eventKind === 'air_takeoff' ? (
+                                  <span
+                                    className={`truncate font-semibold ${
+                                      post.isFerryFlight ? 'text-sky-300' : 'text-amber-300'
+                                    }`}
+                                  >
+                                    {post.isFerryFlight
+                                      ? `${t.tgAirFerry} → ${post.ferryTargetAirfieldName ?? post.oblast}`
+                                      : `${t.tgAirTakeoff}: ${post.airfieldName ?? post.oblast}`}
                                   </span>
                                 ) : post.eventKind === 'explosion' ? (
                                   <span className="truncate font-semibold text-orange-300">
@@ -3040,23 +3292,21 @@ export function MobileHud(props: MobileHudProps) {
                       <div className="flex justify-between px-3 py-2 text-xs">
                         <span className="text-slate-400">{t.objectsInOrder}</span>
                         <strong className="font-mono-tabular text-emerald-300">
-                          {gameMode === 'ai'
-                            ? `${playerBuildings.length}/${INITIAL_AI_BUILDINGS.length} (${buildingsIntegrityPct}%)`
-                            : `${playerBuildings.length} (${buildingsIntegrityPct}%)`}
+                          {alivePlayerBuildings.length} ({buildingsIntegrityPct}%)
                         </strong>
                       </div>
                       {gameMode === 'ai' && (
                         <div className="flex justify-between px-3 py-2 text-xs">
                           <span className="text-slate-400">{t.enemyObjectsShort}</span>
                           <strong className="font-mono-tabular text-rose-300">
-                            {aiEnemyBuildings.length}/{INITIAL_AI_ENEMY_BUILDINGS.length}
+                            {aliveAiEnemyBuildings.length}
                           </strong>
                         </div>
                       )}
                       <div className="flex justify-between px-3 py-2 text-xs">
                         <span className="text-slate-400">{t.pvoAndRadars}</span>
                         <strong className="font-mono-tabular text-emerald-300">
-                          {airDefenses.length}
+                          {alivePlayerAirDefenses.length}
                           {(damagedPvosCount > 0 || lowAmmoPvosCount > 0) && (
                             <span className="text-amber-300">
                               {' '}
@@ -3255,152 +3505,7 @@ export function MobileHud(props: MobileHudProps) {
         </button>
       </nav>
 
-      {/* 7. Mobile Airfield Aircraft & Salvo Selector Sheet */}
-      {selectedAirfield &&
-        selectedAircraftSpec &&
-        selectedAircraftMissileSpec &&
-        airfieldModalStep !== null && (
-          <div
-            onClick={onCancelAirfieldSelection}
-            className="fixed inset-0 z-40 flex items-end bg-slate-950/70 backdrop-blur-xs"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-h-[82vh] flex flex-col rounded-t-2xl border-t border-slate-700 bg-[#0A111C] overflow-hidden"
-            >
-              <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-3 bg-[#080D16]">
-                <div className="min-w-0">
-                  <div
-                    className={`text-[11px] font-mono-tabular truncate ${
-                      selectedAirfield.faction === 'UA' ? 'text-sky-300' : 'text-amber-300'
-                    }`}
-                  >
-                    {selectedAirfield.faction === 'UA'
-                      ? t.airfieldBasePrefixUa
-                      : t.airfieldBasePrefixRu}{' '}
-                    «{selectedAirfield.name}»
-                  </div>
-                  <h3 className="text-sm font-bold text-slate-100 truncate">
-                    {airfieldModalStep === 'aircraft'
-                      ? t.aircraftOfBase(airfieldAircraftOptions.length)
-                      : `${getAircraftLocalized(selectedAircraftSpec.id, lang).name} — ${
-                          selectedAircraftSpec.missileId === 'aasm-hammer'
-                            ? t.howManyBombs
-                            : t.howManyMissiles
-                        }`}
-                  </h3>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {airfieldModalStep === 'missiles' && (
-                    <button
-                      type="button"
-                      onClick={() => onSetAirfieldModalStep('aircraft')}
-                      className="min-h-[38px] rounded border border-slate-700 bg-[#0E1726] px-3 text-xs font-medium text-slate-200 cursor-pointer"
-                    >
-                      {t.boardsBack}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={onCancelAirfieldSelection}
-                    aria-label={t.cancelBtn}
-                    className="flex h-10 w-10 items-center justify-center rounded border border-slate-700 bg-[#0E1726] text-slate-300 cursor-pointer"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-
-              {airfieldModalStep === 'aircraft' ? (
-                <div className="tac-scroll flex-1 overflow-y-auto divide-y divide-slate-800">
-                  {airfieldAircraftOptions.map((rawAc) => {
-                    const ac = getAircraftLocalized(rawAc.id, lang);
-                    const mSpec = getMunitionLocalized(ac.missileId, lang);
-                    const isCurrent = selectedAirfield.selectedAircraftId === ac.id;
-                    const isUa = selectedAirfield.faction === 'UA';
-                    return (
-                      <button
-                        key={ac.id}
-                        type="button"
-                        onClick={() => onChangeAirfieldAircraft(selectedAirfield.id, ac.id)}
-                        className={`w-full min-h-[64px] flex items-center gap-3 px-3.5 py-2.5 text-left cursor-pointer ${
-                          isCurrent
-                            ? isUa
-                              ? 'bg-sky-500/16'
-                              : 'bg-amber-500/14'
-                            : 'bg-[#070B12]'
-                        }`}
-                      >
-                        <RussianAircraftIcon id={ac.id} className="w-14 h-9 shrink-0" />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-semibold text-slate-100 truncate">
-                              {ac.name}
-                            </span>
-                            <span
-                              className={`font-mono-tabular text-xs font-semibold shrink-0 ${
-                                isUa ? 'text-sky-300' : 'text-amber-300'
-                              }`}
-                            >
-                              {t.upToWord} {ac.missileCount}× {mSpec.shortName}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-400 truncate">
-                            {ac.role} · -{mSpec.damage} HP
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="p-4 space-y-3">
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {Array.from(
-                      { length: selectedAircraftSpec.missileCount },
-                      (_, idx) => idx + 1,
-                    ).map((count) => {
-                      const mSpec = getMunitionLocalized(selectedAircraftMissileSpec.id, lang);
-                      const totalDmg = count * selectedAircraftMissileSpec.damage;
-                      const isSelectedCount = selectedAirfield.salvoCount === count;
-                      const isUa = selectedAirfield.faction === 'UA';
-                      return (
-                        <button
-                          key={count}
-                          type="button"
-                          onClick={() => {
-                            onChangeAirfieldSalvo(selectedAirfield.id, count);
-                            onSetAirfieldModalStep(null);
-                          }}
-                          className={`min-h-[56px] flex flex-col items-start justify-center rounded-xl border px-3.5 py-2 text-left cursor-pointer ${
-                            isSelectedCount
-                              ? isUa
-                                ? 'border-sky-400 bg-sky-500/20 text-white'
-                                : 'border-amber-400 bg-amber-500/20 text-white'
-                              : 'border-slate-800 bg-[#080D16] text-slate-200'
-                          }`}
-                        >
-                          <span
-                            className={`text-sm font-bold font-mono-tabular ${
-                              isUa ? 'text-sky-300' : 'text-amber-300'
-                            }`}
-                          >
-                            {count}× {mSpec.shortName}
-                          </span>
-                          <span className="text-[11px] text-rose-300 font-mono-tabular">
-                            -{totalDmg} HP
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-      {/* 8. Mobile Game Over / Victory Modal */}
+      {/* 7. Mobile Game Over / Victory Modal */}
       {gameScreen === 'gameover' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4">
           <div

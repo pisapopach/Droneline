@@ -1,5 +1,7 @@
 import type { FlightProfile } from '../data/munitions';
 
+const EXPLOSION_SFX_URL = '/assets/aistudio/universfield-epic-cinematic-explosion-454857_29004b4e.mp3';
+
 class TacticalSoundEngine {
   private ctx: AudioContext | null = null;
   private reverbNode: ConvolverNode | null = null;
@@ -7,6 +9,12 @@ class TacticalSoundEngine {
   private dryBus: GainNode | null = null;
   private shaperCurve: Float32Array<ArrayBuffer> | null = null;
   private muted = false;
+  private explosionRawPromise: Promise<ArrayBuffer | null> | null = null;
+  private explosionAudioBuffer: AudioBuffer | null = null;
+  private explosionDecoding = false;
+  private activeExplosionVoices = 0;
+  private lastExplosionPlayedMs = 0;
+  private lastAirExplosionPlayedMs = 0;
 
   // Background Air-Raid Siren & Munition Audio state
   private sirenEnabled = true;
@@ -111,11 +119,84 @@ class TacticalSoundEngine {
       void this.ctx.resume();
     }
 
+    this.ensureExplosionBufferDecoded(this.ctx);
+
     return {
       ctx: this.ctx,
       dry: this.dryBus!,
       wet: this.reverbNode as unknown as GainNode,
     };
+  }
+
+  private prefetchExplosionRaw(): Promise<ArrayBuffer | null> {
+    if (this.explosionRawPromise) return this.explosionRawPromise;
+    if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+      this.explosionRawPromise = Promise.resolve(null);
+      return this.explosionRawPromise;
+    }
+    this.explosionRawPromise = fetch(EXPLOSION_SFX_URL)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null);
+    return this.explosionRawPromise;
+  }
+
+  private ensureExplosionBufferDecoded(ctx: AudioContext) {
+    if (this.explosionAudioBuffer || this.explosionDecoding) return;
+    this.explosionDecoding = true;
+    void this.prefetchExplosionRaw()
+      .then((raw) => {
+        if (!raw) return null;
+        return ctx.decodeAudioData(raw.slice(0));
+      })
+      .then((decoded) => {
+        if (decoded) {
+          this.explosionAudioBuffer = decoded;
+        }
+      })
+      .catch(() => {
+        // Fallback to procedural synthesizer if decode fails
+      })
+      .finally(() => {
+        this.explosionDecoding = false;
+      });
+  }
+
+  private playExplosionSample(
+    ctx: AudioContext,
+    dry: GainNode,
+    wet: ConvolverNode,
+    gainValue: number,
+    playbackRate: number,
+    wetMix = 0.2,
+  ): boolean {
+    if (!this.explosionAudioBuffer) {
+      this.ensureExplosionBufferDecoded(ctx);
+      return false;
+    }
+    if (this.activeExplosionVoices >= 5) return true;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.explosionAudioBuffer;
+    src.playbackRate.value = playbackRate;
+
+    const dryGain = ctx.createGain();
+    dryGain.gain.value = gainValue;
+    src.connect(dryGain);
+    dryGain.connect(dry);
+
+    if (wetMix > 0.01) {
+      const wetGain = ctx.createGain();
+      wetGain.gain.value = gainValue * wetMix;
+      src.connect(wetGain);
+      wetGain.connect(wet);
+    }
+
+    this.activeExplosionVoices += 1;
+    src.onended = () => {
+      this.activeExplosionVoices = Math.max(0, this.activeExplosionVoices - 1);
+    };
+    src.start(ctx.currentTime);
+    return true;
   }
 
   private createOutdoorImpulse(ctx: AudioContext, durationSec: number): AudioBuffer {
@@ -1467,6 +1548,18 @@ class TacticalSoundEngine {
     if (!g) return;
     const { ctx, dry } = g;
     const wet = this.reverbNode!;
+
+    const nowMs = performance.now();
+    if (this.explosionAudioBuffer) {
+      if (nowMs - this.lastAirExplosionPlayedMs >= (isGun ? 210 : 90)) {
+        this.lastAirExplosionPlayedMs = nowMs;
+        const gainVal = Math.min(0.75, (isGun ? 0.34 : 0.56) * volScale);
+        const rate = (isGun ? 1.22 : 1.1) + (Math.random() - 0.5) * 0.08;
+        this.playExplosionSample(ctx, dry, wet, gainVal, rate, 0.24);
+      }
+      return;
+    }
+
     const now = ctx.currentTime;
     const power = isDrone ? 0.86 : 1.02;
     const dur = 2.0 + power * 0.85;
@@ -1576,6 +1669,18 @@ class TacticalSoundEngine {
     if (!g) return;
     const { ctx, dry } = g;
     const wet = this.reverbNode!;
+
+    const nowMs = performance.now();
+    if (this.explosionAudioBuffer) {
+      if (nowMs - this.lastExplosionPlayedMs < 38) return;
+      this.lastExplosionPlayedMs = nowMs;
+      const baseRate = power > 1.3 ? 0.92 : power < 0.7 ? 1.07 : 1.0;
+      const rate = baseRate * (0.96 + Math.random() * 0.08);
+      const gainVal = Math.min(1.15, (0.68 + power * 0.24) * volScale);
+      this.playExplosionSample(ctx, dry, wet, gainVal, rate, 0.2);
+      return;
+    }
+
     const now = ctx.currentTime;
     const dur = 2.25 + power * 0.95;
 
@@ -1678,3 +1783,6 @@ class TacticalSoundEngine {
 }
 
 export const soundFx = new TacticalSoundEngine();
+if (typeof window !== 'undefined') {
+  void fetch(EXPLOSION_SFX_URL).catch(() => null);
+}

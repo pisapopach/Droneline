@@ -114,8 +114,24 @@ export interface UiText {
   aiTitle: string;
   aiStartBtn: string;
   aiDesc: (playerCount: number, enemyCount: number) => string;
+  aiZeroStartDesc: (money: number, dailyCap: number) => string;
   aiStartBudget: (money: number) => string;
   aiIncomeTag: string;
+  dailyLimitLabel: (used: number, max: number) => string;
+  dailyLimitReached: (max: number) => string;
+  unlimitedTag: string;
+  pvoUaTitle: string;
+  pvoRuTitle: string;
+  dronesOnlyBadge: string;
+  dronesAndMissilesBadge: string;
+  patrolShort: string;
+  interceptorPatrolHint: string;
+  interceptorMissileHint: string;
+  sortieCostLabel: (cost: number) => string;
+  levelShort: (lvl: number) => string;
+  upgradeBtn: (nextLevel: number, cost: number) => string;
+  maxLevelBadge: string;
+  aiEnemyPvoSection: string;
   launchersShort: string;
   pvoShort: string;
   objectsShort: string;
@@ -296,6 +312,9 @@ export interface UiText {
   tgShotDownUa: string;
   tgDorozvedka: string;
   tgExplosion: string;
+  tgAirTakeoff: string;
+  tgAirFerry: string;
+  tgAirMissileLaunch: string;
   tgOnTarget: string;
   tgTransit: string;
   tgCourse: string;
@@ -329,6 +348,37 @@ export interface UiText {
   mobileTechTab: string;
   mobileTelegramTab: string;
   mobileSummaryTab: string;
+  afTabOrder: string;
+  afTabAttack: string;
+  afTabTransfer: string;
+  afAviationCol: string;
+  afMissilesCol: string;
+  afFreePrice: string;
+  afPriceWord: string;
+  afInHangar: string;
+  afInStock: string;
+  afOrderBtn: string;
+  afReadyWord: string;
+  afNoAircraftHint: string;
+  afNoMissilesHint: string;
+  afEquipLaunchBtn: string;
+  afLaunchPatrolBtn: string;
+  afQueueBuilding: string;
+  afInQueueWord: string;
+  afTransferTarget: string;
+  afNoOtherAirfields: string;
+  afFerryPlaneBtn: string;
+  afSendMissileOne: string;
+  afSendMissileAll: string;
+  afHangarEmpty: string;
+  afStockEmpty: string;
+  afBuiltInWeapon: string;
+  afIncomingFerries: string;
+  afArrivedFerries: string;
+  afFromBasePrefix: string;
+  afInFlightBadge: string;
+  afUseInAttackBtn: string;
+  afNoArrivedFerries: string;
 }
 
 const UI_TEXT: Record<AppLang, UiText> = {
@@ -354,9 +404,25 @@ const UI_TEXT: Record<AppLang, UiText> = {
     deleteBtn: 'Удалить',
     aiTitle: 'Против ИИ',
     aiStartBtn: 'Начать операцию →',
-    aiDesc: (p, e) => `Защита ${p} объектов Украины от волн атак ИИ и ответные удары БПЛА и ракетами по ${e} целям противника.`,
+    aiDesc: (p, e) => `Развивайте экономику с нуля (${p} наш. / ${e} враж. объектов), стройте ППО и бейте по целям ИИ.`,
+    aiZeroStartDesc: (m, d) => `Обе стороны начинают с нуля со стартом $${m}: стройте до ${d} объектов в день (ППО и аэродромы без лимита).`,
     aiStartBudget: (m) => `Старт: $${m}`,
-    aiIncomeTag: 'Доход + награды',
+    aiIncomeTag: 'С нуля · Доход',
+    dailyLimitLabel: (u, m) => `Лимит/день: ${u}/${m}`,
+    dailyLimitReached: (m) => `Дневной лимит объектов (${m}/${m}) исчерпан`,
+    unlimitedTag: 'Без лимита',
+    pvoUaTitle: 'ППО Украины и Запада',
+    pvoRuTitle: 'Российское ПВО',
+    dronesOnlyBadge: 'Только БПЛА',
+    dronesAndMissilesBadge: 'БПЛА и ракеты',
+    patrolShort: 'Патруль',
+    interceptorPatrolHint: 'Выберите точку патруля — перехват только БПЛА',
+    interceptorMissileHint: 'Выберите точку патруля — перехват БПЛА и крылатых ракет',
+    sortieCostLabel: (c) => `Вылет: $${c}`,
+    levelShort: (lvl) => `Ур.${lvl}`,
+    upgradeBtn: (nextLevel, cost) => `Ур.${nextLevel} ($${cost})`,
+    maxLevelBadge: 'Ур.3 MAX',
+    aiEnemyPvoSection: 'ПВО противника',
     launchersShort: 'ПУ',
     pvoShort: 'ППО',
     objectsShort: 'Объекты',
@@ -537,6 +603,9 @@ const UI_TEXT: Record<AppLang, UiText> = {
     tgShotDownUa: 'Сбито ППО',
     tgDorozvedka: 'Дорозведка',
     tgExplosion: 'Взрыв',
+    tgAirTakeoff: 'Вылет авиации',
+    tgAirFerry: 'Перелёт',
+    tgAirMissileLaunch: 'Пуски ракет',
     tgOnTarget: 'На цель',
     tgTransit: 'Транзит',
     tgCourse: 'Курс',
@@ -570,6 +639,37 @@ const UI_TEXT: Record<AppLang, UiText> = {
     mobileTechTab: 'Техника',
     mobileTelegramTab: 'Telegram',
     mobileSummaryTab: 'Сводка',
+    afTabOrder: 'Заказать',
+    afTabAttack: 'Атака',
+    afTabTransfer: 'Перелёт',
+    afAviationCol: 'Авиация',
+    afMissilesCol: 'Ракеты и боекомплект',
+    afFreePrice: 'бесплатно',
+    afPriceWord: 'Цена',
+    afInHangar: 'В ангаре',
+    afInStock: 'На складе',
+    afOrderBtn: 'Заказать',
+    afReadyWord: 'Готово',
+    afNoAircraftHint: 'Самолётов нет. Закажите во вкладке «Заказать».',
+    afNoMissilesHint: 'Нет боеприпасов на складе. Закажите справа в «Заказать».',
+    afEquipLaunchBtn: 'Снарядить и выбрать цель',
+    afLaunchPatrolBtn: 'Вылет на патруль ПВО',
+    afQueueBuilding: 'Сборка',
+    afInQueueWord: 'в очереди',
+    afTransferTarget: 'Куда перегнать / передать',
+    afNoOtherAirfields: 'Нет других союзных аэродромов на карте.',
+    afFerryPlaneBtn: 'Перегнать борт',
+    afSendMissileOne: 'Передать ×1',
+    afSendMissileAll: 'Передать все',
+    afHangarEmpty: 'В ангаре пусто',
+    afStockEmpty: 'Склад пуст',
+    afBuiltInWeapon: 'Штатное вооружение ПВО',
+    afIncomingFerries: 'В пути на этот аэродром',
+    afArrivedFerries: 'Прибывшие с других аэродромов',
+    afFromBasePrefix: 'из',
+    afInFlightBadge: 'В полёте',
+    afUseInAttackBtn: 'К атаке',
+    afNoArrivedFerries: 'С других аэродромов борты пока не прилетали.',
   },
   uk: {
     appName: 'Оперативний штаб ППО',
@@ -593,9 +693,25 @@ const UI_TEXT: Record<AppLang, UiText> = {
     deleteBtn: 'Видалити',
     aiTitle: 'Проти ШІ',
     aiStartBtn: 'Почати операцію →',
-    aiDesc: (p, e) => `Захист ${p} об’єктів України від хвиль атак ШІ та удари БПЛА й ракетами у відповідь по ${e} цілях ворога.`,
+    aiDesc: (p, e) => `Розвивайте економіку з нуля (${p} наш. / ${e} ворож. об’єктів), будуйте ППО та бийте по цілях ШІ.`,
+    aiZeroStartDesc: (m, d) => `Обидві сторони починають з нуля зі стартом $${m}: будуйте до ${d} об’єктів на день (ППО та аеродроми без ліміту).`,
     aiStartBudget: (m) => `Старт: $${m}`,
-    aiIncomeTag: 'Дохід + нагороди',
+    aiIncomeTag: 'З нуля · Дохід',
+    dailyLimitLabel: (u, m) => `Ліміт/день: ${u}/${m}`,
+    dailyLimitReached: (m) => `Денний ліміт об’єктів (${m}/${m}) вичерпано`,
+    unlimitedTag: 'Без ліміту',
+    pvoUaTitle: 'ППО України та Заходу',
+    pvoRuTitle: 'Російське ППО',
+    dronesOnlyBadge: 'Тільки БПЛА',
+    dronesAndMissilesBadge: 'БПЛА та ракети',
+    patrolShort: 'Патруль',
+    interceptorPatrolHint: 'Оберіть точку патруля — перехоплення лише БПЛА',
+    interceptorMissileHint: 'Оберіть точку патруля — перехоплення БПЛА та крилатих ракет',
+    sortieCostLabel: (c) => `Виліт: $${c}`,
+    levelShort: (lvl) => `Рів.${lvl}`,
+    upgradeBtn: (nextLevel, cost) => `Рів.${nextLevel} ($${cost})`,
+    maxLevelBadge: 'Рів.3 MAX',
+    aiEnemyPvoSection: 'ППО ворога',
     launchersShort: 'ПУ',
     pvoShort: 'ППО',
     objectsShort: 'Об’єкти',
@@ -776,6 +892,9 @@ const UI_TEXT: Record<AppLang, UiText> = {
     tgShotDownUa: 'Збито ППО',
     tgDorozvedka: 'Дорозвідка',
     tgExplosion: 'Вибух',
+    tgAirTakeoff: 'Зліт авіації',
+    tgAirFerry: 'Переліт',
+    tgAirMissileLaunch: 'Пуски ракет',
     tgOnTarget: 'На ціль',
     tgTransit: 'Транзит',
     tgCourse: 'Курс',
@@ -809,6 +928,37 @@ const UI_TEXT: Record<AppLang, UiText> = {
     mobileTechTab: 'Техніка',
     mobileTelegramTab: 'Telegram',
     mobileSummaryTab: 'Зведення',
+    afTabOrder: 'Замовити',
+    afTabAttack: 'Атака',
+    afTabTransfer: 'Переліт',
+    afAviationCol: 'Авіація',
+    afMissilesCol: 'Ракети та боєкомплект',
+    afFreePrice: 'безкоштовно',
+    afPriceWord: 'Ціна',
+    afInHangar: 'В ангарі',
+    afInStock: 'На складі',
+    afOrderBtn: 'Замовити',
+    afReadyWord: 'Готово',
+    afNoAircraftHint: 'Літаків немає. Замовте у вкладці «Замовити».',
+    afNoMissilesHint: 'Немає боєприпасів на складі. Замовте у вкладці «Замовити».',
+    afEquipLaunchBtn: 'Спорядити й обрати ціль',
+    afLaunchPatrolBtn: 'Виліт на патруль ППО',
+    afQueueBuilding: 'Збирання',
+    afInQueueWord: 'у черзі',
+    afTransferTarget: 'Куди перегнати / передати',
+    afNoOtherAirfields: 'Немає інших союзних аеродромів на мапі.',
+    afFerryPlaneBtn: 'Перегнати борт',
+    afSendMissileOne: 'Передати ×1',
+    afSendMissileAll: 'Передати всі',
+    afHangarEmpty: 'В ангарі порожньо',
+    afStockEmpty: 'Склад порожній',
+    afBuiltInWeapon: 'Штатне озброєння ППО',
+    afIncomingFerries: 'У польоті на цей аеродром',
+    afArrivedFerries: 'Прибулі з інших аеродромів',
+    afFromBasePrefix: 'з',
+    afInFlightBadge: 'У польоті',
+    afUseInAttackBtn: 'До атаки',
+    afNoArrivedFerries: 'З інших аеродромів борти ще не прилітали.',
   },
   en: {
     appName: 'Air Defense HQ',
@@ -832,9 +982,25 @@ const UI_TEXT: Record<AppLang, UiText> = {
     deleteBtn: 'Delete',
     aiTitle: 'Vs AI',
     aiStartBtn: 'Start Operation →',
-    aiDesc: (p, e) => `Defend ${p} Ukrainian sites from AI attack waves while striking ${e} enemy targets with UAVs and missiles.`,
+    aiDesc: (p, e) => `Build from scratch (${p} friendly / ${e} enemy sites), deploy ADS, and strike AI targets.`,
+    aiZeroStartDesc: (m, d) => `Both sides start from zero with $${m}: place up to ${d} sites/day (ADS & airbases unlimited).`,
     aiStartBudget: (m) => `Start: $${m}`,
-    aiIncomeTag: 'Income + bounties',
+    aiIncomeTag: 'Zero Start · Income',
+    dailyLimitLabel: (u, m) => `Daily cap: ${u}/${m}`,
+    dailyLimitReached: (m) => `Daily site limit (${m}/${m}) reached`,
+    unlimitedTag: 'Unlimited',
+    pvoUaTitle: 'Ukraine & Western ADS',
+    pvoRuTitle: 'Russian Air Defense',
+    dronesOnlyBadge: 'Drones Only',
+    dronesAndMissilesBadge: 'UAVs & Missiles',
+    patrolShort: 'Patrol',
+    interceptorPatrolHint: 'Pick patrol point — intercepts UAVs only',
+    interceptorMissileHint: 'Pick patrol point — intercepts UAVs & cruise missiles',
+    sortieCostLabel: (c) => `Sortie: $${c}`,
+    levelShort: (lvl) => `Lv.${lvl}`,
+    upgradeBtn: (nextLevel, cost) => `Lv.${nextLevel} ($${cost})`,
+    maxLevelBadge: 'Lv.3 MAX',
+    aiEnemyPvoSection: 'Enemy ADS',
     launchersShort: 'Launchers',
     pvoShort: 'ADS',
     objectsShort: 'Sites',
@@ -1015,6 +1181,9 @@ const UI_TEXT: Record<AppLang, UiText> = {
     tgShotDownUa: 'Intercepted',
     tgDorozvedka: 'Recon sweep',
     tgExplosion: 'Explosion',
+    tgAirTakeoff: 'Aircraft Takeoff',
+    tgAirFerry: 'Airfield Ferry',
+    tgAirMissileLaunch: 'Missile Launches',
     tgOnTarget: 'On target',
     tgTransit: 'Transit',
     tgCourse: 'Heading',
@@ -1048,6 +1217,37 @@ const UI_TEXT: Record<AppLang, UiText> = {
     mobileTechTab: 'Units',
     mobileTelegramTab: 'Telegram',
     mobileSummaryTab: 'Stats',
+    afTabOrder: 'Order',
+    afTabAttack: 'Attack',
+    afTabTransfer: 'Transfer',
+    afAviationCol: 'Aviation',
+    afMissilesCol: 'Missiles & Ammo',
+    afFreePrice: 'free',
+    afPriceWord: 'Price',
+    afInHangar: 'In hangar',
+    afInStock: 'In stock',
+    afOrderBtn: 'Order',
+    afReadyWord: 'Ready',
+    afNoAircraftHint: 'No aircraft ready. Order in the Order tab.',
+    afNoMissilesHint: 'No munitions in stock. Order in the Order tab.',
+    afEquipLaunchBtn: 'Arm & pick target',
+    afLaunchPatrolBtn: 'Launch ADS patrol',
+    afQueueBuilding: 'Building',
+    afInQueueWord: 'queued',
+    afTransferTarget: 'Destination airbase',
+    afNoOtherAirfields: 'No other allied airfields on the map.',
+    afFerryPlaneBtn: 'Ferry aircraft',
+    afSendMissileOne: 'Send ×1',
+    afSendMissileAll: 'Send all',
+    afHangarEmpty: 'Hangar is empty',
+    afStockEmpty: 'Depot is empty',
+    afBuiltInWeapon: 'Built-in A2A / gun loadout',
+    afIncomingFerries: 'Inbound to this airbase',
+    afArrivedFerries: 'Arrived from other airbases',
+    afFromBasePrefix: 'from',
+    afInFlightBadge: 'En route',
+    afUseInAttackBtn: 'Attack',
+    afNoArrivedFerries: 'No aircraft ferried here from other bases yet.',
   },
 };
 
@@ -1142,6 +1342,22 @@ const MUNITION_TRANSLATIONS: Partial<
     uk: { name: 'КАБ AASM Hammer', shortName: 'AASM Hammer', category: 'Плануюча КАБ' },
     en: { name: 'AASM Hammer', shortName: 'AASM Hammer', category: 'Guided Glide Bomb' },
   },
+  aim9: {
+    uk: { name: 'Ракета AIM-9L (ППО)', shortName: 'AIM-9L', category: 'Ракета повітря-повітря' },
+    en: { name: 'AIM-9L Sidewinder', shortName: 'AIM-9L', category: 'Air-to-Air Missile' },
+  },
+  meteor: {
+    uk: { name: 'Ракета Meteor (ППО)', shortName: 'Meteor', category: 'Ракета повітря-повітря' },
+    en: { name: 'Meteor BVRAAM', shortName: 'Meteor', category: 'Air-to-Air Missile' },
+  },
+  r77: {
+    uk: { name: 'Ракета Р-77-1 (ППО)', shortName: 'Р-77-1', category: 'Ракета повітря-повітря' },
+    en: { name: 'R-77-1 Adder', shortName: 'R-77-1', category: 'Air-to-Air Missile' },
+  },
+  'heli-ammo': {
+    uk: { name: 'Боєкомплект 30мм / ПКТ (ППО)', shortName: 'Набої ППО', category: 'Боєкомплект гелікоптера' },
+    en: { name: '30mm / MG Gun Ammo (Heli)', shortName: 'Gun Ammo', category: 'Helicopter Ammo' },
+  },
 };
 
 export function getMunitionLocalized(id: MunitionId, lang: AppLang) {
@@ -1159,9 +1375,25 @@ const PVO_TRANSLATIONS: Record<
     uk: { name: 'МВГ «Пікап + Кулемет»', shortName: 'Кулемет МВГ' },
     en: { name: 'Mobile Fire Team (MG)', shortName: 'MG Pickup' },
   },
+  'strela-10': {
+    uk: { name: 'ЗРК «Стріла-10»', shortName: 'Стріла-10' },
+    en: { name: 'Strela-10 SAM', shortName: 'Strela-10' },
+  },
   gepard: {
     uk: { name: 'ЗСУ «Gepard»', shortName: 'Gepard' },
     en: { name: 'SPAAG Gepard', shortName: 'Gepard' },
+  },
+  skynex: {
+    uk: { name: 'ЗАК «Skynex» (35 мм)', shortName: 'Skynex' },
+    en: { name: 'Skynex 35mm SPAAG', shortName: 'Skynex' },
+  },
+  nasams: {
+    uk: { name: 'ЗРК «NASAMS»', shortName: 'NASAMS' },
+    en: { name: 'NASAMS SAM', shortName: 'NASAMS' },
+  },
+  'buk-m1': {
+    uk: { name: 'ЗРК «Бук-М1» (ЗСУ)', shortName: 'Бук-М1' },
+    en: { name: 'Buk-M1 SAM (UAF)', shortName: 'Buk-M1' },
   },
   'iris-t': {
     uk: { name: 'ЗРК «IRIS-T SLM»', shortName: 'IRIS-T' },
@@ -1178,6 +1410,38 @@ const PVO_TRANSLATIONS: Record<
   radar: {
     uk: { name: 'Радар ППО (РЛС 36Д6)', shortName: 'Радар ППО' },
     en: { name: '36D6 Air Radar', shortName: 'Radar' },
+  },
+  osa: {
+    uk: { name: 'ЗРК «Оса-АКМ»', shortName: 'Оса-АКМ' },
+    en: { name: '9K33 Osa-AKM SAM', shortName: 'Osa-AKM' },
+  },
+  tunguska: {
+    uk: { name: 'ЗРПК «Тунгуска-М1»', shortName: 'Тунгуска' },
+    en: { name: '2K22 Tunguska-M1', shortName: 'Tunguska' },
+  },
+  'pantsir-s1': {
+    uk: { name: 'ЗРПК «Панцир-С1»', shortName: 'Панцир-С1' },
+    en: { name: 'Pantsir-S1 SPAAGM', shortName: 'Pantsir-S1' },
+  },
+  'tor-m2': {
+    uk: { name: 'ЗРК «Тор-М2»', shortName: 'Тор-М2' },
+    en: { name: 'Tor-M2 SAM', shortName: 'Tor-M2' },
+  },
+  'buk-m3': {
+    uk: { name: 'ЗРК «Бук-М3»', shortName: 'Бук-М3' },
+    en: { name: 'Buk-M3 SAM', shortName: 'Buk-M3' },
+  },
+  s300vm: {
+    uk: { name: 'ЗРК «С-300В4»', shortName: 'С-300В4' },
+    en: { name: 'S-300V4 SAM', shortName: 'S-300V4' },
+  },
+  s400: {
+    uk: { name: 'ЗРК «С-400 Тріумф»', shortName: 'С-400' },
+    en: { name: 'S-400 Triumf SAM', shortName: 'S-400' },
+  },
+  'ru-radar': {
+    uk: { name: 'РЛС «Небо-М» (ППО РФ)', shortName: 'РЛС Небо-М' },
+    en: { name: 'Nebo-M Radar (RU)', shortName: 'Nebo-M' },
   },
 };
 
@@ -1273,6 +1537,14 @@ const AIRCRAFT_TRANSLATIONS: Partial<
     uk: { name: 'Су-57 (Х-69)', shortName: 'Су-57', role: 'Малопомітний винищувач' },
     en: { name: 'Su-57 (Kh-69)', shortName: 'Su-57', role: 'Stealth Fighter' },
   },
+  orion: {
+    uk: { name: 'БПЛА «Оріон» (Іноходець)', shortName: 'Оріон', role: 'Ударний БПЛА · носій «Бандеролі»' },
+    en: { name: 'Orion UAV (Inokhodets)', shortName: 'Orion', role: 'MALE Strike UAV · Banderol Carrier' },
+  },
+  mi28nm: {
+    uk: { name: 'Мі-28НМ «Нічний мисливець»', shortName: 'Мі-28НМ', role: 'Ударний вертоліт · «Бандероль»' },
+    en: { name: 'Mi-28NM Havoc', shortName: 'Mi-28NM', role: 'Attack Helicopter · Banderol Carrier' },
+  },
   su24m: {
     uk: { name: 'Су-24М (ЗСУ)', shortName: 'Су-24М', role: 'Фронтовий бомбардувальник' },
     en: { name: 'Su-24M (UAF)', shortName: 'Su-24M', role: 'Tactical Bomber' },
@@ -1284,6 +1556,30 @@ const AIRCRAFT_TRANSLATIONS: Partial<
   f16am: {
     uk: { name: 'F-16AM Fighting Falcon', shortName: 'F-16AM', role: 'Багатоцільовий винищувач' },
     en: { name: 'F-16AM Fighting Falcon', shortName: 'F-16AM', role: 'Multirole Fighter' },
+  },
+  'su35-cap': {
+    uk: { name: 'Су-35С ППО', shortName: 'Су-35 ППО', role: 'Перехоплювач КР та БПЛА' },
+    en: { name: 'Su-35S Air Defense', shortName: 'Su-35 CAP', role: 'Cruise Missile & UAV Interceptor' },
+  },
+  'mig31bm-cap': {
+    uk: { name: 'МіГ-31БМ ППО', shortName: 'МіГ-31БМ', role: 'Дальній перехоплювач КР та БПЛА' },
+    en: { name: 'MiG-31BM Interceptor', shortName: 'MiG-31BM', role: 'Long-Range Missile & UAV Interceptor' },
+  },
+  'ka52-hunter': {
+    uk: { name: 'Ка-52 ППО', shortName: 'Ка-52 ППО', role: 'Вертоліт-мисливець за БПЛА' },
+    en: { name: 'Ka-52 Drone Hunter', shortName: 'Ka-52 CAP', role: 'Anti-UAV Helicopter' },
+  },
+  'f16-cap': {
+    uk: { name: 'F-16AM ППО', shortName: 'F-16 ППО', role: 'Перехоплювач КР та БПЛА' },
+    en: { name: 'F-16AM Air Defense', shortName: 'F-16 CAP', role: 'Cruise Missile & UAV Interceptor' },
+  },
+  'mirage2000-cap': {
+    uk: { name: 'Mirage 2000-5 ППО', shortName: 'Mirage 2000', role: 'Перехоплювач крилатих ракет і БПЛА' },
+    en: { name: 'Mirage 2000-5F CAP', shortName: 'Mirage 2000', role: 'Cruise Missile & UAV Interceptor' },
+  },
+  'mi8-hunter': {
+    uk: { name: 'Мі-8МТВ ППО', shortName: 'Мі-8 ППО', role: 'Вертоліт-мисливець за БПЛА' },
+    en: { name: 'Mi-8MTV Drone Hunter', shortName: 'Mi-8 CAP', role: 'Anti-UAV Helicopter' },
   },
 };
 

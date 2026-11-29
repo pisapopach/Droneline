@@ -4,7 +4,12 @@ import {
   type RussianAircraftId,
 } from './airfields';
 import {
+  AIR_DEFENSE_BY_ID,
   BUILDING_BY_ID,
+  BUILDINGS,
+  MUNITION_BY_ID,
+  RU_AIRFIELD_AI_COST,
+  type AirDefenseId,
   type AltitudeMode,
   type BuildingId,
   type MunitionId,
@@ -67,6 +72,7 @@ export interface AiWaveStrikeOrder {
 
 export interface AiAirfieldSortieOrder {
   airfieldPresetId: string;
+  airfieldId?: string;
   aircraftId: RussianAircraftId;
   missileCount: number;
   launchPoint: { lat: number; lng: number };
@@ -74,11 +80,26 @@ export interface AiAirfieldSortieOrder {
   targetBuildingId?: string;
   targetPvoId?: string;
   delaySec: number;
+  isInterceptor?: boolean;
+  patrolCenter?: { lat: number; lng: number };
 }
 
-export const AI_STARTING_MONEY = 950;
+export const AI_STARTING_MONEY = 850;
 export const AI_FIRST_WAVE_PREP_SEC = 10;
 export const AI_LAUNCHER_KILL_BOUNTY = 90;
+export const AI_PVO_KILL_BOUNTY = 110;
+export const AI_SHIP_COST = 820;
+
+export const AI_RU_PVO_IDS: AirDefenseId[] = [
+  'pantsir-s1',
+  'tor-m2',
+  'buk-m3',
+  's400',
+  'osa',
+  'tunguska',
+  's300vm',
+  'ru-radar',
+];
 
 export function getAiBuildingBounty(buildingId: BuildingId): number {
   const maxHp = BUILDING_BY_ID[buildingId].maxHp;
@@ -375,17 +396,11 @@ export function generateAiWaveOrders(
   let kalibrShipCount = 0;
   if (waveType === 'medium_massive') {
     kalibrShipCount = 2 + Math.floor(Math.random() * 2); // 2-3 Kalibr from sea ship
-    plan.push({ munitionId: 'banderol', altitudeMode: Math.random() < 0.5 ? 'low' : 'normal' });
-    if (Math.random() < 0.65) {
-      plan.push({ munitionId: 'banderol', altitudeMode: 'normal' });
-    }
     if (Math.random() < 0.7) {
       plan.push({ munitionId: 'iskander', altitudeMode: 'normal' });
     }
   } else if (waveType === 'massive') {
     kalibrShipCount = 4 + Math.floor(Math.random() * 3); // 4-6 Kalibr from Black Sea ship
-    plan.push({ munitionId: 'banderol', altitudeMode: 'low' });
-    plan.push({ munitionId: 'banderol', altitudeMode: 'normal' });
     plan.push({ munitionId: 'iskander', altitudeMode: 'normal' });
     plan.push({ munitionId: 'iskander', altitudeMode: 'normal' });
   }
@@ -555,7 +570,13 @@ export function generateAiWaveOrders(
     }
   }
 
-  // 5. Airfield sorties ONLY in medium_massive or massive raids (plus strategic Kh-101 / Kinzhal)
+  // 5. Airfield sorties ONLY in medium_massive or massive raids (plus S-8000 Banderol carriers: Orion UAV / Mi-28NM)
+  const banderolCarriers: Array<{ presetId: string; aircraftId: 'orion' | 'mi28nm'; launchPoint: { lat: number; lng: number } }> = [
+    { presetId: 'baltimore', aircraftId: 'orion', launchPoint: { lat: 50.65, lng: 36.4 } },
+    { presetId: 'shaykovka', aircraftId: 'mi28nm', launchPoint: { lat: 52.1, lng: 34.4 } },
+    { presetId: 'mozdok', aircraftId: 'orion', launchPoint: { lat: 46.9, lng: 36.9 } },
+  ];
+
   if (waveType === 'massive') {
     const massiveSortieIds: string[] = ['engels', 'savasleyka'];
     for (let sIdx = 0; sIdx < massiveSortieIds.length; sIdx++) {
@@ -583,6 +604,26 @@ export function generateAiWaveOrders(
         });
       }
     }
+    const carrier = banderolCarriers[waveNumber % banderolCarriers.length];
+    const bTarget = buildings[Math.floor(Math.random() * buildings.length)];
+    const bRoute = buildDynamicAiRedirectWaypoints(
+      carrier.launchPoint.lat,
+      carrier.launchPoint.lng,
+      bTarget.lat,
+      bTarget.lng,
+      true,
+    );
+    if (bRoute) {
+      airfieldSorties.push({
+        airfieldPresetId: carrier.presetId,
+        aircraftId: carrier.aircraftId,
+        missileCount: 2,
+        launchPoint: carrier.launchPoint,
+        missileWaypoints: bRoute,
+        targetBuildingId: bTarget.id,
+        delaySec: 2.4,
+      });
+    }
   } else if (waveType === 'medium_massive') {
     const medPresetIds = ['baltimore', 'shaykovka', 'engels'];
     const chosenPresetId = medPresetIds[waveNumber % medPresetIds.length];
@@ -609,6 +650,28 @@ export function generateAiWaveOrders(
         });
       }
     }
+    if (Math.random() < 0.75) {
+      const carrier = banderolCarriers[(waveNumber + 1) % banderolCarriers.length];
+      const bTarget = buildings[Math.floor(Math.random() * buildings.length)];
+      const bRoute = buildDynamicAiRedirectWaypoints(
+        carrier.launchPoint.lat,
+        carrier.launchPoint.lng,
+        bTarget.lat,
+        bTarget.lng,
+        true,
+      );
+      if (bRoute) {
+        airfieldSorties.push({
+          airfieldPresetId: carrier.presetId,
+          aircraftId: carrier.aircraftId,
+          missileCount: 2,
+          launchPoint: carrier.launchPoint,
+          missileWaypoints: bRoute,
+          targetBuildingId: bTarget.id,
+          delaySec: 2.9,
+        });
+      }
+    }
   }
 
   const validLaunchers = launchers.filter((l) => l.ammo > 0);
@@ -625,5 +688,390 @@ export function generateAiWaveOrders(
     nextIntervalSec,
     waveType,
     spawnedKab,
+  };
+}
+
+// ============================================================================
+// ZERO-START AI ECONOMY & AUTONOMOUS FORCE BUILDER (VS AI MODE)
+// ============================================================================
+
+export function pickAiBuildingCandidate(
+  existingAiBuildings: Array<{ lat: number; lng: number }>,
+  aiMoney: number,
+  aiDailyRemaining: number,
+): { buildingId: BuildingId; lat: number; lng: number; cost: number } | null {
+  if (aiDailyRemaining <= 0) return null;
+
+  // Find unused template spots from INITIAL_AI_ENEMY_BUILDINGS first
+  const unusedTemplates = INITIAL_AI_ENEMY_BUILDINGS.filter(
+    (tpl) =>
+      isFactionPlacementAllowed('RU', tpl.lat, tpl.lng).allowed &&
+      !existingAiBuildings.some((b) => haversineDistanceKm(b.lat, b.lng, tpl.lat, tpl.lng) < 18),
+  );
+
+  let chosenLat: number | null = null;
+  let chosenLng: number | null = null;
+  let preferredId: BuildingId | null = null;
+
+  if (unusedTemplates.length > 0) {
+    const tpl = unusedTemplates[Math.floor(Math.random() * unusedTemplates.length)];
+    chosenLat = tpl.lat;
+    chosenLng = tpl.lng;
+    preferredId = tpl.buildingId;
+  } else {
+    // Fallback: jitter near RU launch origins on valid RU/occupied land
+    const origins = [...AI_LAUNCH_ORIGINS].sort(() => Math.random() - 0.5);
+    for (const org of origins) {
+      for (let i = 0; i < 8; i++) {
+        const lat = org.lat + (Math.random() - 0.5) * 1.4;
+        const lng = org.lng + (Math.random() - 0.5) * 1.8;
+        if (
+          isFactionPlacementAllowed('RU', lat, lng).allowed &&
+          !existingAiBuildings.some((b) => haversineDistanceKm(b.lat, b.lng, lat, lng) < 20)
+        ) {
+          chosenLat = lat;
+          chosenLng = lng;
+          break;
+        }
+      }
+      if (chosenLat !== null) break;
+    }
+  }
+
+  if (chosenLat === null || chosenLng === null) return null;
+
+  // Early game: prioritize affordable income buildings; later prefer higher-income facilities
+  const affordable = BUILDINGS.filter((b) => b.cost <= aiMoney);
+  if (affordable.length === 0) return null;
+
+  if (preferredId && existingAiBuildings.length >= 2) {
+    const prefSpec = BUILDING_BY_ID[preferredId];
+    if (prefSpec.cost <= aiMoney) {
+      return { buildingId: prefSpec.id, lat: chosenLat, lng: chosenLng, cost: prefSpec.cost };
+    }
+  }
+
+  const sorted = [...affordable].sort((a, b) =>
+    existingAiBuildings.length < 2 ? a.cost - b.cost : b.incomePerSec - a.incomePerSec,
+  );
+  const topPool = sorted.slice(0, Math.min(3, sorted.length));
+  const picked = topPool[Math.floor(Math.random() * topPool.length)];
+  return {
+    buildingId: picked.id,
+    lat: chosenLat,
+    lng: chosenLng,
+    cost: picked.cost,
+  };
+}
+
+export function pickAiRussianPvoCandidate(
+  aiBuildings: Array<{ id: string; lat: number; lng: number }>,
+  existingAiPvo: Array<{ airDefenseId: AirDefenseId; lat: number; lng: number; isRadar?: boolean }>,
+  existingAiAirfields: Array<{ lat: number; lng: number }>,
+  aiMoney: number,
+): { airDefenseId: AirDefenseId; lat: number; lng: number; cost: number } | null {
+  const assetsToDefend = [...aiBuildings, ...existingAiAirfields];
+  if (assetsToDefend.length === 0) return null;
+
+  const hasRuRadar = existingAiPvo.some((p) => p.airDefenseId === 'ru-radar');
+  const combatRuPvo = existingAiPvo.filter((p) => !p.isRadar);
+
+  // Determine desired RU PVO system based on army growth & budget
+  let candidateIds: AirDefenseId[];
+  if (!hasRuRadar && combatRuPvo.length >= 2 && aiMoney >= AIR_DEFENSE_BY_ID['ru-radar'].cost) {
+    candidateIds = ['ru-radar', 'pantsir-s1', 'osa'];
+  } else if (aiMoney >= AIR_DEFENSE_BY_ID.s300vm.cost && combatRuPvo.length >= 2 && Math.random() < 0.48) {
+    candidateIds = Math.random() < 0.5 ? ['s300vm', 's400', 'buk-m3'] : ['s400', 's300vm', 'buk-m3'];
+  } else if (aiMoney >= AIR_DEFENSE_BY_ID['buk-m3'].cost && Math.random() < 0.55) {
+    candidateIds = Math.random() < 0.45 ? ['tunguska', 'buk-m3', 'tor-m2'] : ['buk-m3', 'tor-m2', 'pantsir-s1'];
+  } else {
+    candidateIds = Math.random() < 0.4 ? ['osa', 'pantsir-s1', 'tor-m2'] : ['pantsir-s1', 'tor-m2', 'osa'];
+  }
+
+  const affordableId = candidateIds.find((id) => AIR_DEFENSE_BY_ID[id].cost <= aiMoney);
+  if (!affordableId) return null;
+  const spec = AIR_DEFENSE_BY_ID[affordableId];
+
+  // Prioritize the asset with the fewest nearby Russian PVO units
+  const rankedAssets = [...assetsToDefend].sort((a, b) => {
+    const covA = combatRuPvo.filter((p) => haversineDistanceKm(p.lat, p.lng, a.lat, a.lng) <= 55).length;
+    const covB = combatRuPvo.filter((p) => haversineDistanceKm(p.lat, p.lng, b.lat, b.lng) <= 55).length;
+    return covA - covB;
+  });
+
+  const targetAsset = rankedAssets[0];
+  for (let i = 0; i < 12; i++) {
+    const lat = targetAsset.lat + (Math.random() - 0.5) * 0.28;
+    const lng = targetAsset.lng + (Math.random() - 0.5) * 0.36;
+    const tooClose = existingAiPvo.some((p) => haversineDistanceKm(p.lat, p.lng, lat, lng) < 10);
+    if (!tooClose && isFactionPlacementAllowed('RU', lat, lng).allowed) {
+      return { airDefenseId: affordableId, lat, lng, cost: spec.cost };
+    }
+  }
+
+  if (isFactionPlacementAllowed('RU', targetAsset.lat, targetAsset.lng).allowed) {
+    return { airDefenseId: affordableId, lat: targetAsset.lat + 0.04, lng: targetAsset.lng + 0.05, cost: spec.cost };
+  }
+  return null;
+}
+
+export function pickAiAirfieldCandidate(
+  existingAiPresetIds: string[],
+  aiMoney: number,
+): { presetId: string; name: string; lat: number; lng: number; defaultAircraftId: RussianAircraftId; availableAircraftIds: RussianAircraftId[]; cost: number } | null {
+  if (aiMoney < RU_AIRFIELD_AI_COST) return null;
+  const available = RUSSIAN_AIRBASE_PRESETS.filter((p) => !existingAiPresetIds.includes(p.id));
+  if (available.length === 0) return null;
+  // Prefer closer operational bases first (baltimore, shaykovka, mozdok, engels, savasleyka)
+  const priorityOrder = ['baltimore', 'shaykovka', 'mozdok', 'engels', 'savasleyka', 'olenya'];
+  available.sort((a, b) => {
+    const ia = priorityOrder.indexOf(a.id);
+    const ib = priorityOrder.indexOf(b.id);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+  const picked = available[0];
+  return {
+    presetId: picked.id,
+    name: picked.name,
+    lat: picked.lat,
+    lng: picked.lng,
+    defaultAircraftId: picked.defaultAircraftId,
+    availableAircraftIds: picked.availableAircraftIds,
+    cost: RU_AIRFIELD_AI_COST,
+  };
+}
+
+export function pickAiImmediateStrike(
+  aiMoney: number,
+  playerBuildings: Array<{ id: string; lat: number; lng: number }>,
+  playerPvo: Array<{ id: string; lat: number; lng: number; isRadar?: boolean }>,
+  existingAiBuildingsCount: number,
+  waveCounter: number,
+  aiAirfields: Array<{ id: string; presetId?: string; lat: number; lng: number }> = [],
+): {
+  cost: number;
+  launcher?: AiLauncherSpawn;
+  orders: AiWaveStrikeOrder[];
+  sortie?: AiAirfieldSortieOrder;
+} | null {
+  if (playerBuildings.length === 0 && playerPvo.length === 0) return null;
+
+  // Air-launched S-8000 Banderol from Orion UAV or Mi-28NM when AI owns an airfield
+  if (
+    aiAirfields.length > 0 &&
+    playerBuildings.length > 0 &&
+    aiMoney >= RUSSIAN_AIRCRAFT_BY_ID.orion.sortieCost &&
+    Math.random() < 0.28
+  ) {
+    const carrierId: 'orion' | 'mi28nm' =
+      aiMoney >= RUSSIAN_AIRCRAFT_BY_ID.mi28nm.sortieCost && Math.random() < 0.48
+        ? 'mi28nm'
+        : 'orion';
+    const acSpec = RUSSIAN_AIRCRAFT_BY_ID[carrierId];
+    const af = aiAirfields[Math.floor(Math.random() * aiAirfields.length)];
+    const b = playerBuildings[Math.floor(Math.random() * playerBuildings.length)];
+    const standoffLat = Math.max(46.2, Math.min(52.2, af.lat * 0.45 + b.lat * 0.55));
+    const standoffLng = Math.max(34.4, Math.min(37.6, af.lng * 0.4 + b.lng * 0.6));
+    const launchPoint = isFactionPlacementAllowed('RU', standoffLat, standoffLng).allowed
+      ? { lat: standoffLat, lng: standoffLng }
+      : { lat: af.lat, lng: af.lng };
+    const mRoute = buildDynamicAiRedirectWaypoints(
+      launchPoint.lat,
+      launchPoint.lng,
+      b.lat,
+      b.lng,
+      true,
+    );
+    if (mRoute) {
+      return {
+        cost: acSpec.sortieCost,
+        orders: [],
+        sortie: {
+          airfieldPresetId: af.presetId ?? '',
+          airfieldId: af.id,
+          aircraftId: carrierId,
+          missileCount: acSpec.missileCount,
+          launchPoint,
+          missileWaypoints: mRoute,
+          targetBuildingId: b.id,
+          delaySec: 0.4,
+        },
+      };
+    }
+  }
+
+  // Choose an affordable ground/sea RU munition to buy and launch immediately (no ground Banderol launcher)
+  let chosenMunition: MunitionId | null = null;
+  let burstCount = 1;
+
+  if (aiMoney >= AI_SHIP_COST && existingAiBuildingsCount >= 3 && Math.random() < 0.25) {
+    chosenMunition = 'kalibr';
+    burstCount = 2 + Math.floor(Math.random() * 2);
+  } else if (aiMoney >= (MUNITION_BY_ID.iskander.cost ?? 780) && existingAiBuildingsCount >= 2 && Math.random() < 0.28) {
+    chosenMunition = 'iskander';
+    burstCount = 1;
+  } else if (aiMoney >= (MUNITION_BY_ID['shahed-238'].cost ?? 240) && Math.random() < 0.48) {
+    chosenMunition = 'shahed-238';
+    burstCount = 1 + (aiMoney >= 420 && Math.random() < 0.45 ? 1 : 0);
+  } else if (aiMoney >= (MUNITION_BY_ID['shahed-136'].cost ?? 160)) {
+    chosenMunition = 'shahed-136';
+    burstCount = 1 + (aiMoney >= 340 && Math.random() < 0.4 ? 1 : 0);
+  }
+
+  if (!chosenMunition) return null;
+  const spec = MUNITION_BY_ID[chosenMunition];
+  const cost = chosenMunition === 'kalibr' ? AI_SHIP_COST : (spec.cost ?? 180);
+
+  // Pick launch coordinates
+  let originName = 'Курская обл.';
+  let startLat = 51.737;
+  let startLng = 36.187;
+  let isNavalShip = false;
+
+  if (chosenMunition === 'kalibr') {
+    const seaSpot = jitterSeaShipCoords();
+    if (!seaSpot) return null;
+    originName = seaSpot.originName;
+    startLat = seaSpot.lat;
+    startLng = seaSpot.lng;
+    isNavalShip = true;
+  } else {
+    const origin = AI_LAUNCH_ORIGINS[Math.floor(Math.random() * AI_LAUNCH_ORIGINS.length)];
+    const coords = jitterLauncherCoords(origin);
+    originName = origin.name;
+    startLat = coords.lat;
+    startLng = coords.lng;
+  }
+
+  const combatPvo = playerPvo.filter((p) => !p.isRadar);
+  const launcherId = `ai_buy_${waveCounter}_${Math.random().toString(36).slice(2, 6)}`;
+  const orders: AiWaveStrikeOrder[] = [];
+
+  for (let i = 0; i < burstCount; i++) {
+    const hitPvo = combatPvo.length > 0 && (playerBuildings.length === 0 || Math.random() < 0.25);
+    let targetLat = 50.45;
+    let targetLng = 30.52;
+    let targetBuildingId: string | undefined;
+    let targetPvoId: string | undefined;
+
+    if (hitPvo) {
+      const p = combatPvo[Math.floor(Math.random() * combatPvo.length)];
+      targetLat = p.lat;
+      targetLng = p.lng;
+      targetPvoId = p.id;
+    } else if (playerBuildings.length > 0) {
+      const b = playerBuildings[Math.floor(Math.random() * playerBuildings.length)];
+      targetLat = b.lat;
+      targetLng = b.lng;
+      targetBuildingId = b.id;
+    }
+
+    const isDrone = chosenMunition === 'shahed-136' || chosenMunition === 'shahed-238';
+    const route = buildDynamicAiRedirectWaypoints(startLat, startLng, targetLat, targetLng, isDrone && Math.random() < 0.6);
+    if (!route) continue;
+
+    const altCfg = isDrone ? randomShahedAltitude() : { altitudeMode: 'normal' as AltitudeMode };
+    orders.push({
+      launcherId,
+      munitionId: chosenMunition,
+      lowAltitude: altCfg.altitudeMode !== 'normal',
+      altitudeMode: altCfg.altitudeMode,
+      climbAtProgress: altCfg.climbAtProgress,
+      postClimbAltitudeMode: altCfg.postClimbAltitudeMode,
+      waypoints: route,
+      targetBuildingId,
+      targetPvoId,
+      delaySec: 0.8 + i * 1.1,
+      originName,
+    });
+  }
+
+  if (orders.length === 0) return null;
+  const firstWp = orders[0].waypoints[orders[0].waypoints.length - 1];
+  return {
+    cost,
+    launcher: {
+      id: launcherId,
+      munitionId: chosenMunition,
+      lat: startLat,
+      lng: startLng,
+      ammo: orders.length,
+      headingDeg: computeBearingDeg(startLat, startLng, firstWp.lat, firstWp.lng),
+      originName,
+      isNavalShip,
+    },
+    orders,
+  };
+}
+
+export function planAiInterceptorSortie(
+  aiAirfields: Array<{ id: string; presetId?: string; lat: number; lng: number; availableAircraftIds?: RussianAircraftId[] }>,
+  incomingPlayerThreats: Array<{ lat: number; lng: number; isMissile?: boolean }>,
+  aiMoney: number,
+): { cost: number; sortie: AiAirfieldSortieOrder } | null {
+  if (aiAirfields.length === 0 || incomingPlayerThreats.length === 0) return null;
+  const targetThreat =
+    incomingPlayerThreats.find((t) => t.isMissile) ?? incomingPlayerThreats[0];
+  const needsAntiMissile = Boolean(targetThreat.isMissile);
+
+  // Find closest AI airfield that carries a suitable interceptor & is affordable
+  let bestAirfield: (typeof aiAirfields)[number] | null = null;
+  let bestAc: RussianAircraftId | null = null;
+  let bestDist = Infinity;
+
+  for (const af of aiAirfields) {
+    const candidates = (af.availableAircraftIds ?? ['ka52-hunter', 'su35-cap', 'mig31bm-cap']).filter((id) => {
+      const spec = RUSSIAN_AIRCRAFT_BY_ID[id];
+      if (!spec || spec.roleType !== 'interceptor' || spec.sortieCost > aiMoney) return false;
+      if (needsAntiMissile && !spec.canInterceptMissiles) return false;
+      return true;
+    });
+    if (candidates.length === 0) continue;
+    const d = haversineDistanceKm(af.lat, af.lng, targetThreat.lat, targetThreat.lng);
+    if (d < bestDist) {
+      bestDist = d;
+      bestAirfield = af;
+      if (needsAntiMissile) {
+        bestAc = candidates.includes('mig31bm-cap')
+          ? 'mig31bm-cap'
+          : candidates.includes('su35-cap')
+            ? 'su35-cap'
+            : candidates[0];
+      } else {
+        bestAc =
+          d < 220 && candidates.includes('ka52-hunter')
+            ? 'ka52-hunter'
+            : candidates.includes('su35-cap')
+              ? 'su35-cap'
+              : candidates.includes('mig31bm-cap')
+                ? 'mig31bm-cap'
+                : candidates[0];
+      }
+    }
+  }
+
+  if (!bestAirfield || !bestAc) return null;
+  const acSpec = RUSSIAN_AIRCRAFT_BY_ID[bestAc];
+  // Set patrol center slightly on RU/occupied side if threat is still over UA, or at threat if already over RU
+  const patrolLat = isFactionPlacementAllowed('RU', targetThreat.lat, targetThreat.lng).allowed
+    ? targetThreat.lat
+    : (bestAirfield.lat + targetThreat.lat) * 0.5;
+  const patrolLng = isFactionPlacementAllowed('RU', targetThreat.lat, targetThreat.lng).allowed
+    ? targetThreat.lng
+    : (bestAirfield.lng + targetThreat.lng) * 0.5;
+
+  return {
+    cost: acSpec.sortieCost,
+    sortie: {
+      airfieldPresetId: bestAirfield.presetId ?? '',
+      airfieldId: bestAirfield.id,
+      aircraftId: bestAc,
+      missileCount: acSpec.interceptAmmo ?? 6,
+      launchPoint: { lat: patrolLat, lng: patrolLng },
+      missileWaypoints: [],
+      delaySec: 0.4,
+      isInterceptor: true,
+      patrolCenter: { lat: patrolLat, lng: patrolLng },
+    },
   };
 }

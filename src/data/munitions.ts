@@ -19,9 +19,31 @@ export type MunitionId =
   | 'kh22'
   | 'kh69'
   | 'storm-shadow'
-  | 'aasm-hammer';
+  | 'aasm-hammer'
+  | 'aim9'
+  | 'meteor'
+  | 'r77'
+  | 'heli-ammo';
 
-export type AirDefenseId = 'patriot' | 'iris-t' | 'gepard' | 's300' | 'mg-pickup' | 'radar';
+export type AirDefenseId =
+  | 'patriot'
+  | 'iris-t'
+  | 'nasams'
+  | 'buk-m1'
+  | 'gepard'
+  | 'skynex'
+  | 'strela-10'
+  | 's300'
+  | 'mg-pickup'
+  | 'radar'
+  | 'pantsir-s1'
+  | 'tunguska'
+  | 'osa'
+  | 'tor-m2'
+  | 'buk-m3'
+  | 's300vm'
+  | 's400'
+  | 'ru-radar';
 
 export type BuildingId =
   | 'residential'
@@ -66,10 +88,13 @@ export interface MunitionSpec {
   summary: string;
 }
 
+export const MAX_DAILY_BUILDINGS = 6;
 export const UA_AIRFIELD_AI_COST = 650;
+export const RU_AIRFIELD_AI_COST = 700;
 
 export interface AirDefenseSpec {
   id: AirDefenseId;
+  faction?: 'UA' | 'RU';
   name: string;
   shortName: string;
   category: string;
@@ -92,6 +117,7 @@ export interface BuildingSpec {
   shortName: string;
   category: string;
   maxHp: number;
+  cost: number;
   incomePerSec: number;
   secondaryBlastPower: number;
   secondaryBlastRadiusKm: number;
@@ -114,6 +140,7 @@ export const MUNITIONS: MunitionSpec[] = [
     maxAmmo: 5,
     damage: 25,
     blastRadiusKm: 8,
+    cost: 160,
     accentColor: '#F59E0B',
     exhaustColor: '#FBBF24',
     summary: 'Треугольное крыло, толкающий винт; может идти на сверхмалой высоте',
@@ -132,6 +159,7 @@ export const MUNITIONS: MunitionSpec[] = [
     maxAmmo: 4,
     damage: 35,
     blastRadiusKm: 10,
+    cost: 240,
     accentColor: '#FB923C',
     exhaustColor: '#38BDF8',
     summary: 'Чёрный стелс-корпус, реактивный ТРД, маловысотный прорыв',
@@ -140,19 +168,21 @@ export const MUNITIONS: MunitionSpec[] = [
     id: 'banderol',
     name: 'С-8000 «Бандероль»',
     shortName: 'Бандероль',
-    category: 'Реактивная КР / БПЛА',
-    launcherName: 'Пусковая установка С-8000',
+    category: 'КР воздушного старта',
+    launcherName: 'БПЛА «Орион» / Ми-28НМ (воздушный старт)',
     profile: 'cruise',
     faction: 'RU',
+    airLaunchedOnly: true,
     canFlyLow: true,
     realSpeedKmh: 620,
     simSpeedKmPerSec: 23,
-    maxAmmo: 4,
+    maxAmmo: 2,
     damage: 38,
     blastRadiusKm: 11,
+    cost: 320,
     accentColor: '#FB7185',
     exhaustColor: '#FDE047',
-    summary: 'Малозаметная реактивная крылатая ракета/БПЛА С-8000 «Бандероль» со складным крылом',
+    summary: 'Малозаметная реактивная КР С-8000 «Бандероль» воздушного старта с БПЛА «Орион» и Ми-28НМ',
   },
   {
     id: 'kalibr',
@@ -168,6 +198,7 @@ export const MUNITIONS: MunitionSpec[] = [
     maxAmmo: 8,
     damage: 50,
     blastRadiusKm: 15,
+    cost: 820,
     accentColor: '#38BDF8',
     exhaustColor: '#F97316',
     summary: 'Дозвуковая КР морского базирования — запускается только с кораблей в море',
@@ -185,6 +216,7 @@ export const MUNITIONS: MunitionSpec[] = [
     maxAmmo: 2,
     damage: 70,
     blastRadiusKm: 20,
+    cost: 780,
     accentColor: '#EF4444',
     exhaustColor: '#FDE047',
     summary: 'Высокая дуга полёта, сверхзвуковой удар',
@@ -203,6 +235,7 @@ export const MUNITIONS: MunitionSpec[] = [
     maxAmmo: 4,
     damage: 55,
     blastRadiusKm: 16,
+    cost: 400,
     accentColor: '#A78BFA',
     exhaustColor: '#FB923C',
     summary: 'Малозаметная гранёная КР воздушного старта с бортов Ту-95МС / Ту-160',
@@ -234,11 +267,13 @@ export const MUNITIONS: MunitionSpec[] = [
     launcherName: 'Точка захода (Авиаудар)',
     profile: 'airstrike',
     faction: 'RU',
+    airLaunchedOnly: true,
     realSpeedKmh: 1120,
     simSpeedKmPerSec: 36,
     maxAmmo: 1,
     damage: 30,
     blastRadiusKm: 12,
+    cost: 500,
     accentColor: '#F43F5E',
     exhaustColor: '#FB923C',
     summary: 'Однократный пролёт по маршруту со сбросом 6 авиабомб',
@@ -251,12 +286,14 @@ export const MUNITIONS: MunitionSpec[] = [
     launcherName: 'Аэродром Су-57',
     profile: 'airstrike',
     faction: 'RU',
+    airLaunchedOnly: true,
     realSpeedKmh: 2100,
     simSpeedKmPerSec: 46,
     maxAmmo: 4,
     damage: 60,
     blastRadiusKm: 13,
     kabMaxRangeKm: 75,
+    cost: 440,
     accentColor: '#38BDF8',
     exhaustColor: '#60A5FA',
     summary: 'Подлетает к рубежу ≤75 км, сбрасывает планирующий КАБ и уходит от ППО',
@@ -269,12 +306,14 @@ export const MUNITIONS: MunitionSpec[] = [
     launcherName: 'Точка сброса КАБ (до 75 км)',
     profile: 'kab',
     faction: 'RU',
+    airLaunchedOnly: true,
     realSpeedKmh: 850,
     simSpeedKmPerSec: 26,
     maxAmmo: 6,
     damage: 60,
     blastRadiusKm: 13,
     maxRangeKm: 75,
+    cost: 280,
     accentColor: '#FB7185',
     exhaustColor: '#FDA4AF',
     summary: 'Обычный КАБ с УМПК — дальность планирования ограничена 75 км',
@@ -489,11 +528,86 @@ export const MUNITIONS: MunitionSpec[] = [
     exhaustColor: '#93C5FD',
     summary: 'Корректируемая авиабомба с ускорителем (дальность сброса до 75 км)',
   },
+  {
+    id: 'aim9',
+    name: 'Ракета AIM-9L (ПВО)',
+    shortName: 'AIM-9L',
+    category: 'Ракета воздух-воздух',
+    launcherName: 'F-16AM ПВО (подвеска)',
+    profile: 'cruise',
+    faction: 'UA',
+    allowedTerritory: 'UA',
+    airLaunchedOnly: true,
+    realSpeedKmh: 3000,
+    simSpeedKmPerSec: 160,
+    maxAmmo: 8,
+    damage: 45,
+    blastRadiusKm: 4,
+    accentColor: '#38BDF8',
+    exhaustColor: '#FEF08A',
+    summary: 'Ракета воздух-воздух истребителей F-16AM ПВО для перехвата КР и БПЛА',
+  },
+  {
+    id: 'meteor',
+    name: 'Ракета Meteor (ПВО)',
+    shortName: 'Meteor',
+    category: 'Ракета воздух-воздух',
+    launcherName: 'Mirage 2000-5 ПВО',
+    profile: 'cruise',
+    faction: 'UA',
+    allowedTerritory: 'UA',
+    airLaunchedOnly: true,
+    realSpeedKmh: 4800,
+    simSpeedKmPerSec: 195,
+    maxAmmo: 8,
+    damage: 50,
+    blastRadiusKm: 4,
+    accentColor: '#60A5FA',
+    exhaustColor: '#FDE047',
+    summary: 'Прямоточная ракета большой дальности для перехвата крылатых ракет и БПЛА',
+  },
+  {
+    id: 'r77',
+    name: 'Ракета Р-77-1 (ПВО)',
+    shortName: 'Р-77-1',
+    category: 'Ракета воздух-воздух',
+    launcherName: 'Су-35С / МиГ-31БМ ПВО',
+    profile: 'cruise',
+    faction: 'RU',
+    airLaunchedOnly: true,
+    realSpeedKmh: 4200,
+    simSpeedKmPerSec: 185,
+    maxAmmo: 8,
+    damage: 50,
+    blastRadiusKm: 4,
+    accentColor: '#FB923C',
+    exhaustColor: '#FEF08A',
+    summary: 'Управляемая ракета класса воздух-воздух для перехвата крылатых ракет и БПЛА',
+  },
+  {
+    id: 'heli-ammo',
+    name: 'Боекомплект 30мм / ПКТ (вертолёт ПВО)',
+    shortName: 'Патроны ПВО',
+    category: 'Авиационный боекомплект',
+    launcherName: 'Ка-52 ПВО / Ми-8МТВ ПВО',
+    profile: 'prop-drone',
+    faction: 'UA',
+    airLaunchedOnly: true,
+    realSpeedKmh: 3100,
+    simSpeedKmPerSec: 26,
+    maxAmmo: 6,
+    damage: 0,
+    blastRadiusKm: 1,
+    accentColor: '#FACC15',
+    exhaustColor: '#FEF08A',
+    summary: 'Ленты трассирующих патронов для перехвата ударных БПЛА с вертолёта ПВО',
+  },
 ];
 
 export const AIR_DEFENSE_SYSTEMS: AirDefenseSpec[] = [
   {
     id: 'mg-pickup',
+    faction: 'UA',
     name: 'МВГ «Пикап + Пулемёт»',
     shortName: 'Пулемёт МВГ',
     category: 'ППО · Пикап + турель',
@@ -509,7 +623,24 @@ export const AIR_DEFENSE_SYSTEMS: AirDefenseSpec[] = [
     summary: 'Стационарный пикап с турелью: стреляет по 1 пуле очередями по 18 патр. (180 патр., перезарядка 3.4 с)',
   },
   {
+    id: 'strela-10',
+    faction: 'UA',
+    name: 'ЗРК «Стрела-10»',
+    shortName: 'Стрела-10',
+    category: 'ППО · Малая дальность',
+    rangeKm: 34,
+    maxAmmo: 4,
+    maxHp: 50,
+    cost: 220,
+    interceptorSpeedKmPerSec: 98,
+    cooldownSec: 2.3,
+    isGun: false,
+    accentColor: '#A3E635',
+    summary: 'Гусеничный комплекс на базе МТ-ЛБ с 4 ракетами 9М37 против низколетящих БПЛА',
+  },
+  {
     id: 'gepard',
+    faction: 'UA',
     name: 'ЗСУ «Gepard»',
     shortName: 'Gepard',
     category: 'ППО · 2×35 мм пушка',
@@ -524,7 +655,56 @@ export const AIR_DEFENSE_SYSTEMS: AirDefenseSpec[] = [
     summary: 'Радарная 35 мм установка против Шахедов и крылатых ракет',
   },
   {
+    id: 'skynex',
+    faction: 'UA',
+    name: 'ЗАК «Skynex» (35 мм)',
+    shortName: 'Skynex',
+    category: 'ППО · 35 мм AHEAD',
+    rangeKm: 42,
+    maxAmmo: 16,
+    maxHp: 60,
+    cost: 340,
+    interceptorSpeedKmPerSec: 140,
+    cooldownSec: 1.7,
+    isGun: true,
+    accentColor: '#FDE047',
+    summary: 'Новейшая револьверная 35 мм пушка Rheinmetall на шасси HX 8×8 с РЛС X-TAR3D против БПЛА и КР',
+  },
+  {
+    id: 'nasams',
+    faction: 'UA',
+    name: 'ЗРК «NASAMS»',
+    shortName: 'NASAMS',
+    category: 'ППО · Средняя дальность',
+    rangeKm: 75,
+    maxAmmo: 6,
+    maxHp: 62,
+    cost: 430,
+    interceptorSpeedKmPerSec: 112,
+    cooldownSec: 3.1,
+    isGun: false,
+    accentColor: '#34D399',
+    summary: '6-контейнерная ПУ с ракетами AIM-120 AMRAAM — эффективна против крылатых ракет и БПЛА',
+  },
+  {
+    id: 'buk-m1',
+    faction: 'UA',
+    name: 'ЗРК «Бук-М1» (ВСУ)',
+    shortName: 'Бук-М1',
+    category: 'ППО · Средняя дальность',
+    rangeKm: 78,
+    maxAmmo: 4,
+    maxHp: 68,
+    cost: 460,
+    interceptorSpeedKmPerSec: 116,
+    cooldownSec: 3.2,
+    isGun: false,
+    accentColor: '#10B981',
+    summary: 'Гусеничная СОУ 9А310М1 с 4 открытыми ракетами 9М38М1 и штатной РЛС наведения',
+  },
+  {
     id: 'iris-t',
+    faction: 'UA',
     name: 'ЗРК «IRIS-T SLM»',
     shortName: 'IRIS-T',
     category: 'ППО · Средняя дальность',
@@ -540,6 +720,7 @@ export const AIR_DEFENSE_SYSTEMS: AirDefenseSpec[] = [
   },
   {
     id: 'patriot',
+    faction: 'UA',
     name: 'ЗРК «Patriot»',
     shortName: 'Patriot',
     category: 'ППО · ПРО / ПВО',
@@ -551,10 +732,11 @@ export const AIR_DEFENSE_SYSTEMS: AirDefenseSpec[] = [
     cooldownSec: 4.5,
     isGun: false,
     accentColor: '#38BDF8',
-    summary: 'Единственный ЗРК, способный перехватывать «Искандер» и баллистические ракеты',
+    summary: 'Единственный западный ЗРК, способный перехватывать «Искандер» и баллистические ракеты',
   },
   {
     id: 's300',
+    faction: 'UA',
     name: 'ЗРК «С-300ПС»',
     shortName: 'С-300',
     category: 'ППО · Большая дальность',
@@ -570,8 +752,9 @@ export const AIR_DEFENSE_SYSTEMS: AirDefenseSpec[] = [
   },
   {
     id: 'radar',
-    name: 'Радар ПВО (РЛС 36Д6)',
-    shortName: 'Радар ПВО',
+    faction: 'UA',
+    name: 'Радар ППО (РЛС 36Д6)',
+    shortName: 'Радар ППО',
     category: 'ППО · ДРЛО и обзор',
     rangeKm: 260,
     maxAmmo: 0,
@@ -584,6 +767,142 @@ export const AIR_DEFENSE_SYSTEMS: AirDefenseSpec[] = [
     accentColor: '#22D3EE',
     summary: 'Раскрывает низколетящие Шахеды для всех ППО и расширяет радиус захвата (+45%)',
   },
+  {
+    id: 'osa',
+    faction: 'RU',
+    name: 'ЗРК «Оса-АКМ»',
+    shortName: 'Оса-АКМ',
+    category: 'ПВО РФ · Колёсная 6×6',
+    rangeKm: 36,
+    maxAmmo: 6,
+    maxHp: 56,
+    cost: 290,
+    interceptorSpeedKmPerSec: 100,
+    cooldownSec: 2.4,
+    isGun: false,
+    isMobile: false,
+    accentColor: '#FDBA74',
+    summary: 'Амфибийный ЗРК 9К33М3 на шасси БАЗ-5937 с 6 контейнерами и круговой РЛС обзора',
+  },
+  {
+    id: 'tunguska',
+    faction: 'RU',
+    name: 'ЗРПК «Тунгуска-М1»',
+    shortName: 'Тунгуска',
+    category: 'ПВО РФ · 2×30 мм + ЗУР',
+    rangeKm: 32,
+    maxAmmo: 12,
+    maxHp: 62,
+    cost: 320,
+    interceptorSpeedKmPerSec: 110,
+    cooldownSec: 1.7,
+    isGun: false,
+    isMobile: false,
+    accentColor: '#FB923C',
+    summary: 'Гусеничный ЗРПК 2К22М1: спаренные 30 мм автоматы и 8 ракет 9М311 против БПЛА',
+  },
+  {
+    id: 'pantsir-s1',
+    faction: 'RU',
+    name: 'ЗРПК «Панцирь-С1»',
+    shortName: 'Панцирь-С1',
+    category: 'ПВО РФ · ЗРПК 8×8',
+    rangeKm: 28,
+    maxAmmo: 12,
+    maxHp: 60,
+    cost: 340,
+    interceptorSpeedKmPerSec: 95,
+    cooldownSec: 1.5,
+    isGun: false,
+    isMobile: false,
+    accentColor: '#FB923C',
+    summary: 'ЗРПК на шасси КамАЗ: 12 ракет и 30 мм пушки против БПЛА и крылатых ракет',
+  },
+  {
+    id: 'tor-m2',
+    faction: 'RU',
+    name: 'ЗРК «Тор-М2»',
+    shortName: 'Тор-М2',
+    category: 'ПВО РФ · Малая дальность',
+    rangeKm: 38,
+    maxAmmo: 16,
+    maxHp: 65,
+    cost: 420,
+    interceptorSpeedKmPerSec: 105,
+    cooldownSec: 2.0,
+    isGun: false,
+    isMobile: false,
+    accentColor: '#F59E0B',
+    summary: 'Гусеничный комплекс с вертикальным пуском 16 ракет 9М338 против БПЛА и КР',
+  },
+  {
+    id: 'buk-m3',
+    faction: 'RU',
+    name: 'ЗРК «Бук-М3»',
+    shortName: 'Бук-М3',
+    category: 'ПВО РФ · Средняя дальность',
+    rangeKm: 82,
+    maxAmmo: 6,
+    maxHp: 70,
+    cost: 560,
+    interceptorSpeedKmPerSec: 118,
+    cooldownSec: 3.1,
+    isGun: false,
+    isMobile: false,
+    accentColor: '#F97316',
+    summary: 'Гусеничная 6-зарядная ПУ средней дальности против БПЛА, авиации и крылатых ракет',
+  },
+  {
+    id: 's300vm',
+    faction: 'RU',
+    name: 'ЗРК «С-300В4»',
+    shortName: 'С-300В4',
+    category: 'ПВО РФ · Гусеничная ПРО',
+    rangeKm: 165,
+    maxAmmo: 4,
+    maxHp: 82,
+    cost: 820,
+    interceptorSpeedKmPerSec: 136,
+    cooldownSec: 4.5,
+    isGun: false,
+    isMobile: false,
+    accentColor: '#F87171',
+    summary: 'Гусеничный комплекс ПРО фронтового звена — перехватывает КР, БПЛА и баллистику',
+  },
+  {
+    id: 's400',
+    faction: 'RU',
+    name: 'ЗРК «С-400 Триумф»',
+    shortName: 'С-400',
+    category: 'ПВО РФ · ПРО / Большая дальн.',
+    rangeKm: 175,
+    maxAmmo: 4,
+    maxHp: 85,
+    cost: 880,
+    interceptorSpeedKmPerSec: 140,
+    cooldownSec: 4.5,
+    isGun: false,
+    isMobile: false,
+    accentColor: '#EF4444',
+    summary: 'Дальнобойный комплекс ПРО/ПВО — перехватывает БПЛА, КР, авиацию и баллистику «Сапсан»',
+  },
+  {
+    id: 'ru-radar',
+    faction: 'RU',
+    name: 'РЛС «Небо-М» (ПВО РФ)',
+    shortName: 'РЛС Небо-М',
+    category: 'ПВО РФ · ДРЛО и обзор',
+    rangeKm: 245,
+    maxAmmo: 0,
+    maxHp: 50,
+    cost: 260,
+    interceptorSpeedKmPerSec: 0,
+    cooldownSec: 0,
+    isGun: false,
+    isRadar: true,
+    accentColor: '#FDBA74',
+    summary: 'Раскрывает низколетящие БПЛА и расширяет радиус захвата российских ПВО (+45%)',
+  },
 ];
 
 export const BUILDINGS: BuildingSpec[] = [
@@ -593,6 +912,7 @@ export const BUILDINGS: BuildingSpec[] = [
     shortName: 'Квартал',
     category: 'Городская застройка',
     maxHp: 140,
+    cost: 280,
     incomePerSec: 2,
     secondaryBlastPower: 0,
     secondaryBlastRadiusKm: 0,
@@ -605,6 +925,7 @@ export const BUILDINGS: BuildingSpec[] = [
     shortName: 'Завод',
     category: 'Промышленность',
     maxHp: 200,
+    cost: 420,
     incomePerSec: 4,
     secondaryBlastPower: 0.75,
     secondaryBlastRadiusKm: 10,
@@ -617,6 +938,7 @@ export const BUILDINGS: BuildingSpec[] = [
     shortName: 'Заправка',
     category: 'Топливный узел',
     maxHp: 100,
+    cost: 300,
     incomePerSec: 2,
     secondaryBlastPower: 0.95,
     secondaryBlastRadiusKm: 12,
@@ -629,6 +951,7 @@ export const BUILDINGS: BuildingSpec[] = [
     shortName: 'НПЗ',
     category: 'Топливно-энерг. узел',
     maxHp: 190,
+    cost: 540,
     incomePerSec: 5,
     secondaryBlastPower: 1.4,
     secondaryBlastRadiusKm: 16,
@@ -641,6 +964,7 @@ export const BUILDINGS: BuildingSpec[] = [
     shortName: 'ТЭС',
     category: 'Энергетика',
     maxHp: 170,
+    cost: 440,
     incomePerSec: 4,
     secondaryBlastPower: 0.85,
     secondaryBlastRadiusKm: 12,
@@ -653,6 +977,7 @@ export const BUILDINGS: BuildingSpec[] = [
     shortName: 'Склад БК',
     category: 'Логистика и арсенал',
     maxHp: 220,
+    cost: 460,
     incomePerSec: 4,
     secondaryBlastPower: 1.65,
     secondaryBlastRadiusKm: 18,
@@ -665,6 +990,7 @@ export const BUILDINGS: BuildingSpec[] = [
     shortName: 'Порт',
     category: 'Портовая инфраструктура',
     maxHp: 240,
+    cost: 550,
     incomePerSec: 5,
     secondaryBlastPower: 1.35,
     secondaryBlastRadiusKm: 15,
@@ -677,6 +1003,7 @@ export const BUILDINGS: BuildingSpec[] = [
     shortName: 'Воен. база',
     category: 'Оборонный объект',
     maxHp: 250,
+    cost: 560,
     incomePerSec: 5,
     secondaryBlastPower: 1.45,
     secondaryBlastRadiusKm: 14,
@@ -689,6 +1016,7 @@ export const BUILDINGS: BuildingSpec[] = [
     shortName: 'Меткомбинат',
     category: 'Тяжёлая металлургия',
     maxHp: 230,
+    cost: 520,
     incomePerSec: 5,
     secondaryBlastPower: 0.9,
     secondaryBlastRadiusKm: 11,
@@ -701,6 +1029,7 @@ export const BUILDINGS: BuildingSpec[] = [
     shortName: 'Ж/Д узел',
     category: 'Транспортная логистика',
     maxHp: 175,
+    cost: 410,
     incomePerSec: 4,
     secondaryBlastPower: 0.85,
     secondaryBlastRadiusKm: 10,
@@ -713,6 +1042,7 @@ export const BUILDINGS: BuildingSpec[] = [
     shortName: 'Штаб / КП',
     category: 'Управление и связь',
     maxHp: 210,
+    cost: 480,
     incomePerSec: 4,
     secondaryBlastPower: 0.95,
     secondaryBlastRadiusKm: 11,
@@ -725,6 +1055,7 @@ export const BUILDINGS: BuildingSpec[] = [
     shortName: 'Мост',
     category: 'Переправа и логистика',
     maxHp: 260,
+    cost: 430,
     incomePerSec: 4,
     secondaryBlastPower: 0.45,
     secondaryBlastRadiusKm: 6,
@@ -756,3 +1087,55 @@ export const BUILDING_BY_ID: Record<BuildingId, BuildingSpec> = BUILDINGS.reduce
   },
   {} as Record<BuildingId, BuildingSpec>,
 );
+
+export type BuildingLevel = 1 | 2 | 3;
+export const MAX_BUILDING_LEVEL: BuildingLevel = 3;
+
+export function getBuildingLevelStats(
+  buildingId: BuildingId,
+  level = 1,
+): { level: BuildingLevel; maxHp: number; incomePerSec: number } {
+  const spec = BUILDING_BY_ID[buildingId];
+  const lvl = Math.max(1, Math.min(3, Math.round(level))) as BuildingLevel;
+  if (lvl === 1) {
+    return { level: 1, maxHp: spec.maxHp, incomePerSec: spec.incomePerSec };
+  }
+  if (lvl === 2) {
+    return {
+      level: 2,
+      maxHp: Math.round(spec.maxHp * 1.4),
+      incomePerSec: Math.round(spec.incomePerSec * 1.75),
+    };
+  }
+  return {
+    level: 3,
+    maxHp: Math.round(spec.maxHp * 1.9),
+    incomePerSec: Math.round(spec.incomePerSec * 2.75),
+  };
+}
+
+export function getBuildingUpgradeCost(
+  buildingId: BuildingId,
+  currentLevel = 1,
+): number | null {
+  const spec = BUILDING_BY_ID[buildingId];
+  const lvl = Math.max(1, Math.min(3, Math.round(currentLevel)));
+  if (lvl >= MAX_BUILDING_LEVEL) return null;
+  // Level 2 costs 1.5x base cost; Level 3 costs 2.5x base cost (strictly L3 > L2 > L1)
+  if (lvl === 1) return Math.round(spec.cost * 1.5);
+  return Math.round(spec.cost * 2.5);
+}
+
+export function getBuildingRepairCost(
+  buildingId: BuildingId,
+  level: number,
+  hp: number,
+  maxHp: number,
+): number {
+  const spec = BUILDING_BY_ID[buildingId];
+  const missingFrac = Math.max(0, Math.min(1, (maxHp - hp) / Math.max(1, maxHp)));
+  if (missingFrac <= 0) return 0;
+  const lvlMult = level >= 3 ? 1.7 : level === 2 ? 1.3 : 1;
+  return Math.max(15, Math.round(spec.cost * lvlMult * 0.45 * missingFrac));
+}
+

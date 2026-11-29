@@ -253,6 +253,7 @@ export interface ThreatFlightInput {
   lat: number;
   lng: number;
   munitionId: MunitionId;
+  faction?: 'RU' | 'UA';
   isCarrierAircraft?: boolean;
   waypoints?: Array<{ lat: number; lng: number }>;
   segmentIndex?: number;
@@ -336,7 +337,9 @@ export function computeRaionThreatLevels(
 
   for (const flt of flights) {
     const spec = MUNITION_BY_ID[flt.munitionId];
-    const isUaStrike = spec.faction === 'UA' || spec.allowedTerritory === 'UA';
+    const isUaStrike = flt.faction
+      ? flt.faction === 'UA'
+      : spec.faction === 'UA' || spec.allowedTerritory === 'UA';
     const targetRegions = isUaStrike ? indexedRussiaRegions : indexedRaions;
     const level = getMunitionThreatLevel(flt.munitionId, flt.isCarrierAircraft);
 
