@@ -1033,6 +1033,56 @@ function bakeBuildingDiorama(kind: BuildingId | 'airfield'): HTMLCanvasElement {
     ctx.restore();
     drawIsoVehicle(ctx, p, -32, -4, '#E2E8F0', '#94A3B8', true, 10, 4.4, 3.8);
     drawIsoVehicle(ctx, p, 24, 4, '#2DD4BF', '#0F766E', true, 11, 4.6, 4);
+  } else if (kind === 'fire-station') {
+    drawIsoBasePad(ctx, p, 58, '#465640', '#303C2C');
+    drawPoly(
+      ctx,
+      [iso(p, -48, -36, 0.35), iso(p, 48, -36, 0.35), iso(p, 48, 44, 0.35), iso(p, -48, 44, 0.35)],
+      '#464E58',
+      '#242930',
+      0.7,
+    );
+    // Hose/watch tower
+    drawIsoBox(ctx, p, -42, -32, -22, -12, 0.4, 44, {
+      top: '#991B1B',
+      left: '#B91C1C',
+      right: '#7F1D1D',
+    });
+    // Main 2-bay firehouse
+    drawIsoBox(ctx, p, -20, -30, 32, -2, 0.4, 23, {
+      top: '#475569',
+      left: '#DC2626',
+      right: '#991B1B',
+      shadowAlpha: 0.22,
+    });
+    // Blue reserve water tank
+    drawIsoCylinder(ctx, p, 40, -18, 0.4, 18, 8, '#38BDF8', '#0284C7', '#0369A1', '#7DD3FC');
+    // Fire trucks on apron
+    drawIsoVehicle(ctx, p, -8, 22, '#DC2626', '#F8FAFC', true, 14, 5.4, 4.8);
+    drawIsoVehicle(ctx, p, 22, 26, '#DC2626', '#F8FAFC', false, 13, 5.2, 4.6);
+    drawIsoTree(ctx, p, -46, 42, 0.9);
+    drawIsoTree(ctx, p, 46, 40, 0.85);
+  } else if (kind === 'substation') {
+    drawIsoBasePad(ctx, p, 58, '#464D56', '#2D333A');
+    drawIsoBox(ctx, p, -36, -30, -8, -8, 0.4, 18, { top: '#64748B', left: '#475569', right: '#334155' });
+    drawIsoBox(ctx, p, -36, 4, -8, 26, 0.4, 18, { top: '#64748B', left: '#475569', right: '#334155' });
+    drawIsoBox(ctx, p, 12, 2, 40, 28, 0.4, 21, { top: '#94A3B8', left: '#64748B', right: '#475569' });
+    drawIsoBox(ctx, p, -42, -38, 10, -34, 0.4, 34, { top: '#CBD5E1', left: '#38BDF8', right: '#0284C7' });
+    drawIsoVehicle(ctx, p, 14, -22, '#E2E8F0', '#0284C7', true, 11, 4.6, 4);
+  } else if (kind === 'hub-substation') {
+    drawIsoBasePad(ctx, p, 58, '#3B434E', '#252B33');
+    for (const ox of [-38, -14, 10]) {
+      drawIsoBox(ctx, p, ox, -34, ox + 18, -12, 0.4, 22, { top: '#64748B', left: '#0284C7', right: '#1E3A8A' });
+    }
+    drawIsoBox(ctx, p, 16, 6, 44, 34, 0.4, 24, { top: '#94A3B8', left: '#475569', right: '#334155' });
+    drawIsoBox(ctx, p, -40, 12, -32, 20, 0.4, 48, { top: '#E2E8F0', left: '#94A3B8', right: '#475569' });
+    drawIsoBox(ctx, p, -10, 12, -2, 20, 0.4, 48, { top: '#E2E8F0', left: '#94A3B8', right: '#475569' });
+  } else if (kind === 'dtek') {
+    drawIsoBasePad(ctx, p, 58, '#424A54', '#2A3038');
+    drawIsoBox(ctx, p, -38, -32, 10, -2, 0.4, 21, { top: '#FACC15', left: '#475569', right: '#334155' });
+    drawIsoBox(ctx, p, 16, -30, 40, -4, 0.4, 17, { top: '#FACC15', left: '#64748B', right: '#475569' });
+    drawIsoVehicle(ctx, p, -18, 22, '#FACC15', '#1E293B', true, 13, 5.0, 4.4);
+    drawIsoVehicle(ctx, p, 14, 24, '#FACC15', '#1E293B', false, 13, 5.0, 4.4);
   } else {
     // 'airfield': Full Isometric 3D Military Airbase Diorama
     drawIsoBasePad(ctx, p, 58, '#4B5B42', '#374430');

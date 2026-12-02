@@ -1,7 +1,7 @@
 import type { Feature, FeatureCollection, LineString, MultiPolygon, Polygon, Position } from 'geojson';
 import rawDeepStateData from '../data/deepstateFrontline.json';
 import rawOblastsData from '../data/ukraineOblasts.json';
-import { getTerritoryAt } from './geoBoundaries';
+import { getTerritoryAt, uaRu10mBorderCoords } from './geoBoundaries';
 
 export type FrontlineZoneStatus = 'occupied' | 'occupied_2014';
 
@@ -71,6 +71,9 @@ function getPrimaryRing(oblastName: string): Position[] {
  * through Sumy, Kharkiv, Luhansk, and Donetsk oblasts to the Sea of Azov.
  */
 function buildUaRuBorderCoords(): Position[] {
+  if (uaRu10mBorderCoords.length >= 2) {
+    return uaRu10mBorderCoords;
+  }
   const ch = getPrimaryRing('Чернігівська область');
   const su = getPrimaryRing('Сумська область');
   const hk = getPrimaryRing('Харківська область');

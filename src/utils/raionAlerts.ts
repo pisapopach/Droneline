@@ -177,15 +177,49 @@ export function getRaionMetaById(raionId: string): RaionMeta | null {
   return RAION_META_BY_ID.get(raionId) ?? null;
 }
 
-export function getRaionAt(lat: number, lng: number): RaionMeta | null {
-  for (const r of indexedRaions) {
-    if (pointInRaion(lat, lng, r)) {
-      return r.meta;
+function buildRaionSpatialGrid(raions: IndexedRaion[]): Map<number, IndexedRaion[]> {
+  const grid = new Map<number, IndexedRaion[]>();
+  for (const r of raions) {
+    const minY = Math.floor(r.minLat);
+    const maxY = Math.floor(r.maxLat);
+    const minX = Math.floor(r.minLng);
+    const maxX = Math.floor(r.maxLng);
+    for (let cy = minY; cy <= maxY; cy++) {
+      for (let cx = minX; cx <= maxX; cx++) {
+        const key = (cy + 90) * 512 + (cx + 180);
+        let bucket = grid.get(key);
+        if (!bucket) {
+          bucket = [];
+          grid.set(key, bucket);
+        }
+        bucket.push(r);
+      }
     }
   }
-  for (const r of indexedRussiaRegions) {
-    if (pointInRaion(lat, lng, r)) {
-      return r.meta;
+  return grid;
+}
+
+const raionSpatialGrid = buildRaionSpatialGrid(indexedRaions);
+const russiaRegionSpatialGrid = buildRaionSpatialGrid(indexedRussiaRegions);
+
+export function getRaionAt(lat: number, lng: number): RaionMeta | null {
+  const key = (Math.floor(lat) + 90) * 512 + (Math.floor(lng) + 180);
+  const uaBucket = raionSpatialGrid.get(key);
+  if (uaBucket) {
+    for (let i = 0; i < uaBucket.length; i++) {
+      const r = uaBucket[i];
+      if (pointInRaion(lat, lng, r)) {
+        return r.meta;
+      }
+    }
+  }
+  const ruBucket = russiaRegionSpatialGrid.get(key);
+  if (ruBucket) {
+    for (let i = 0; i < ruBucket.length; i++) {
+      const r = ruBucket[i];
+      if (pointInRaion(lat, lng, r)) {
+        return r.meta;
+      }
     }
   }
   return null;
@@ -198,14 +232,23 @@ function isPointWithinRadiusOfRaion(
   radiusKm: number,
 ): boolean {
   // Fast bounding-box rejection before computing spherical haversine distance
+  const cosLat = Math.max(0.2, Math.cos((lat * Math.PI) / 180));
   const degPadLat = radiusKm / 110.5 + 0.08;
-  const degPadLng = radiusKm / (110.5 * Math.max(0.2, Math.cos((lat * Math.PI) / 180))) + 0.08;
+  const degPadLng = radiusKm / (110.5 * cosLat) + 0.08;
   if (
     lat < raion.minLat - degPadLat ||
     lat > raion.maxLat + degPadLat ||
     lng < raion.minLng - degPadLng ||
     lng > raion.maxLng + degPadLng
   ) {
+    return false;
+  }
+
+  // Fast radial distance rejection using precomputed bounding radius
+  const dxCenterKm = (lng - raion.centerLng) * 111.32 * cosLat;
+  const dyCenterKm = (lat - raion.centerLat) * 111.32;
+  const maxReachKm = raion.approxRadiusKm + 8 + radiusKm;
+  if (dxCenterKm * dxCenterKm + dyCenterKm * dyCenterKm > maxReachKm * maxReachKm) {
     return false;
   }
 
@@ -398,11 +441,41 @@ export function computeRaionThreatLevels(
     const waveSamples =
       activeWavePath.length >= 2 ? samplePolylinePoints(activeWavePath, 60) : [];
 
+    let waveMinLat = Infinity;
+    let waveMaxLat = -Infinity;
+    let waveMinLng = Infinity;
+    let waveMaxLng = -Infinity;
+    if (waveSamples.length > 0) {
+      for (let i = 0; i < waveSamples.length; i++) {
+        const pt = waveSamples[i];
+        if (pt.lat < waveMinLat) waveMinLat = pt.lat;
+        if (pt.lat > waveMaxLat) waveMaxLat = pt.lat;
+        if (pt.lng < waveMinLng) waveMinLng = pt.lng;
+        if (pt.lng > waveMaxLng) waveMaxLng = pt.lng;
+      }
+      const padLat = corridorKm / 110.5 + 0.12;
+      const padLng = corridorKm / 65 + 0.18;
+      waveMinLat -= padLat;
+      waveMaxLat += padLat;
+      waveMinLng -= padLng;
+      waveMaxLng += padLng;
+    }
+
     for (const region of targetRegions) {
       if (result.get(region.meta.id) === 'missile') continue;
 
       if (isPointWithinRadiusOfRaion(flt.lat, flt.lng, region, effectiveNearRadiusKm)) {
         result.set(region.meta.id, 'missile');
+        continue;
+      }
+
+      if (
+        waveSamples.length === 0 ||
+        region.maxLat < waveMinLat ||
+        region.minLat > waveMaxLat ||
+        region.maxLng < waveMinLng ||
+        region.minLng > waveMaxLng
+      ) {
         continue;
       }
 

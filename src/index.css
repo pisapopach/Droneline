@@ -116,3 +116,24 @@ input[type="range"].tac-slider::-moz-range-thumb {
 .tac-scroll::-webkit-scrollbar-thumb:hover {
   background: #2f4363;
 }
+
+@keyframes menuRadarSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.menu-radar-sweep {
+  animation: menuRadarSpin 18s linear infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-radar-sweep {
+    animation: none;
+  }
+}
+

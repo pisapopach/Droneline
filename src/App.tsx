@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowLeft,
   ArrowUpCircle,
+  ArrowUpRight,
   BarChart3,
   BatteryFull,
   BellRing,
   Building2,
+  Check,
+  ChevronRight,
   Clock,
   Coins,
   Crosshair,
+  Dices,
   Eye,
   Layers,
   Map as MapIcon,
@@ -32,13 +36,18 @@ import {
   Swords,
   Timer,
   Trash2,
+  Trophy,
   Undo2,
   Volume2,
   VolumeX,
   Wifi,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react';
+import menuHeroSkyImg from './assets/images/menu_hero_sky_1796205659159.jpg';
+import modeSandboxMapImg from './assets/images/mode_sandbox_map_1796206078257.jpg';
+import modeAiDefenseImg from './assets/images/mode_ai_defense_1796206080584.jpg';
 import {
   AirDefenseIcon,
   AirfieldIcon,
@@ -146,6 +155,23 @@ import {
   saveSandboxState,
   type SandboxSaveData,
 } from './utils/sandboxStorage';
+import {
+  fetchLeaderboardEntries,
+  formatPlayDuration,
+  generateRandomNickname,
+  loadCachedLeaderboard,
+  loadLocalPlayerProfile,
+  sanitizeNicknameInput,
+  saveLocalPlayerProfile,
+  syncLeaderboardProfile,
+  upsertLocalLeaderboardEntry,
+  type LeaderboardEntry,
+  type LocalPlayerProfile,
+} from './utils/leaderboard';
+import {
+  computePowerGridState,
+  UKRAINE_POWER_GRID_PRESET,
+} from './utils/powerGrid';
 
 type GameMode = 'sandbox' | 'ai';
 type GameScreen = 'menu' | 'playing' | 'gameover';
@@ -181,6 +207,19 @@ function detectMobileViewport(): boolean {
 }
 const INITIAL_SIM_MINUTES = 120; // 23 ноя 2026 · 02:00 (Д.1)
 const SIM_MINUTES_PER_REAL_SEC = 10; // 10 минут игровых = 1 секунда в реальной жизни
+const CIRCLE_RADIUS_STEPS = [0, 5, 10, 15, 25, 40, 60, 80, 100, 120];
+function stepCircleRadiusKm(current: number, dir: -1 | 1): number {
+  if (dir < 0) {
+    for (let i = CIRCLE_RADIUS_STEPS.length - 1; i >= 0; i -= 1) {
+      if (CIRCLE_RADIUS_STEPS[i] < current) return CIRCLE_RADIUS_STEPS[i];
+    }
+    return 0;
+  }
+  for (let i = 0; i < CIRCLE_RADIUS_STEPS.length; i += 1) {
+    if (CIRCLE_RADIUS_STEPS[i] > current) return CIRCLE_RADIUS_STEPS[i];
+  }
+  return CIRCLE_RADIUS_STEPS[CIRCLE_RADIUS_STEPS.length - 1];
+}
 
 function findLastTelegramPost(posts: TelegramPost[], oblast: string): TelegramPost | undefined {
   for (let i = posts.length - 1; i >= 0; i -= 1) {
@@ -213,10 +252,17 @@ export default function App() {
   }, []);
 
   const [gameScreen, setGameScreen] = useState<GameScreen>('menu');
-  const [menuStep, setMenuStep] = useState<'title' | 'modes'>('title');
+  const [menuStep, setMenuStep] = useState<'title' | 'modes' | 'leaders'>('title');
   const [gameMode, setGameMode] = useState<GameMode>('sandbox');
   const [aiOutcome, setAiOutcome] = useState<'defeat' | 'victory'>('defeat');
   const [savedSandbox, setSavedSandbox] = useState<SandboxSaveData | null>(() => loadSandboxState());
+  const [playerProfile, setPlayerProfile] = useState<LocalPlayerProfile>(() => loadLocalPlayerProfile());
+  const [nicknameDraft, setNicknameDraft] = useState<string>(() => loadLocalPlayerProfile().nickname);
+  const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>(() => loadCachedLeaderboard());
+  const [leaderboardLoading, setLeaderboardLoading] = useState<boolean>(false);
+  const pendingPlaySyncSecRef = useRef<number>(0);
+  const playerProfileRef = useRef<LocalPlayerProfile>(playerProfile);
+  playerProfileRef.current = playerProfile;
   const [sandboxExitPromptOpen, setSandboxExitPromptOpen] = useState<boolean>(false);
   const [restoreStatsTrigger, setRestoreStatsTrigger] = useState<{
     seq: number;
@@ -284,6 +330,7 @@ export default function App() {
   const [isPlottingRoute, setIsPlottingRoute] = useState<boolean>(false);
   const [routeWaypoints, setRouteWaypoints] = useState<RoutePoint[]>([]);
   const [routeLaunchCount, setRouteLaunchCount] = useState<number>(1);
+  const [routeRadiusKm, setRouteRadiusKm] = useState<number>(0);
   const [routeAltitudeMode, setRouteAltitudeMode] = useState<AltitudeMode>('normal');
   const [launchRouteSignal, setLaunchRouteSignal] = useState<number>(0);
 
@@ -336,6 +383,9 @@ export default function App() {
   airfieldsRef.current = airfields;
   const buildingsRef = useRef(buildings);
   buildingsRef.current = buildings;
+  const powerGrid = useMemo(() => computePowerGridState(buildings), [buildings]);
+  const powerGridRef = useRef(powerGrid);
+  powerGridRef.current = powerGrid;
   const airDefensesRef = useRef(airDefenses);
   airDefensesRef.current = airDefenses;
   const statsRef = useRef(stats);
@@ -465,20 +515,116 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [gameScreen]);
 
-  // In-game clock: 3 in-game minutes = 1 real second (scaled by timeScale)
+  // In-game clock: 10 in-game minutes = 1 real second (scaled by timeScale)
   useEffect(() => {
     if (gameScreen !== 'playing') return;
-    const tickMs = 250;
+    const tickMs = 500;
     const id = window.setInterval(() => {
       setSimTimeMinutes((prev) => prev + SIM_MINUTES_PER_REAL_SEC * (tickMs / 1000) * timeScaleRef.current);
     }, tickMs);
     return () => window.clearInterval(id);
   }, [gameScreen]);
 
+  const refreshLeaderboard = useCallback(async () => {
+    setLeaderboardLoading(true);
+    const serverEntries = await fetchLeaderboardEntries();
+    const prof = playerProfileRef.current;
+    const merged = prof.nickname
+      ? upsertLocalLeaderboardEntry(serverEntries, prof)
+      : serverEntries;
+    setLeaderboardEntries(merged);
+    setLeaderboardLoading(false);
+  }, []);
+
+  const flushPlaytimeSync = useCallback(async (forceNickname?: string, extraSeconds = 0) => {
+    const prof = playerProfileRef.current;
+    const activeNick = sanitizeNicknameInput(forceNickname ?? prof.nickname);
+    if (!activeNick) return;
+    const pending = pendingPlaySyncSecRef.current + extraSeconds;
+    pendingPlaySyncSecRef.current = 0;
+
+    const synced = await syncLeaderboardProfile({
+      playerId: prof.playerId,
+      nickname: activeNick,
+      addSeconds: pending,
+    });
+    if (synced?.entries) {
+      const merged = upsertLocalLeaderboardEntry(synced.entries, {
+        ...prof,
+        nickname: activeNick,
+      });
+      setLeaderboardEntries(merged);
+    } else {
+      setLeaderboardEntries((prev) =>
+        upsertLocalLeaderboardEntry(prev, { ...prof, nickname: activeNick }),
+      );
+    }
+  }, []);
+
+  const handleSaveNickname = useCallback(
+    async (explicitNick?: string) => {
+      const cleaned = sanitizeNicknameInput(explicitNick ?? nicknameDraft);
+      if (!cleaned) return;
+      soundFx.playUiClick('confirm');
+      const prevProf = playerProfileRef.current;
+      const isFirstRegistration = !prevProf.nickname && prevProf.totalSeconds > 0;
+      const updatedProfile: LocalPlayerProfile = {
+        ...prevProf,
+        nickname: cleaned,
+      };
+      playerProfileRef.current = updatedProfile;
+      setPlayerProfile(updatedProfile);
+      setNicknameDraft(cleaned);
+      saveLocalPlayerProfile(updatedProfile);
+      await flushPlaytimeSync(cleaned, isFirstRegistration ? Math.min(120, prevProf.totalSeconds) : 0);
+    },
+    [flushPlaytimeSync, nicknameDraft],
+  );
+
+  const handleRandomNickname = useCallback(() => {
+    const randomNick = generateRandomNickname(lang);
+    setNicknameDraft(randomNick);
+    void handleSaveNickname(randomNick);
+  }, [handleSaveNickname, lang]);
+
+  // Load leaderboard on menu mount and when opening Leaders view
+  useEffect(() => {
+    if (gameScreen === 'menu' && (menuStep === 'title' || menuStep === 'leaders')) {
+      void refreshLeaderboard();
+    }
+  }, [gameScreen, menuStep, refreshLeaderboard]);
+
+  // Track real active time played in game and sync periodically
+  useEffect(() => {
+    if (gameScreen !== 'playing') return;
+    const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const nextProfile: LocalPlayerProfile = {
+        ...playerProfileRef.current,
+        totalSeconds: playerProfileRef.current.totalSeconds + 1,
+      };
+      playerProfileRef.current = nextProfile;
+      setPlayerProfile(nextProfile);
+      saveLocalPlayerProfile(nextProfile);
+      pendingPlaySyncSecRef.current += 1;
+
+      if (pendingPlaySyncSecRef.current >= 10 && nextProfile.nickname) {
+        void flushPlaytimeSync();
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(id);
+      if (pendingPlaySyncSecRef.current > 0 && playerProfileRef.current.nickname) {
+        void flushPlaytimeSync();
+      }
+    };
+  }, [flushPlaytimeSync, gameScreen]);
+
   // AI Mode Economy (+$/sec per surviving building) & Autonomous AI Director (starts from zero)
   useEffect(() => {
     if (gameScreen !== 'playing' || gameMode !== 'ai') return;
-    const tickMs = 250;
+    const tickMs = 500;
     const id = window.setInterval(() => {
       const now = Date.now();
       const simDt = (tickMs / 1000) * timeScaleRef.current;
@@ -486,18 +632,21 @@ export default function App() {
 
       const currentPlayerBuildings = buildingsRef.current.filter((b) => !b.isAi && b.hp > 0);
       const currentAiBuildings = buildingsRef.current.filter((b) => Boolean(b.isAi) && b.hp > 0);
+      const tickGrid = powerGridRef.current;
 
-      // Passive income: sum of level-scaled building incomePerSec + small $3/s base trickle when 0 buildings
+      // Passive income: level-scaled building income * electricity supply ratio + small $3/s base trickle when 0 buildings
       const playerIncomePerSec =
-        currentPlayerBuildings.reduce(
-          (sum, b) => sum + getBuildingLevelStats(b.buildingId, b.level ?? 1).incomePerSec,
-          0,
-        ) + (currentPlayerBuildings.length === 0 ? 3 : 0);
+        currentPlayerBuildings.reduce((sum, b) => {
+          const baseInc = getBuildingLevelStats(b.buildingId, b.level ?? 1).incomePerSec;
+          const pRatio = tickGrid.buildingPowerById[b.id] ?? 1;
+          return sum + baseInc * pRatio;
+        }, 0) + (currentPlayerBuildings.length === 0 ? 3 : 0);
       const aiIncomePerSecVal =
-        currentAiBuildings.reduce(
-          (sum, b) => sum + getBuildingLevelStats(b.buildingId, b.level ?? 1).incomePerSec,
-          0,
-        ) + (currentAiBuildings.length === 0 ? 3 : 0);
+        currentAiBuildings.reduce((sum, b) => {
+          const baseInc = getBuildingLevelStats(b.buildingId, b.level ?? 1).incomePerSec;
+          const pRatio = tickGrid.buildingPowerById[b.id] ?? 1;
+          return sum + baseInc * pRatio;
+        }, 0) + (currentAiBuildings.length === 0 ? 3 : 0);
 
       setMoney((prev) => prev + playerIncomePerSec * simDt);
       aiMoneyRef.current += aiIncomePerSecVal * simDt;
@@ -2028,6 +2177,7 @@ export default function App() {
     setIsPlottingRoute(false);
     setRouteWaypoints([]);
     setRouteLaunchCount(1);
+    setRouteRadiusKm(0);
     setSelectedLauncherId(id);
   }, []);
 
@@ -2058,6 +2208,7 @@ export default function App() {
     setIsPlottingRoute(false);
     setRouteWaypoints([]);
     setRouteLaunchCount(1);
+    setRouteRadiusKm(0);
   }, []);
 
   const handleRemoveLauncher = useCallback((id: string) => {
@@ -2074,6 +2225,7 @@ export default function App() {
         setIsPlottingRoute(false);
         setRouteWaypoints([]);
         setRouteLaunchCount(1);
+        setRouteRadiusKm(0);
         return null;
       }
       return prev;
@@ -2320,7 +2472,7 @@ export default function App() {
       setBuildings((prev) =>
         prev.map((b) => {
           const nextHp = updateMap.get(b.id);
-          return nextHp === undefined ? b : { ...b, hp: Math.max(0, nextHp) };
+          return nextHp === undefined ? b : { ...b, hp: Math.min(b.maxHp, Math.max(0, nextHp)) };
         }),
       );
     },
@@ -2346,7 +2498,9 @@ export default function App() {
         ? MUNITION_BY_ID[intel.munitionId].faction
         : undefined;
     // UA channels never report UA aircraft/weapons, and RU channels never report RU aircraft/weapons
-    if (intelFaction && chMeta.country === intelFaction) return;
+    if (intel.eventKind !== 'country_summary' && intelFaction && chMeta.country === intelFaction) {
+      return;
+    }
     const text = buildTelegramMessageText({
       country: chMeta.country,
       count: intel.count,
@@ -2366,6 +2520,8 @@ export default function App() {
       alertRaionNames: intel.alertRaionNames,
       bearingDeg: intel.bearingDeg,
       raionName: intel.raionName,
+      groups: intel.groups,
+      countrySummary: intel.countrySummary,
     });
     const viewsNum = (4.2 + Math.random() * 28.5).toFixed(1);
     const post: TelegramPost = {
@@ -2388,6 +2544,8 @@ export default function App() {
       altitudeMode: intel.altitudeMode,
       eventKind: intel.eventKind,
       alertSubtype: intel.alertSubtype,
+      groups: intel.groups,
+      countrySummary: intel.countrySummary,
       text,
       viewsLabel: `${viewsNum}K`,
       simTimeMinutes: simTimeMinutesRef.current,
@@ -2445,6 +2603,46 @@ export default function App() {
     setClearSignal((n) => n + 1);
   };
 
+  const handleDeployUkrainePowerGrid = useCallback(() => {
+    soundFx.playUiClick('confirm');
+    const now = Date.now();
+    setBuildings((prev) => {
+      const additions: PlacedBuilding[] = [];
+      for (let i = 0; i < UKRAINE_POWER_GRID_PRESET.length; i++) {
+        const node = UKRAINE_POWER_GRID_PRESET[i];
+        const existsNearby = prev.some(
+          (b) =>
+            b.buildingId === node.buildingId &&
+            Math.hypot(b.lat - node.lat, b.lng - node.lng) < 0.08,
+        );
+        if (existsNearby) continue;
+        const spec = BUILDING_BY_ID[node.buildingId];
+        additions.push({
+          id: `ua_grid_${node.buildingId}_${now}_${i}`,
+          buildingId: node.buildingId,
+          lat: node.lat,
+          lng: node.lng,
+          hp: spec.maxHp,
+          maxHp: spec.maxHp,
+          level: 1,
+        });
+      }
+      return additions.length > 0 ? [...prev, ...additions] : prev;
+    });
+  }, []);
+
+  const handleAiWaveOrdersConsumed = useCallback(() => {
+    setPendingAiWaveOrders([]);
+    setPendingAiSorties([]);
+  }, []);
+
+  const handleCancelPending = useCallback(() => {
+    setPendingPlacement(null);
+  }, []);
+
+  const formatSimDateLocalized = useCallback((m: number) => formatSimDateShort(m, lang), [lang]);
+  const formatSimClockLocalized = useCallback((m: number) => formatSimClock(m, lang), [lang]);
+
   const pendingStrikeSpec =
     pendingPlacement?.kind === 'strike' ? getMunitionLocalized(pendingPlacement.id, lang) : null;
   const pendingPvoSpec =
@@ -2489,10 +2687,13 @@ export default function App() {
 
   const aiIncomePerSec =
     gameMode === 'ai'
-      ? alivePlayerBuildings.reduce(
-          (sum, b) => sum + getBuildingLevelStats(b.buildingId, b.level ?? 1).incomePerSec,
-          0,
-        )
+      ? Math.round(
+          alivePlayerBuildings.reduce((sum, b) => {
+            const baseInc = getBuildingLevelStats(b.buildingId, b.level ?? 1).incomePerSec;
+            const pRatio = powerGrid.buildingPowerById[b.id] ?? 1;
+            return sum + baseInc * pRatio;
+          }, 0) * 10,
+        ) / 10
       : 0;
 
   const playerUnitsCount =
@@ -2533,6 +2734,9 @@ export default function App() {
       ch.handle.toLowerCase().includes(q)
     );
   }).sort((a, b) => {
+    const na = a.isNational ? 1 : 0;
+    const nb = b.isNational ? 1 : 0;
+    if (na !== nb) return nb - na;
     const ua = telegramUnreadByOblast[a.oblast] ?? 0;
     const ub = telegramUnreadByOblast[b.oblast] ?? 0;
     if (ua !== ub) return ub - ua;
@@ -2542,155 +2746,259 @@ export default function App() {
   });
 
   if (gameScreen === 'menu') {
+    const myRankIndex = playerProfile.nickname
+      ? leaderboardEntries.findIndex((entry) => entry.playerId === playerProfile.playerId)
+      : -1;
+
     return (
       <div
-        className={`relative flex w-screen flex-col items-center justify-center bg-[#10130F] text-[#ECE8DD] select-none px-4 py-6 ${
+        className={`relative flex w-screen flex-col items-center justify-center bg-[#090E16] text-[#F1F5F9] select-none px-4 py-6 sm:py-10 ${
           isMobile ? 'min-h-[100dvh] overflow-y-auto' : 'h-screen overflow-hidden'
         }`}
       >
-        {/* Atmospheric Military Topographic & Radar Cartography Backdrop */}
+        {/* Atmospheric Night Satellite & Radar Sweep Backdrop */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'radial-gradient(circle at 50% 42%, rgba(44, 56, 38, 0.42) 0%, rgba(16, 19, 15, 0.94) 68%, #0B0D0A 100%)',
+              'radial-gradient(ellipse at 52% 38%, rgba(30, 48, 72, 0.52) 0%, rgba(15, 23, 36, 0.86) 52%, rgba(7, 11, 18, 0.98) 100%)',
           }}
         />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden opacity-35"
+        >
+          <div
+            className="menu-radar-sweep h-[135vmax] w-[135vmax] rounded-full"
+            style={{
+              background:
+                'conic-gradient(from 0deg, rgba(234, 179, 8, 0.14) 0deg, rgba(56, 189, 248, 0.06) 22deg, rgba(56, 189, 248, 0) 68deg, rgba(0, 0, 0, 0) 360deg)',
+            }}
+          />
+        </div>
         <svg
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full opacity-30"
+          className="pointer-events-none absolute inset-0 h-full w-full opacity-55"
           viewBox="0 0 1440 900"
           preserveAspectRatio="xMidYMid slice"
           fill="none"
         >
-          {/* Coordinate Grid */}
           <defs>
-            <pattern id="menuTopoGrid" width="72" height="72" patternUnits="userSpaceOnUse">
-              <path d="M 72 0 L 0 0 0 72" stroke="#3B4735" strokeWidth="0.7" strokeOpacity="0.45" />
+            <pattern id="menuSatGrid" width="72" height="72" patternUnits="userSpaceOnUse">
+              <path d="M 72 0 L 0 0 0 72" stroke="#334155" strokeWidth="0.6" strokeOpacity="0.24" />
             </pattern>
-            <radialGradient id="menuRadarSweep" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#DF9A2B" stopOpacity="0.14" />
-              <stop offset="100%" stopColor="#DF9A2B" stopOpacity="0" />
+            <radialGradient id="menuCityGlow" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#FBBF24" stopOpacity="0.72" />
+              <stop offset="45%" stopColor="#F59E0B" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#F59E0B" stopOpacity="0" />
             </radialGradient>
           </defs>
-          <rect width="1440" height="900" fill="url(#menuTopoGrid)" />
+          <rect width="1440" height="900" fill="url(#menuSatGrid)" />
 
-          {/* Topographic Contour Lines */}
+          {/* Faint Radar Range Rings */}
+          <circle cx="720" cy="450" r="185" stroke="#475569" strokeWidth="0.75" strokeOpacity="0.28" />
+          <circle cx="720" cy="450" r="340" stroke="#475569" strokeWidth="0.75" strokeOpacity="0.22" strokeDasharray="4 7" />
+          <circle cx="720" cy="450" r="515" stroke="#334155" strokeWidth="0.75" strokeOpacity="0.2" />
+
+          {/* Cartographic Contours & Night City Illumination */}
           <path
-            d="M-60 210 C 210 155, 360 290, 620 235 C 880 180, 1080 90, 1500 175"
-            stroke="#596950"
+            d="M 110 245 Q 340 175 560 220 T 990 275 Q 1160 325 1315 415"
+            stroke="#64748B"
+            strokeWidth="1.1"
+            strokeOpacity="0.26"
+          />
+          <path
+            d="M 160 660 C 350 590, 520 695, 725 615 C 905 550, 1040 645, 1220 585"
+            stroke="#475569"
             strokeWidth="1"
-            strokeOpacity="0.45"
-          />
-          <path
-            d="M-60 265 C 240 215, 420 355, 670 290 C 930 225, 1110 150, 1500 235"
-            stroke="#596950"
-            strokeWidth="0.85"
-            strokeOpacity="0.35"
-          />
-          <path
-            d="M-60 660 C 260 600, 480 715, 760 645 C 1020 580, 1210 665, 1500 615"
-            stroke="#596950"
-            strokeWidth="1"
-            strokeOpacity="0.4"
-          />
-          <path
-            d="M-60 725 C 280 675, 510 770, 790 705 C 1050 645, 1230 715, 1500 670"
-            stroke="#596950"
-            strokeWidth="0.8"
-            strokeOpacity="0.3"
+            strokeOpacity="0.24"
+            strokeDasharray="6 6"
           />
 
-          {/* Subtle Airspace Range Arcs */}
-          <circle cx="720" cy="450" r="210" stroke="#7A8A6E" strokeWidth="0.9" strokeOpacity="0.35" strokeDasharray="4 6" />
-          <circle cx="720" cy="450" r="350" stroke="#7A8A6E" strokeWidth="0.85" strokeOpacity="0.28" />
-          <circle cx="720" cy="450" r="490" stroke="#7A8A6E" strokeWidth="0.75" strokeOpacity="0.2" strokeDasharray="8 8" />
-          <path d="M 720 450 L 968 202 A 350 350 0 0 1 1070 450 Z" fill="url(#menuRadarSweep)" />
-          <line x1="720" y1="60" x2="720" y2="840" stroke="#4D5B45" strokeWidth="0.7" strokeOpacity="0.3" />
-          <line x1="220" y1="450" x2="1220" y2="450" stroke="#4D5B45" strokeWidth="0.7" strokeOpacity="0.3" />
+          <circle cx="430" cy="275" r="32" fill="url(#menuCityGlow)" />
+          <circle cx="430" cy="275" r="2.5" fill="#FDE68A" fillOpacity="0.75" />
+          <circle cx="965" cy="290" r="28" fill="url(#menuCityGlow)" />
+          <circle cx="965" cy="290" r="2.4" fill="#FDE68A" fillOpacity="0.7" />
+          <circle cx="815" cy="495" r="24" fill="url(#menuCityGlow)" />
+          <circle cx="815" cy="495" r="2" fill="#FDE68A" fillOpacity="0.65" />
+          <circle cx="520" cy="625" r="26" fill="url(#menuCityGlow)" />
+          <circle cx="520" cy="625" r="2.2" fill="#FDE68A" fillOpacity="0.65" />
+          <circle cx="245" cy="340" r="18" fill="url(#menuCityGlow)" />
+          <circle cx="245" cy="340" r="1.8" fill="#FDE68A" fillOpacity="0.55" />
+          <circle cx="1110" cy="540" r="20" fill="url(#menuCityGlow)" />
+          <circle cx="1110" cy="540" r="1.8" fill="#FDE68A" fillOpacity="0.55" />
         </svg>
 
-        {/* Top-right Language Switcher in Menu */}
-        <div
-          className="absolute top-4 right-4 z-20 flex items-center border border-[#343E2F] bg-[#161B14]/95 divide-x divide-[#2D3629] shadow-lg"
-          role="group"
-          aria-label={t.languageLabel}
-        >
-          {APP_LANG_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => handleChangeLang(opt.id)}
-              className={`px-2.5 py-1.5 text-[11px] font-mono-tabular font-bold transition-colors cursor-pointer ${
-                lang === opt.id
-                  ? 'bg-[#DF9A2B] text-[#111410]'
-                  : 'text-[#A3AE9C] hover:text-[#F4EFE4] hover:bg-[#1E251B]'
-              }`}
-            >
-              {opt.short}
-            </button>
-          ))}
+        {/* Top Bar Utility Controls: Sound Toggle & Language Switcher */}
+        <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const nextMuted = !muted;
+              setMuted(nextMuted);
+              soundFx.setMuted(nextMuted);
+              if (!nextMuted) soundFx.playUiClick('tap');
+            }}
+            aria-label={muted ? t.mutedBtn : t.soundBtn}
+            title={muted ? t.mutedBtn : t.soundBtn}
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-[#121822]/96 text-[#94A3B8] hover:text-white hover:border-white/20 shadow-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EAB308]"
+          >
+            {muted ? <VolumeX className="h-4 w-4 text-rose-400" /> : <Volume2 className="h-4 w-4 text-[#EAB308]" />}
+          </button>
+
+          <div
+            className="flex items-center rounded-xl border border-white/10 bg-[#121822]/96 p-1 shadow-lg"
+            role="group"
+            aria-label={t.languageLabel}
+          >
+            {APP_LANG_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handleChangeLang(opt.id)}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-mono-tabular font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EAB308] ${
+                  lang === opt.id
+                    ? 'bg-[#EAB308] text-[#111410]'
+                    : 'text-[#94A3B8] hover:text-white hover:bg-white/5'
+                }`}
+              >
+                {opt.short}
+              </button>
+            ))}
+          </div>
         </div>
 
         {menuStep === 'title' ? (
-          <div className="relative z-10 flex w-full max-w-lg flex-col items-center border border-[#343E2F] bg-[#161B14]/95 px-8 py-11 text-center shadow-2xl">
-            {/* Corner Cartographic Framing Brackets */}
-            <span aria-hidden="true" className="pointer-events-none absolute top-0 left-0 h-3.5 w-3.5 border-t-2 border-l-2 border-[#DF9A2B]" />
-            <span aria-hidden="true" className="pointer-events-none absolute top-0 right-0 h-3.5 w-3.5 border-t-2 border-r-2 border-[#DF9A2B]" />
-            <span aria-hidden="true" className="pointer-events-none absolute bottom-0 left-0 h-3.5 w-3.5 border-b-2 border-l-2 border-[#DF9A2B]" />
-            <span aria-hidden="true" className="pointer-events-none absolute bottom-0 right-0 h-3.5 w-3.5 border-b-2 border-r-2 border-[#DF9A2B]" />
+          <div className="relative z-10 w-full max-w-[740px] rounded-2xl border border-white/12 bg-[#111722]/95 shadow-[0_30px_80px_rgba(0,0,0,0.75)] overflow-hidden">
+            {/* Hero Key-Art Banner with Contrast Scrim */}
+            <div className="relative h-[200px] sm:h-[250px] w-full overflow-hidden bg-gradient-to-br from-[#1C273B] via-[#131C2B] to-[#0B1019]">
+              <img
+                src={menuHeroSkyImg}
+                alt={t.appName}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover object-center"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-t from-[#111722] via-[#111722]/55 to-black/15"
+              />
 
-            {/* Hand-crafted Military Air-Defense Crest */}
-            <div className="mb-5 flex items-center justify-center">
-              <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                <circle cx="32" cy="32" r="28" stroke="#44523D" strokeWidth="1.2" />
-                <circle cx="32" cy="32" r="20" stroke="#DF9A2B" strokeOpacity="0.5" strokeWidth="1" strokeDasharray="3 3" />
-                <path d="M32 6 V14 M32 50 V58 M6 32 H14 M50 32 H58" stroke="#8C9B82" strokeWidth="1.4" />
-                <path d="M21 39 L32 16 L43 39 L32 34 Z" fill="#DF9A2B" fillOpacity="0.18" stroke="#DF9A2B" strokeWidth="1.6" strokeLinejoin="round" />
-                <circle cx="32" cy="32" r="2.6" fill="#ECE8DD" />
-              </svg>
+              <div className="absolute inset-x-0 bottom-0 px-6 pb-5 pt-10 flex flex-col justify-end">
+                <h1
+                  className="font-display text-3xl sm:text-5xl font-bold uppercase tracking-wide text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.75)]"
+                  style={{ textWrap: 'balance' }}
+                >
+                  {t.appName}
+                </h1>
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                  <p className="max-w-xl text-xs sm:text-sm leading-relaxed text-[#CBD5E1]">
+                    {t.tagline}
+                  </p>
+                  {playerProfile.nickname && (
+                    <span className="text-xs font-mono-tabular text-[#EAB308] whitespace-nowrap shrink-0">
+                      {playerProfile.nickname} · {formatPlayDuration(playerProfile.totalSeconds, lang)}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
 
-            <h1
-              className="font-display text-4xl sm:text-5xl font-bold uppercase tracking-wide text-[#F4EFE4]"
-              style={{ textWrap: 'balance' }}
-            >
-              {t.appName}
-            </h1>
-            <p className="mt-3 max-w-md text-sm leading-relaxed text-[#A3AE9C]">
-              {t.tagline}
-            </p>
+            {/* Three Clean Tactical Actions: Играть, Лидеры, Наш Telegram-канал */}
+            <div className="p-5 sm:p-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {/* Primary Action 1: Играть */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playUiClick('confirm');
+                    setMenuStep('modes');
+                  }}
+                  className="group sm:col-span-2 flex items-center justify-between gap-4 rounded-xl bg-gradient-to-r from-[#FACC15] via-[#EAB308] to-[#D97706] hover:from-[#FDE047] hover:via-[#FACC15] hover:to-[#EAB308] px-5 py-4 text-left text-[#111410] shadow-[0_12px_30px_rgba(234,179,8,0.22)] transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  <div className="flex items-center gap-4 min-w-0">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-[#111410]/15 border border-[#111410]/15 shrink-0 transition-transform duration-200 group-hover:scale-105">
+                      <Play className="h-5 w-5 translate-x-[1px] text-[#111410] fill-[#111410]" />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block font-display text-2xl sm:text-[26px] font-bold uppercase tracking-wide leading-none text-[#111410]">
+                        {t.playBtn}
+                      </span>
+                      <span className="mt-1 block text-xs font-medium text-[#1F241C]/85 truncate">
+                        {t.playSub}
+                      </span>
+                    </div>
+                  </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                soundFx.playUiClick('confirm');
-                setMenuStep('modes');
-              }}
-              className="mt-8 w-full max-w-[270px] flex items-center justify-center gap-2.5 bg-[#DF9A2B] hover:bg-[#EDA938] text-[#111410] font-bold text-base tracking-wide px-8 py-3.5 shadow-[0_3px_0_#915F12] active:translate-y-[1px] transition-all cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Play className="h-4 w-4 fill-current shrink-0" />
-              <span>{t.playBtn}</span>
-            </button>
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    {savedSandbox && (
+                      <span className="hidden sm:inline text-[11px] font-mono-tabular font-semibold text-[#111410]/80 whitespace-nowrap">
+                        {t.sandboxTitle}
+                      </span>
+                    )}
+                    <ChevronRight className="h-5 w-5 text-[#111410] transition-transform duration-200 group-hover:translate-x-1" />
+                  </div>
+                </button>
 
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-2.5 text-xs text-[#889481]">
-              <span>{t.featurePvo}</span>
-              <span aria-hidden="true">·</span>
-              <span>{t.featureAir}</span>
-              <span aria-hidden="true">·</span>
-              <span>{t.featureManual}</span>
+                {/* Secondary Action 2: Лидеры */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playUiClick('confirm');
+                    setMenuStep('leaders');
+                  }}
+                  className="group flex items-center justify-between gap-3.5 rounded-xl border border-white/10 bg-[#171F2C] hover:bg-[#1C2636] hover:border-[#EAB308]/45 px-4 py-4 text-left transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EAB308]"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 bg-[#212B3B] shrink-0 transition-transform duration-200 group-hover:scale-105">
+                      <Trophy className="h-5 w-5 text-[#EAB308]" />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block text-base font-bold tracking-tight text-white truncate">
+                        {t.leadersTitle}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-[#94A3B8] truncate">
+                        {t.leadersSub}
+                      </span>
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-[#64748B] group-hover:text-[#EAB308] transition-all duration-200 group-hover:translate-x-0.5 shrink-0" />
+                </button>
+
+                {/* Secondary Action 3: Наш Telegram-канал */}
+                <a
+                  href="https://t.me/dronelines"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => soundFx.playUiClick('confirm')}
+                  className="group flex items-center justify-between gap-3.5 rounded-xl border border-white/10 bg-[#171F2C] hover:bg-[#1C2636] hover:border-sky-400/45 px-4 py-4 text-left transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-sky-400/20 bg-[#16273B] shrink-0 transition-transform duration-200 group-hover:scale-105">
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#229ED9] text-white">
+                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 -translate-x-[0.5px] fill-current" aria-hidden="true">
+                          <path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z" />
+                        </svg>
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block text-base font-bold tracking-tight text-white truncate">
+                        {t.telegramChannelTitle}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-[#94A3B8] truncate">
+                        {t.telegramChannelSub}
+                      </span>
+                    </div>
+                  </div>
+                  <ArrowUpRight className="h-4 w-4 text-[#64748B] group-hover:text-sky-400 transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0" />
+                </a>
+              </div>
             </div>
           </div>
-        ) : (
-          <div className="relative z-10 w-full max-w-3xl border border-[#343E2F] bg-[#161B14]/95 shadow-2xl">
-            <span aria-hidden="true" className="pointer-events-none absolute top-0 left-0 h-3 w-3 border-t-2 border-l-2 border-[#DF9A2B]" />
-            <span aria-hidden="true" className="pointer-events-none absolute top-0 right-0 h-3 w-3 border-t-2 border-r-2 border-[#DF9A2B]" />
-            <span aria-hidden="true" className="pointer-events-none absolute bottom-0 left-0 h-3 w-3 border-b-2 border-l-2 border-[#DF9A2B]" />
-            <span aria-hidden="true" className="pointer-events-none absolute bottom-0 right-0 h-3 w-3 border-b-2 border-r-2 border-[#DF9A2B]" />
-
+        ) : menuStep === 'leaders' ? (
+          <div className="relative z-10 w-full max-w-2xl rounded-2xl border border-white/12 bg-[#111722]/95 shadow-[0_28px_72px_rgba(0,0,0,0.72)] overflow-hidden">
             {/* Top Navigation Row */}
-            <div className="flex items-center justify-between gap-4 border-b border-[#2D3629] px-6 py-4">
+            <div className="flex items-center justify-between gap-4 border-b border-white/10 bg-[#0E131D] px-6 py-4">
               <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
@@ -2699,84 +3007,260 @@ export default function App() {
                     setMenuStep('title');
                   }}
                   aria-label={t.back}
-                  className="flex h-9 w-9 items-center justify-center border border-[#3B4735] bg-[#1E251B] hover:border-[#DF9A2B] text-[#E6E2D6] transition-colors shrink-0 cursor-pointer"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-[#171F2C] hover:border-[#EAB308]/60 text-slate-200 transition-colors shrink-0 cursor-pointer"
                 >
                   <ArrowLeft className="h-4 w-4" />
                 </button>
-                <div className="min-w-0">
-                  <h1 className="font-display text-2xl font-bold uppercase tracking-wide text-[#F4EFE4] truncate">
-                    {t.chooseMode}
-                  </h1>
-                  <p className="text-xs text-[#9AA593] truncate">
-                    {t.chooseModeSub}
-                  </p>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-[#212B3B] shrink-0">
+                    <Trophy className="h-4 w-4 text-[#EAB308]" />
+                  </div>
+                  <div className="min-w-0">
+                    <h1 className="font-display text-2xl font-bold uppercase tracking-wide text-white truncate">
+                      {t.leadersTitle}
+                    </h1>
+                    <p className="text-xs text-[#94A3B8] truncate">
+                      {t.leadersSub}
+                    </p>
+                  </div>
                 </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playUiClick('tap');
+                  void refreshLeaderboard();
+                }}
+                aria-label={t.leadersTitle}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-[#171F2C] hover:border-white/25 text-slate-300 hover:text-white transition-colors shrink-0 cursor-pointer"
+              >
+                <RefreshCw className={`h-4 w-4 ${leaderboardLoading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5">
+              {/* Nickname Input & Random Nick Generator */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSaveNickname();
+                }}
+                className="rounded-xl border border-white/10 bg-[#151C28] p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                  <label
+                    htmlFor="leaderboard-nickname-input"
+                    className="text-xs font-semibold text-slate-200"
+                  >
+                    {t.nicknameLabel}
+                  </label>
+                  <div className="flex items-center gap-1.5 text-xs text-[#94A3B8] font-mono-tabular">
+                    <Clock className="h-3.5 w-3.5 text-[#EAB308] shrink-0" />
+                    <span>{t.yourPlaytimeLabel}:</span>
+                    <strong className="text-white">
+                      {formatPlayDuration(playerProfile.totalSeconds, lang)}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <input
+                    id="leaderboard-nickname-input"
+                    type="text"
+                    maxLength={24}
+                    value={nicknameDraft}
+                    onChange={(e) => setNicknameDraft(e.target.value)}
+                    placeholder={t.nicknamePlaceholder}
+                    className="flex-1 min-w-0 rounded-xl border border-white/10 bg-[#0D131D] px-3.5 py-2.5 text-sm text-white placeholder:text-[#64748B] focus:border-[#EAB308]/60 focus:outline-none"
+                  />
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleRandomNickname}
+                      className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#1D2736] hover:bg-[#243043] px-3.5 py-2.5 text-xs font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Dices className="h-4 w-4 text-[#EAB308] shrink-0" />
+                      <span>{t.randomNickBtn}</span>
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!sanitizeNicknameInput(nicknameDraft)}
+                      className="flex items-center justify-center gap-1.5 rounded-xl bg-[#EAB308] hover:bg-[#FACC15] disabled:opacity-45 disabled:pointer-events-none px-4 py-2.5 text-xs font-bold text-[#111410] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Check className="h-4 w-4 shrink-0" />
+                      <span>{t.saveNickBtn}</span>
+                    </button>
+                  </div>
+                </div>
+                <p className="mt-2 text-[11px] text-[#7D8A99]">
+                  {t.leadersHint}
+                </p>
+              </form>
+
+              {/* Leaderboard Table */}
+              <div className="rounded-xl border border-white/10 bg-[#151C28] overflow-hidden">
+                <div className="grid grid-cols-[48px_1fr_auto] items-center gap-3 border-b border-white/10 bg-[#101620] px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                  <span>#</span>
+                  <span>{t.playerCol}</span>
+                  <span className="text-right">{t.playtimeCol}</span>
+                </div>
+
+                {leaderboardEntries.length === 0 ? (
+                  <div className="px-4 py-8 text-center text-xs leading-relaxed text-[#94A3B8]">
+                    {t.leadersEmpty}
+                  </div>
+                ) : (
+                  <div className="max-h-[300px] overflow-y-auto tac-scroll divide-y divide-white/5">
+                    {leaderboardEntries.map((entry, idx) => {
+                      const isMe = entry.playerId === playerProfile.playerId;
+                      const rankColor =
+                        idx === 0
+                          ? 'text-[#FACC15]'
+                          : idx === 1
+                            ? 'text-slate-200'
+                            : idx === 2
+                              ? 'text-amber-500'
+                              : 'text-[#64748B]';
+                      return (
+                        <div
+                          key={entry.playerId}
+                          className={`grid grid-cols-[48px_1fr_auto] items-center gap-3 px-4 py-3 text-sm transition-colors ${
+                            isMe ? 'bg-[#EAB308]/10' : 'hover:bg-white/[0.03]'
+                          }`}
+                        >
+                          <span className={`font-mono-tabular font-bold ${rankColor}`}>
+                            {idx + 1}
+                          </span>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-semibold text-white truncate">
+                              {entry.nickname}
+                            </span>
+                            {isMe && (
+                              <span className="text-[11px] font-mono-tabular font-bold text-[#FACC15] shrink-0">
+                                · {t.youBadge}
+                              </span>
+                            )}
+                          </div>
+                          <span className="font-mono-tabular text-xs sm:text-sm font-semibold text-slate-200 text-right whitespace-nowrap shrink-0">
+                            {formatPlayDuration(entry.totalSeconds, lang)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {myRankIndex >= 0 && (
+                <div className="flex items-center justify-between text-xs text-[#94A3B8] px-1 font-mono-tabular">
+                  <span>{playerProfile.nickname}</span>
+                  <span>#{myRankIndex + 1} · {formatPlayDuration(playerProfile.totalSeconds, lang)}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="relative z-10 w-full max-w-4xl rounded-2xl border border-white/12 bg-[#111722]/95 shadow-[0_30px_80px_rgba(0,0,0,0.75)] overflow-hidden">
+            {/* Header Bar */}
+            <div className="flex items-center gap-3.5 border-b border-white/10 bg-[#0D131D] px-5 sm:px-6 py-4">
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playUiClick('back');
+                  setMenuStep('title');
+                }}
+                aria-label={t.back}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-[#171F2C] hover:border-[#EAB308]/60 text-slate-200 transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EAB308]"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+              <div className="min-w-0">
+                <h1 className="font-display text-2xl sm:text-3xl font-bold uppercase tracking-wide text-white leading-none truncate">
+                  {t.chooseMode}
+                </h1>
+                <p className="mt-1 text-xs text-[#94A3B8] truncate">
+                  {t.chooseModeSub}
+                </p>
               </div>
             </div>
 
-            {/* Two Distinct Tactical Mode Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 p-6">
+            {/* Two Illustrated Mode Panels: Песочница & Против ИИ */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 p-5 sm:p-6 items-stretch">
               {savedSandbox ? (
-                <div className="flex flex-col items-start border border-[#6CA69C]/65 bg-[#1A211B] p-5 text-left">
-                  <div className="w-full pb-4 mb-4 border-b border-[#2C362E] flex items-center justify-between gap-3">
-                    <svg width="46" height="32" viewBox="0 0 46 32" fill="none" aria-hidden="true">
-                      <path d="M3 26 H43" stroke="#4D5F53" strokeWidth="1.2" />
-                      <path d="M8 26 L18 14 L25 26" stroke="#6CA69C" strokeWidth="1.4" fill="none" />
-                      <path d="M18 14 Q29 4 40 12" stroke="#6CA69C" strokeWidth="1.3" strokeDasharray="3 2" />
-                      <circle cx="40" cy="12" r="2.2" fill="#ECE8DD" />
-                    </svg>
-                    <span className="text-[11px] font-mono-tabular text-[#6CA69C] whitespace-nowrap shrink-0">
-                      {t.sandboxSavedPrefix} {formatSavedAtLabel(savedSandbox.savedAt, lang)}
-                    </span>
+                <div className="flex flex-col rounded-xl border border-teal-400/35 bg-[#141C28] overflow-hidden shadow-[0_14px_34px_rgba(0,0,0,0.4)]">
+                  <div className="relative h-40 sm:h-44 w-full overflow-hidden bg-[#0E1520]">
+                    <img
+                      src={modeSandboxMapImg}
+                      alt={t.sandboxTitle}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover object-center"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-gradient-to-t from-[#141C28] via-[#141C28]/45 to-black/15"
+                    />
+                    <div className="absolute inset-x-0 bottom-0 px-5 pb-3 pt-8 flex items-end justify-between gap-3">
+                      <h2 className="font-display text-2xl sm:text-3xl font-bold uppercase tracking-wide text-white leading-none drop-shadow">
+                        {t.sandboxTitle}
+                      </h2>
+                      <span className="text-[11px] font-mono-tabular text-teal-300 whitespace-nowrap shrink-0">
+                        {t.sandboxSavedPrefix} {formatSavedAtLabel(savedSandbox.savedAt, lang)}
+                      </span>
+                    </div>
                   </div>
 
-                  <h2 className="font-display text-2xl font-bold uppercase tracking-wide text-[#F4EFE4]">
-                    {t.sandboxTitle}
-                  </h2>
+                  <div className="flex-1 flex flex-col justify-between p-5 pt-2.5">
+                    <div>
+                      <p className="text-xs sm:text-[13px] leading-relaxed text-[#CBD5E1]">
+                        {t.sandboxSavedDesc}
+                      </p>
 
-                  <p className="mt-1.5 text-xs leading-relaxed text-[#A5B09F]">
-                    {t.sandboxSavedDesc}
-                  </p>
+                      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-white/10 pt-3 text-xs font-mono-tabular text-[#94A3B8]">
+                        <span>
+                          {t.launchersShort} <strong className="text-white">{savedSandbox.launchers.length}</strong>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {t.pvoShort} <strong className="text-teal-300">{savedSandbox.airDefenses.length}</strong>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {t.objectsShort} <strong className="text-white">{savedSandbox.buildings.length}</strong>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {t.airfieldsShort} <strong className="text-white">{savedSandbox.airfields.length}</strong>
+                        </span>
+                      </div>
+                    </div>
 
-                  <div className="mt-3 w-full grid grid-cols-2 gap-x-3 gap-y-1 border border-[#2C362E] bg-[#131914] px-3 py-2 text-[11px] font-mono-tabular text-[#C9D6CE]">
-                    <span>
-                      {t.launchersShort}: <strong className="text-[#F4EFE4]">{savedSandbox.launchers.length}</strong>
-                    </span>
-                    <span>
-                      {t.pvoShort}: <strong className="text-[#6CA69C]">{savedSandbox.airDefenses.length}</strong>
-                    </span>
-                    <span>
-                      {t.objectsShort}: <strong className="text-[#F4EFE4]">{savedSandbox.buildings.length}</strong>
-                    </span>
-                    <span>
-                      {t.airfieldsShort}: <strong className="text-[#F4EFE4]">{savedSandbox.airfields.length}</strong>
-                    </span>
-                  </div>
-
-                  <div className="mt-4 w-full flex flex-col gap-2">
-                    <button
-                      type="button"
-                      onClick={handleResumeSavedSandbox}
-                      className="w-full flex items-center justify-center gap-1.5 bg-[#6CA69C] hover:bg-[#7DB8AE] text-[#0E1310] font-bold text-xs px-3 py-2.5 transition-colors cursor-pointer"
-                    >
-                      <span>{t.sandboxResumeBtn}</span>
-                    </button>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="mt-5 flex flex-col gap-2">
                       <button
                         type="button"
-                        onClick={() => handleStartGame('sandbox')}
-                        className="flex items-center justify-center border border-[#354238] bg-[#141A15] hover:border-[#6CA69C] text-[#DCE6DF] text-xs font-semibold px-2.5 py-2 transition-colors cursor-pointer"
+                        onClick={handleResumeSavedSandbox}
+                        className="w-full flex items-center justify-between gap-2 rounded-lg bg-teal-400 hover:bg-teal-300 text-[#091215] font-bold text-sm px-4 py-2.5 transition-colors cursor-pointer"
                       >
-                        {t.sandboxNewMapBtn}
+                        <span>{t.sandboxResumeBtn.replace(' →', '')}</span>
+                        <ChevronRight className="h-4 w-4 shrink-0" />
                       </button>
-                      <button
-                        type="button"
-                        onClick={handleDeleteSavedSandbox}
-                        className="flex items-center justify-center gap-1 border border-[#3E2C2A] bg-[#1A1515] hover:border-red-500/70 text-rose-300 text-xs font-semibold px-2.5 py-2 transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="h-3 w-3 shrink-0" />
-                        <span>{t.deleteBtn}</span>
-                      </button>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleStartGame('sandbox')}
+                          className="flex items-center justify-center rounded-lg border border-white/10 bg-[#1B2433] hover:border-teal-400/50 text-slate-200 text-xs font-semibold px-3 py-2 transition-colors cursor-pointer"
+                        >
+                          {t.sandboxNewMapBtn}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDeleteSavedSandbox}
+                          className="flex items-center justify-center gap-1.5 rounded-lg border border-rose-500/25 bg-[#1F171C] hover:border-rose-500/60 text-rose-300 text-xs font-semibold px-3 py-2 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>{t.deleteBtn}</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2784,32 +3268,40 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleStartGame('sandbox')}
-                  className="group flex flex-col items-start border border-[#354238] bg-[#1A211B] hover:bg-[#202922] hover:border-[#6CA69C] p-5 text-left transition-all hover:-translate-y-0.5 cursor-pointer"
+                  className="group flex flex-col rounded-xl border border-white/10 bg-[#141C28] hover:border-teal-400/55 text-left overflow-hidden shadow-[0_14px_34px_rgba(0,0,0,0.4)] transition-all duration-200 hover:-translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
                 >
-                  <div className="w-full pb-4 mb-4 border-b border-[#2C362E] flex items-center justify-between gap-3">
-                    <svg width="46" height="32" viewBox="0 0 46 32" fill="none" aria-hidden="true">
-                      <path d="M3 26 H43" stroke="#4D5F53" strokeWidth="1.2" />
-                      <path d="M8 26 L18 14 L25 26" stroke="#6CA69C" strokeWidth="1.4" fill="none" />
-                      <path d="M18 14 Q29 4 40 12" stroke="#6CA69C" strokeWidth="1.3" strokeDasharray="3 2" />
-                      <circle cx="40" cy="12" r="2.2" fill="#ECE8DD" />
-                    </svg>
-                    <span className="text-xs font-semibold text-[#6CA69C] group-hover:underline whitespace-nowrap shrink-0">
-                      {t.sandboxOpenMap}
-                    </span>
+                  <div className="relative h-40 sm:h-44 w-full overflow-hidden bg-[#0E1520]">
+                    <img
+                      src={modeSandboxMapImg}
+                      alt={t.sandboxTitle}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.04]"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-gradient-to-t from-[#141C28] via-[#141C28]/45 to-black/15"
+                    />
+                    <div className="absolute inset-x-0 bottom-0 px-5 pb-3 pt-8">
+                      <h2 className="font-display text-2xl sm:text-3xl font-bold uppercase tracking-wide text-white leading-none drop-shadow">
+                        {t.sandboxTitle}
+                      </h2>
+                    </div>
                   </div>
 
-                  <h2 className="font-display text-2xl font-bold uppercase tracking-wide text-[#F4EFE4]">
-                    {t.sandboxTitle}
-                  </h2>
+                  <div className="flex-1 w-full flex flex-col justify-between p-5 pt-2.5">
+                    <div>
+                      <p className="text-xs sm:text-[13px] leading-relaxed text-[#CBD5E1]">
+                        {t.sandboxDesc}
+                      </p>
+                      <p className="mt-3 text-xs font-mono-tabular text-[#94A3B8]">
+                        {t.sandboxTag1} · <span className="text-teal-300">{t.sandboxTag2}</span>
+                      </p>
+                    </div>
 
-                  <p className="mt-2 text-xs leading-relaxed text-[#A5B09F]">
-                    {t.sandboxDesc}
-                  </p>
-
-                  <div className="mt-5 pt-3 border-t border-[#2C362E] w-full flex items-center gap-2 text-[11px] font-mono-tabular text-[#8EA39A]">
-                    <span>{t.sandboxTag1}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="text-[#6CA69C]">{t.sandboxTag2}</span>
+                    <div className="mt-5 w-full flex items-center justify-between gap-2 rounded-lg border border-teal-400/35 bg-teal-400/12 group-hover:bg-teal-400 group-hover:text-[#091215] px-4 py-2.5 text-sm font-bold text-teal-200 transition-colors">
+                      <span>{t.sandboxOpenMap.replace(' →', '')}</span>
+                      <ChevronRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5 shrink-0" />
+                    </div>
                   </div>
                 </button>
               )}
@@ -2817,33 +3309,40 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleStartGame('ai')}
-                className="group flex flex-col items-start border border-[#3D372B] bg-[#1D1D16] hover:bg-[#25241B] hover:border-[#DF9A2B] p-5 text-left transition-all hover:-translate-y-0.5 cursor-pointer"
+                className="group flex flex-col rounded-xl border border-white/10 bg-[#141C28] hover:border-[#EAB308]/60 text-left overflow-hidden shadow-[0_14px_34px_rgba(0,0,0,0.4)] transition-all duration-200 hover:-translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EAB308]"
               >
-                <div className="w-full pb-4 mb-4 border-b border-[#333025] flex items-center justify-between gap-3">
-                  <svg width="46" height="32" viewBox="0 0 46 32" fill="none" aria-hidden="true">
-                    <path d="M4 27 H42" stroke="#5A5342" strokeWidth="1.2" />
-                    <path d="M10 27 A13 13 0 0 1 36 27" stroke="#DF9A2B" strokeWidth="1.4" strokeDasharray="3 2" />
-                    <path d="M38 6 L28 16" stroke="#D1513E" strokeWidth="1.5" strokeLinecap="round" />
-                    <circle cx="28" cy="16" r="2.4" fill="#D1513E" />
-                    <rect x="19" y="19" width="8" height="8" stroke="#ECE8DD" strokeWidth="1.2" />
-                  </svg>
-                  <span className="text-xs font-semibold text-[#DF9A2B] group-hover:underline whitespace-nowrap shrink-0">
-                    {t.aiStartBtn}
-                  </span>
+                <div className="relative h-40 sm:h-44 w-full overflow-hidden bg-[#0E1520]">
+                  <img
+                    src={modeAiDefenseImg}
+                    alt={t.aiTitle}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.04]"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-gradient-to-t from-[#141C28] via-[#141C28]/45 to-black/15"
+                  />
+                  <div className="absolute inset-x-0 bottom-0 px-5 pb-3 pt-8">
+                    <h2 className="font-display text-2xl sm:text-3xl font-bold uppercase tracking-wide text-white leading-none drop-shadow">
+                      {t.aiTitle}
+                    </h2>
+                  </div>
                 </div>
 
-                <h2 className="font-display text-2xl font-bold uppercase tracking-wide text-[#F4EFE4]">
-                  {t.aiTitle}
-                </h2>
+                <div className="flex-1 w-full flex flex-col justify-between p-5 pt-2.5">
+                  <div>
+                    <p className="text-xs sm:text-[13px] leading-relaxed text-[#CBD5E1]">
+                      {t.aiZeroStartDesc(AI_STARTING_MONEY, MAX_DAILY_BUILDINGS)}
+                    </p>
+                    <p className="mt-3 text-xs font-mono-tabular text-[#94A3B8]">
+                      {t.aiStartBudget(AI_STARTING_MONEY)} · <span className="text-[#EAB308]">{t.aiIncomeTag}</span>
+                    </p>
+                  </div>
 
-                <p className="mt-2 text-xs leading-relaxed text-[#AEA99A]">
-                  {t.aiZeroStartDesc(AI_STARTING_MONEY, MAX_DAILY_BUILDINGS)}
-                </p>
-
-                <div className="mt-5 pt-3 border-t border-[#333025] w-full flex items-center gap-2 text-[11px] font-mono-tabular text-[#B6AD96]">
-                  <span>{t.aiStartBudget(AI_STARTING_MONEY)}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-[#DF9A2B]">{t.aiIncomeTag}</span>
+                  <div className="mt-5 w-full flex items-center justify-between gap-2 rounded-lg bg-[#EAB308] group-hover:bg-[#FACC15] px-4 py-2.5 text-sm font-bold text-[#111410] transition-colors">
+                    <span>{t.aiStartBtn.replace(' →', '')}</span>
+                    <ChevronRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5 shrink-0" />
+                  </div>
                 </div>
               </button>
             </div>
@@ -2856,7 +3355,7 @@ export default function App() {
   const sandboxExitModal = sandboxExitPromptOpen ? (
     <div
       onClick={() => setSandboxExitPromptOpen(false)}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -2983,6 +3482,7 @@ export default function App() {
             isPlottingRoute={isPlottingRoute}
             routeWaypoints={routeWaypoints}
             routeLaunchCount={effectiveRouteLaunchCount}
+            routeRadiusKm={routeRadiusKm}
             routeAltitudeMode={routeAltitudeMode}
             launchRouteSignal={launchRouteSignal}
             isPlottingFlightRoute={isPlottingFlightRoute}
@@ -2996,6 +3496,7 @@ export default function App() {
             pendingAiSorties={pendingAiSorties}
             buildingScale={buildingScale}
             timeScale={timeScale}
+            simTimeMinutes={simTimeMinutes}
             mapStyle={mapStyle}
             showLabels={showLabels}
             showRaions={showRaions}
@@ -3020,16 +3521,13 @@ export default function App() {
             onSetAirfieldLaunchPoint={setAirfieldLaunchPoint}
             onAddAirfieldWaypoint={handleAddAirfieldWaypoint}
             onAirfieldLaunched={handleAirfieldLaunched}
-            onAiWaveOrdersConsumed={() => {
-              setPendingAiWaveOrders([]);
-              setPendingAiSorties([]);
-            }}
+            onAiWaveOrdersConsumed={handleAiWaveOrdersConsumed}
             onRemoveLauncher={handleRemoveLauncher}
             onRemoveAirfield={handleRemoveAirfield}
             onRemovePvo={handleRemovePvo}
             onRemoveBuilding={handleRemoveBuilding}
             onSetSu57DropPoint={setSu57DropPoint}
-            onCancelPending={() => setPendingPlacement(null)}
+            onCancelPending={handleCancelPending}
             onAddWaypoint={handleAddWaypoint}
             onRouteLaunched={handleRouteLaunched}
             onLaunchStarted={handleLaunchStarted}
@@ -3053,9 +3551,9 @@ export default function App() {
             gameScreen={gameScreen === 'gameover' ? 'gameover' : 'playing'}
             aiOutcome={aiOutcome}
             simTimeMinutes={simTimeMinutes}
-            formatSimDateShort={(m) => formatSimDateShort(m, lang)}
+            formatSimDateShort={formatSimDateLocalized}
             formatSimTimeShort={formatSimTimeShort}
-            formatSimClock={(m) => formatSimClock(m, lang)}
+            formatSimClock={formatSimClockLocalized}
             money={money}
             aiIncomePerSec={aiIncomePerSec}
             dailyBuildingsUsed={dailyBuildingsUsed}
@@ -3128,6 +3626,8 @@ export default function App() {
             onClearRouteWaypoints={() => setRouteWaypoints([])}
             effectiveRouteLaunchCount={effectiveRouteLaunchCount}
             onChangeRouteLaunchCount={setRouteLaunchCount}
+            routeRadiusKm={routeRadiusKm}
+            onChangeRouteRadiusKm={setRouteRadiusKm}
             routeAltitudeMode={routeAltitudeMode}
             onChangeRouteAltitudeMode={setRouteAltitudeMode}
             onLaunchRoute={() => setLaunchRouteSignal((n) => n + 1)}
@@ -4361,6 +4861,12 @@ export default function App() {
                           const repairCost = getBuildingRepairCost(b.buildingId, bLvl, b.hp, b.maxHp);
                           const hpRatio = Math.max(0, Math.min(1, b.hp / Math.max(1, b.maxHp)));
                           const hpColor = isDead ? '#64748B' : hpRatio > 0.55 ? '#22C55E' : hpRatio > 0.25 ? '#F59E0B' : '#EF4444';
+                          const pRatio = isDead ? 0 : (powerGrid.buildingPowerById[b.id] ?? 1);
+                          const pStatus = powerGrid.buildingStatusById[b.id];
+                          const effIncome = isDead
+                            ? 0
+                            : Math.round(lvlStats.incomePerSec * pRatio * 10) / 10;
+                          const pPct = Math.round(pRatio * 100);
                           return (
                             <div key={b.id} className={`px-2.5 py-2 space-y-1.5 ${isDead ? 'opacity-65 bg-[#05080D]' : 'hover:bg-[#0D1624]'}`}>
                               <button
@@ -4378,9 +4884,31 @@ export default function App() {
                                       </span>
                                     </span>
                                     <span className="font-mono-tabular text-[11px] font-semibold shrink-0" style={{ color: hpColor }}>
-                                      +${isDead ? 0 : lvlStats.incomePerSec}{t.perSecShort} · {Math.max(0, Math.ceil(b.hp))}/{b.maxHp}
+                                      +${effIncome}{t.perSecShort} · {Math.max(0, Math.ceil(b.hp))}/{b.maxHp}
                                     </span>
                                   </div>
+                                  {!isDead && (
+                                    <div className="mt-0.5 flex items-center justify-between text-[10px] font-mono-tabular">
+                                      <span
+                                        className={
+                                          pStatus === 'blackout' || pPct <= 1
+                                            ? 'text-red-400 font-semibold'
+                                            : pPct < 88
+                                              ? 'text-amber-300'
+                                              : 'text-sky-300'
+                                        }
+                                      >
+                                        {pStatus === 'blackout'
+                                          ? '⚡ БЛЭКАУТ (0%)'
+                                          : `⚡ Свет ${pPct}%`}
+                                      </span>
+                                      {pRatio < 0.99 && lvlStats.incomePerSec > 0 && (
+                                        <span className="text-slate-500">
+                                          база +${lvlStats.incomePerSec}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
                                   <div className="mt-1 h-1 w-full bg-slate-800 overflow-hidden">
                                     <div className="h-full transition-all" style={{ width: `${Math.round(hpRatio * 100)}%`, backgroundColor: hpColor }} />
                                   </div>
@@ -4478,41 +5006,51 @@ export default function App() {
                 )}
 
                 {gameMode === 'sandbox' && (
-                  <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
-                    {BUILDINGS.map((rawBldg) => {
-                      const bldg = getBuildingLocalized(rawBldg.id, lang);
-                      const isPending =
-                        pendingPlacement?.kind === 'infra' && pendingPlacement.id === bldg.id;
-                      return (
-                        <button
-                          key={bldg.id}
-                          type="button"
-                          onClick={() => handleSelectInfraCatalog(bldg.id)}
-                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-left transition-colors cursor-pointer ${
-                            isPending ? 'bg-sky-500/14' : 'hover:bg-[#0D1522]'
-                          }`}
-                        >
-                          <BuildingIcon id={bldg.id} className="w-12 h-8 shrink-0" />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-semibold text-slate-100 truncate">
-                                {bldg.name}
-                              </span>
-                              <span
-                                className={`font-mono-tabular text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                                  isPending ? 'text-sky-300' : 'text-emerald-300'
-                                }`}
-                              >
-                                {isPending ? t.onMapWord : `${bldg.maxHp} HP`}
-                              </span>
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={handleDeployUkrainePowerGrid}
+                      className="w-full flex items-center justify-center gap-1.5 rounded border border-sky-500/45 bg-sky-500/12 hover:bg-sky-500/22 px-2.5 py-2 text-[11px] font-semibold text-sky-200 transition-colors cursor-pointer"
+                    >
+                      <Zap className="h-3.5 w-3.5 text-sky-300 shrink-0" />
+                      <span>Развернуть энергосистему Украины</span>
+                    </button>
+                    <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
+                      {BUILDINGS.map((rawBldg) => {
+                        const bldg = getBuildingLocalized(rawBldg.id, lang);
+                        const isPending =
+                          pendingPlacement?.kind === 'infra' && pendingPlacement.id === bldg.id;
+                        return (
+                          <button
+                            key={bldg.id}
+                            type="button"
+                            onClick={() => handleSelectInfraCatalog(bldg.id)}
+                            className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                              isPending ? 'bg-sky-500/14' : 'hover:bg-[#0D1522]'
+                            }`}
+                          >
+                            <BuildingIcon id={bldg.id} className="w-12 h-8 shrink-0" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-semibold text-slate-100 truncate">
+                                  {bldg.name}
+                                </span>
+                                <span
+                                  className={`font-mono-tabular text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                                    isPending ? 'text-sky-300' : 'text-emerald-300'
+                                  }`}
+                                >
+                                  {isPending ? t.onMapWord : `${bldg.maxHp} HP`}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-[10.5px] text-slate-400 truncate">
+                                {bldg.category} · {bldg.summary}
+                              </div>
                             </div>
-                            <div className="mt-0.5 text-[10.5px] text-slate-400 truncate">
-                              {bldg.category} · {bldg.summary}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </section>
@@ -4840,34 +5378,61 @@ export default function App() {
                                 style={{ color: isDead ? '#475569' : spec.accentColor }}
                               />
                               <div className="min-w-0 flex-1">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className={`text-xs font-semibold truncate ${isDead ? 'text-slate-400 line-through' : 'text-slate-100'}`}>
-                                    #{idx + 1} · {spec.name}{' '}
-                                    <span className="font-mono-tabular text-[10px] text-sky-300">
-                                      {t.levelShort(bLvl)}
-                                    </span>
-                                  </span>
-                                  <span
-                                    className="font-mono-tabular text-[11px] font-semibold shrink-0"
-                                    style={{ color: hpColor }}
-                                  >
-                                    {gameMode === 'ai' ? `+$${isDead ? 0 : lvlStats.incomePerSec}${t.perSecShort} · ` : ''}
-                                    {Math.max(0, Math.ceil(b.hp))}/{b.maxHp}
-                                  </span>
-                                </div>
-                                <div className="mt-1 h-1 w-full bg-slate-800 overflow-hidden">
-                                  <div
-                                    className="h-full transition-all"
-                                    style={{
-                                      width: `${Math.round(hpRatio * 100)}%`,
-                                      backgroundColor: hpColor,
-                                    }}
-                                  />
-                                </div>
-                                <div className="mt-1 font-mono-tabular text-[10px] text-slate-400 truncate">
-                                  {territory === 'UA' ? t.territoryUa : t.territoryRu} ·{' '}
-                                  {b.lat.toFixed(2)}, {b.lng.toFixed(2)}
-                                </div>
+                                {(() => {
+                                  const pRatio = isDead ? 0 : (powerGrid.buildingPowerById[b.id] ?? 1);
+                                  const pStatus = powerGrid.buildingStatusById[b.id];
+                                  const effIncome = isDead
+                                    ? 0
+                                    : Math.round(lvlStats.incomePerSec * pRatio * 10) / 10;
+                                  const pPct = Math.round(pRatio * 100);
+                                  return (
+                                    <>
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className={`text-xs font-semibold truncate ${isDead ? 'text-slate-400 line-through' : 'text-slate-100'}`}>
+                                          #{idx + 1} · {spec.name}{' '}
+                                          <span className="font-mono-tabular text-[10px] text-sky-300">
+                                            {t.levelShort(bLvl)}
+                                          </span>
+                                        </span>
+                                        <span
+                                          className="font-mono-tabular text-[11px] font-semibold shrink-0"
+                                          style={{ color: hpColor }}
+                                        >
+                                          {gameMode === 'ai' ? `+$${effIncome}${t.perSecShort} · ` : ''}
+                                          {Math.max(0, Math.ceil(b.hp))}/{b.maxHp}
+                                        </span>
+                                      </div>
+                                      <div className="mt-1 h-1 w-full bg-slate-800 overflow-hidden">
+                                        <div
+                                          className="h-full transition-all"
+                                          style={{
+                                            width: `${Math.round(hpRatio * 100)}%`,
+                                            backgroundColor: hpColor,
+                                          }}
+                                        />
+                                      </div>
+                                      <div className="mt-1 flex items-center justify-between gap-1 font-mono-tabular text-[10px] text-slate-400 truncate">
+                                        <span>
+                                          {territory === 'UA' ? t.territoryUa : t.territoryRu} ·{' '}
+                                          {b.lat.toFixed(2)}, {b.lng.toFixed(2)}
+                                        </span>
+                                        {!isDead && (
+                                          <span
+                                            className={
+                                              pStatus === 'blackout' || pPct <= 1
+                                                ? 'text-red-400 font-semibold'
+                                                : pPct < 88
+                                                  ? 'text-amber-300'
+                                                  : 'text-sky-300'
+                                            }
+                                          >
+                                            {pStatus === 'blackout' ? '⚡БЛЭКАУТ' : `⚡${pPct}%`}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </>
+                                  );
+                                })()}
                               </div>
                             </button>
 
@@ -5054,6 +5619,7 @@ export default function App() {
             isPlottingRoute={isPlottingRoute}
             routeWaypoints={routeWaypoints}
             routeLaunchCount={effectiveRouteLaunchCount}
+            routeRadiusKm={routeRadiusKm}
             routeAltitudeMode={routeAltitudeMode}
             launchRouteSignal={launchRouteSignal}
             isPlottingFlightRoute={isPlottingFlightRoute}
@@ -5067,6 +5633,7 @@ export default function App() {
             pendingAiSorties={pendingAiSorties}
             buildingScale={buildingScale}
             timeScale={timeScale}
+            simTimeMinutes={simTimeMinutes}
             mapStyle={mapStyle}
             showLabels={showLabels}
             showRaions={showRaions}
@@ -5091,16 +5658,13 @@ export default function App() {
             onSetAirfieldLaunchPoint={setAirfieldLaunchPoint}
             onAddAirfieldWaypoint={handleAddAirfieldWaypoint}
             onAirfieldLaunched={handleAirfieldLaunched}
-            onAiWaveOrdersConsumed={() => {
-              setPendingAiWaveOrders([]);
-              setPendingAiSorties([]);
-            }}
+            onAiWaveOrdersConsumed={handleAiWaveOrdersConsumed}
             onRemoveLauncher={handleRemoveLauncher}
             onRemoveAirfield={handleRemoveAirfield}
             onRemovePvo={handleRemovePvo}
             onRemoveBuilding={handleRemoveBuilding}
             onSetSu57DropPoint={setSu57DropPoint}
-            onCancelPending={() => setPendingPlacement(null)}
+            onCancelPending={handleCancelPending}
             onAddWaypoint={handleAddWaypoint}
             onRouteLaunched={handleRouteLaunched}
             onLaunchStarted={handleLaunchStarted}
@@ -5619,6 +6183,43 @@ export default function App() {
                       </div>
                     )}
 
+                    {selectedLauncher.ammo > 1 && effectiveRouteLaunchCount > 1 && (
+                      <div className="flex items-center gap-1 rounded border border-slate-700 bg-[#080D16] px-1.5 py-0.5">
+                        <span className="text-[11px] text-slate-400 mr-0.5">
+                          {lang === 'uk' ? 'Коло:' : lang === 'en' ? 'Circle:' : 'Круг:'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setRouteRadiusKm((r) => stepCircleRadiusKm(r, -1))}
+                          disabled={routeRadiusKm <= 0}
+                          aria-label="-"
+                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <span
+                          className={`font-mono-tabular text-[11px] font-bold min-w-11 text-center ${
+                            routeRadiusKm > 0 ? 'text-amber-300' : 'text-slate-400'
+                          }`}
+                        >
+                          {routeRadiusKm > 0
+                            ? `${routeRadiusKm} ${t.kmShort}`
+                            : lang === 'en'
+                              ? 'Point'
+                              : 'Точка'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setRouteRadiusKm((r) => stepCircleRadiusKm(r, 1))}
+                          disabled={routeRadiusKm >= CIRCLE_RADIUS_STEPS[CIRCLE_RADIUS_STEPS.length - 1]}
+                          aria-label="+"
+                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
+
                     {selectedSpec.canFlyLow && (
                       <div className="flex items-center rounded border border-slate-700 bg-[#080D16] divide-x divide-slate-800 overflow-hidden shrink-0">
                         {(
@@ -5682,6 +6283,7 @@ export default function App() {
                         setIsPlottingRoute(false);
                         setRouteWaypoints([]);
                         setRouteLaunchCount(1);
+                        setRouteRadiusKm(0);
                       }}
                       className="rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
                     >
@@ -5770,6 +6372,85 @@ export default function App() {
                       )}
                     </span>
 
+                    {selectedLauncher.ammo > 1 && (
+                      <div className="flex items-center gap-1 rounded border border-slate-700 bg-[#080D16] px-1.5 py-0.5">
+                        <span className="text-[11px] text-slate-400 mr-0.5">
+                          {lang === 'uk' ? 'Цілей:' : lang === 'en' ? 'Salvo:' : 'Целей:'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setRouteLaunchCount((c) => Math.max(1, c - 1))}
+                          disabled={effectiveRouteLaunchCount <= 1}
+                          aria-label="-"
+                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <span className="font-mono-tabular text-[11px] font-bold text-amber-300 min-w-6 text-center">
+                          {effectiveRouteLaunchCount}/{selectedLauncher.ammo}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRouteLaunchCount((c) => Math.min(selectedLauncher.ammo, c + 1))
+                          }
+                          disabled={effectiveRouteLaunchCount >= selectedLauncher.ammo}
+                          aria-label="+"
+                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRouteLaunchCount(selectedLauncher.ammo)}
+                          className={`ml-0.5 rounded-xs px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                            effectiveRouteLaunchCount === selectedLauncher.ammo
+                              ? 'bg-amber-500/25 text-amber-200'
+                              : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                          }`}
+                        >
+                          {t.filterAll}
+                        </button>
+                      </div>
+                    )}
+
+                    {selectedLauncher.ammo > 1 && effectiveRouteLaunchCount > 1 && (
+                      <div className="flex items-center gap-1 rounded border border-slate-700 bg-[#080D16] px-1.5 py-0.5">
+                        <span className="text-[11px] text-slate-400 mr-0.5">
+                          {lang === 'uk' ? 'Коло:' : lang === 'en' ? 'Circle:' : 'Круг:'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setRouteRadiusKm((r) => stepCircleRadiusKm(r, -1))}
+                          disabled={routeRadiusKm <= 0}
+                          aria-label="-"
+                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <span
+                          className={`font-mono-tabular text-[11px] font-bold min-w-11 text-center ${
+                            routeRadiusKm > 0 ? 'text-amber-300' : 'text-slate-400'
+                          }`}
+                        >
+                          {routeRadiusKm > 0
+                            ? `${routeRadiusKm} ${t.kmShort}`
+                            : lang === 'en'
+                              ? 'Point'
+                              : 'Точка'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setRouteRadiusKm((r) => stepCircleRadiusKm(r, 1))}
+                          disabled={routeRadiusKm >= CIRCLE_RADIUS_STEPS[CIRCLE_RADIUS_STEPS.length - 1]}
+                          aria-label="+"
+                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
+
                     {selectedSpec.id === 'su57-kab' && su57DropPoint && (
                       <button
                         type="button"
@@ -5816,7 +6497,6 @@ export default function App() {
                           setSu57DropPoint(null);
                           setIsPlottingRoute(true);
                           setRouteWaypoints([]);
-                          setRouteLaunchCount(1);
                         }}
                         className="flex items-center gap-1.5 rounded border border-amber-400/60 bg-amber-500/15 hover:bg-amber-500/25 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
@@ -6229,6 +6909,24 @@ export default function App() {
                           <span className="font-mono-tabular text-amber-300">+${aiIncomePerSec}{t.perSecShort}</span>
                         </div>
                       )}
+                      {(playerBuildings.length > 0 || powerGrid.blackoutOblasts.size > 0) && (
+                        <div className="flex items-center justify-between px-3 py-1.5 text-xs">
+                          <span className="text-slate-400">Энергосеть</span>
+                          {powerGrid.blackoutOblasts.size > 0 ? (
+                            <span className="font-mono-tabular font-semibold text-red-400">
+                              ⚡ Блэкаут ({powerGrid.blackoutOblasts.size} обл.)
+                            </span>
+                          ) : (
+                            <span
+                              className={`font-mono-tabular font-semibold ${
+                                powerGrid.playerAvgPowerPct < 88 ? 'text-amber-300' : 'text-sky-300'
+                              }`}
+                            >
+                              ⚡ {powerGrid.playerAvgPowerPct}%
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <div className="flex items-center justify-between px-3 py-1.5 text-xs">
                         <span className="text-slate-400">{t.alertsDroneMissile}</span>
                         <span className="font-mono-tabular text-slate-200">
@@ -6547,7 +7245,21 @@ export default function App() {
                             </div>
 
                             <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-slate-400">
-                              {post.eventKind === 'alert_off' ? (
+                              {post.eventKind === 'country_summary' ? (
+                                post.countrySummary && post.countrySummary.length === 0 ? (
+                                  <span className="truncate font-semibold text-emerald-300">
+                                    {t.tgAlertOff}
+                                  </span>
+                                ) : (
+                                  <span className="truncate font-semibold text-sky-300">
+                                    Сводка по стране · {post.count ?? 0} цел.
+                                  </span>
+                                )
+                              ) : post.groups && post.groups.length > 1 ? (
+                                <span className="truncate font-semibold text-amber-300">
+                                  По направлениям · {post.count ?? post.groups.reduce((s, g) => s + g.count, 0)} цел.
+                                </span>
+                              ) : post.eventKind === 'alert_off' ? (
                                 <span className="truncate font-semibold text-emerald-300">
                                   {t.tgAlertOff}
                                 </span>
@@ -6596,7 +7308,9 @@ export default function App() {
                                 </span>
                               ) : post.targetCity ? (
                                 <span className="truncate font-semibold text-rose-300">
-                                  {t.tgOnTarget}: {post.targetCity}
+                                  {post.nearCity && post.nearCity !== post.targetCity
+                                    ? `${post.nearCity} → ${post.targetCity}`
+                                    : `${t.tgOnTarget}: ${post.targetCity}`}
                                 </span>
                               ) : post.transitOblast ? (
                                 <span className="truncate text-sky-300">
@@ -6763,7 +7477,9 @@ export default function App() {
                                   lastPost ? 'text-slate-300' : 'text-slate-500'
                                 }`}
                               >
-                                {lastPost ? lastPost.text : `${ch.oblast} · ${t.tgQuiet}`}
+                                {lastPost
+                                  ? lastPost.text.replace(/\n+/g, ' · ')
+                                  : `${ch.isNational ? ch.shortTitle : ch.oblast} · ${t.tgQuiet}`}
                               </span>
                               {unread > 0 && (
                                 <span className="flex h-4 min-w-4 items-center justify-center rounded-md bg-[#2AABEE] px-1 font-mono-tabular text-[10px] font-bold text-slate-950 shrink-0">

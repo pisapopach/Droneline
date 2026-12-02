@@ -136,8 +136,8 @@ export function bakeBuilding3DCanvas(id: BuildingId | 'airfield'): HTMLCanvasEle
   const ctx3d = getBakerContext();
   if (!ctx3d) return null;
 
-  const W = 480;
-  const H = 372;
+  const W = 560;
+  const H = 434;
   ctx3d.renderer.setSize(W, H, false);
 
   const camera = new THREE.PerspectiveCamera(31, W / H, 0.5, 40);

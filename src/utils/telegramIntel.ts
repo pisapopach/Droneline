@@ -19,6 +19,7 @@ export interface TelegramChannelMeta {
   tag: string;
   subscribersLabel: string;
   avatarUrl: string;
+  isNational?: boolean;
 }
 
 export type TelegramIntelEventKind =
@@ -35,9 +36,29 @@ export type TelegramIntelEventKind =
   | 'dorozvedka'
   | 'alert_on'
   | 'alert_upgrade'
-  | 'alert_off';
+  | 'alert_off'
+  | 'country_summary';
 
 export type TelegramAlertSubtype = 'drone' | 'missile' | 'ballistic' | 'aircraft' | 'clear';
+
+export interface TelegramTargetGroup {
+  munitionId?: MunitionId;
+  carrierAircraftId?: RussianAircraftId;
+  count: number;
+  targetCity?: string;
+  nearCity?: string;
+  transitOblast?: string;
+  bearingDeg?: number;
+  altitudeMode: AltitudeMode;
+  isFerryFlight?: boolean;
+  ferryTargetAirfieldName?: string;
+  isInterceptorPatrol?: boolean;
+}
+
+export interface TelegramCountryOblastSummary {
+  oblast: string;
+  groups: TelegramTargetGroup[];
+}
 
 export interface TelegramPost {
   id: string;
@@ -59,6 +80,8 @@ export interface TelegramPost {
   altitudeMode: AltitudeMode;
   eventKind: TelegramIntelEventKind;
   alertSubtype?: TelegramAlertSubtype;
+  groups?: TelegramTargetGroup[];
+  countrySummary?: TelegramCountryOblastSummary[];
   text: string;
   viewsLabel: string;
   simTimeMinutes: number;
@@ -148,9 +171,14 @@ interface RawChannelSpec {
   bgBottom: string;
   accent: string;
   motif: TelegramSceneMotif;
+  isNational?: boolean;
 }
 
+export const NATIONAL_UA_OBLAST_KEY = 'Вся Україна';
+export const NATIONAL_RU_OBLAST_KEY = 'Вся Россия';
+
 const RAW_CHANNELS: RawChannelSpec[] = [
+  { oblast: NATIONAL_UA_OBLAST_KEY, title: 'Мониторинг Украины | Все цели', shortTitle: 'Вся Украина', handle: '@ukraine_radar_all', tag: 'УКРАИНА', subscribersLabel: '1.2M', bgTop: '#0284C7', bgBottom: '#071426', accent: '#FACC15', motif: 'radar-city', isNational: true },
   { oblast: 'м. Київ', title: 'Киев INFO | Радар ППО', shortTitle: 'Киев INFO', handle: '@kyiv_radar_info', tag: 'КИЕВ', subscribersLabel: '542K', bgTop: '#1D4ED8', bgBottom: '#0B1324', accent: '#38BDF8', motif: 'kyiv-river' },
   { oblast: 'Київська область', title: 'Киевщина | Воздушная тревога', shortTitle: 'Киевщина', handle: '@kyiv_obl_sky', tag: 'КВ·ОБЛ', subscribersLabel: '218K', bgTop: '#0369A1', bgBottom: '#08121E', accent: '#7DD3FC', motif: 'radar-city' },
   { oblast: 'Харківська область', title: 'Харьков | Где летит?', shortTitle: 'Харьков ППО', handle: '@kharkiv_where_fly', tag: 'ХАРЬКОВ', subscribersLabel: '384K', bgTop: '#B91C1C', bgBottom: '#130A12', accent: '#FCA5A5', motif: 'industrial' },
@@ -189,9 +217,13 @@ export const UKRAINE_TELEGRAM_CHANNELS: TelegramChannelMeta[] = RAW_CHANNELS.map
   tag: c.tag,
   subscribersLabel: c.subscribersLabel,
   avatarUrl: buildChannelAvatarDataUri(c),
+  isNational: c.isNational,
 }));
 
 const RUSSIA_RAW_CHANNELS: RawChannelSpec[] = [
+  { oblast: NATIONAL_RU_OBLAST_KEY, title: 'Мониторинг РФ | Все цели ПВО', shortTitle: 'Вся Россия', handle: '@russia_pvo_all', tag: 'РОССИЯ', subscribersLabel: '980K', bgTop: '#991B1B', bgBottom: '#0B111E', accent: '#38BDF8', motif: 'radar-city', isNational: true },
+  { oblast: 'Крым', title: 'Крым | ПВО и Монитор', shortTitle: 'Крым ПВО', handle: '@crimea_pvo_monitor', tag: 'КРЫМ', subscribersLabel: '364K', bgTop: '#0369A1', bgBottom: '#071422', accent: '#38BDF8', motif: 'sea-port' },
+  { oblast: 'Луганск', title: 'Луганск | ПВО и Обстановка', shortTitle: 'Луганск ПВО', handle: '@luhansk_pvo_live', tag: 'ЛНР', subscribersLabel: '182K', bgTop: '#9A3412', bgBottom: '#140B09', accent: '#FB923C', motif: 'steppe-front' },
   { oblast: 'Белгородская область', title: 'Белгород | Тревога и ПВО', shortTitle: 'Белгород', handle: '@belgorod_pvo_live', tag: 'БЕЛГ', subscribersLabel: '412K', bgTop: '#B91C1C', bgBottom: '#130A12', accent: '#FCA5A5', motif: 'steppe-front' },
   { oblast: 'Курская область', title: 'Курск | Монитор Небо', shortTitle: 'Курск', handle: '@kursk_sky_watch', tag: 'КУРСК', subscribersLabel: '328K', bgTop: '#991B1B', bgBottom: '#140B10', accent: '#F87171', motif: 'steppe-front' },
   { oblast: 'Брянская область', title: 'Брянск | Воздух и ПВО', shortTitle: 'Брянск', handle: '@bryansk_air_24', tag: 'БРЯН', subscribersLabel: '245K', bgTop: '#C2410C', bgBottom: '#160D09', accent: '#FDBA74', motif: 'radar-city' },
@@ -225,7 +257,7 @@ const RUSSIA_RAW_CHANNELS: RawChannelSpec[] = [
   { oblast: 'Республика Северная Осетия-Алания', title: 'Сев. Осетия | Моздок ПВО', shortTitle: 'Сев. Осетия', handle: '@alania_pvo', tag: 'ОСЕТИЯ', subscribersLabel: '92K', bgTop: '#0369A1', bgBottom: '#091421', accent: '#38BDF8', motif: 'west-peaks' },
   { oblast: 'Мурманская область', title: 'Мурманск | Заполярье ПВО', shortTitle: 'Мурманск', handle: '@murmansk_pvo', tag: 'МУРМ', subscribersLabel: '121K', bgTop: '#1E3A8A', bgBottom: '#071222', accent: '#93C5FD', motif: 'sea-port' },
   { oblast: 'Калининградская область', title: 'Калининград | Балтика', shortTitle: 'Калининград', handle: '@kaliningrad_pvo', tag: 'КАЛИН', subscribersLabel: '158K', bgTop: '#0E7490', bgBottom: '#071422', accent: '#67E8F9', motif: 'sea-port' },
-  { oblast: 'Республика Адыгея', title: 'Адыгея | Монитор ПВО', shortTitle: 'Адыгея', handle: '@adygea_pvo', tag: 'АДЫГ', subscribersLabel: '64K', bgTop: '#047857', bgBottom: '#081612', accent: '#34D399', motif: 'west-peaks' },
+  { oblast: 'Адыгея', title: 'Адыгея | Монитор ПВО', shortTitle: 'Адыгея', handle: '@adygea_pvo', tag: 'АДЫГ', subscribersLabel: '64K', bgTop: '#047857', bgBottom: '#081612', accent: '#34D399', motif: 'west-peaks' },
   { oblast: 'Чувашия', title: 'Чувашия | Чебоксары ПВО', shortTitle: 'Чувашия', handle: '@chuvashia_pvo', tag: 'ЧУВАШ', subscribersLabel: '82K', bgTop: '#0F766E', bgBottom: '#08141A', accent: '#5EEAD4', motif: 'industrial' },
   { oblast: 'Мордовия', title: 'Мордовия | Саранск ПВО', shortTitle: 'Мордовия', handle: '@mordovia_pvo', tag: 'САРАНСК', subscribersLabel: '76K', bgTop: '#6D28D9', bgBottom: '#100B1F', accent: '#C4B5FD', motif: 'radar-city' },
   { oblast: 'Республика Башкортостан', title: 'Башкортостан | Уфа ПВО', shortTitle: 'Башкортостан', handle: '@ufa_pvo_live', tag: 'УФА', subscribersLabel: '194K', bgTop: '#047857', bgBottom: '#071411', accent: '#6EE7B7', motif: 'industrial' },
@@ -233,10 +265,48 @@ const RUSSIA_RAW_CHANNELS: RawChannelSpec[] = [
   { oblast: 'Владимирская область', title: 'Владимир | Небо ПВО', shortTitle: 'Владимир', handle: '@vladimir_pvo', tag: 'ВЛАД', subscribersLabel: '96K', bgTop: '#4338CA', bgBottom: '#0C0E20', accent: '#A5B4FC', motif: 'radar-city' },
   { oblast: 'Костромская область', title: 'Кострома | ПВО', shortTitle: 'Кострома', handle: '@kostroma_pvo', tag: 'КОСТР', subscribersLabel: '71K', bgTop: '#0E7490', bgBottom: '#08131E', accent: '#22D3EE', motif: 'kyiv-river' },
   { oblast: 'Вологодская область', title: 'Вологда | Север ПВО', shortTitle: 'Вологда', handle: '@vologda_sky', tag: 'ВОЛОГ', subscribersLabel: '84K', bgTop: '#0369A1', bgBottom: '#091421', accent: '#38BDF8', motif: 'radar-city' },
-  { oblast: 'Республика Карелия', title: 'Карелия | Небо и ПВО', shortTitle: 'Карелия', handle: '@karelia_pvo', tag: 'КАРЕЛ', subscribersLabel: '69K', bgTop: '#0F766E', bgBottom: '#091519', accent: '#2DD4BF', motif: 'west-peaks' },
-  { oblast: 'Республика Калмыкия', title: 'Калмыкия | Степь ПВО', shortTitle: 'Калмыкия', handle: '@kalmykia_pvo', tag: 'ЭЛИСТА', subscribersLabel: '54K', bgTop: '#B45309', bgBottom: '#140E08', accent: '#FCD34D', motif: 'steppe-front' },
-  { oblast: 'Республика Дагестан', title: 'Дагестан | Каспий ПВО', shortTitle: 'Дагестан', handle: '@dagestan_pvo', tag: 'ДАГ', subscribersLabel: '132K', bgTop: '#047857', bgBottom: '#081612', accent: '#34D399', motif: 'sea-port' },
-  { oblast: 'Чеченская Республика', title: 'Чечня | Грозный ПВО', shortTitle: 'Чечня', handle: '@grozny_pvo', tag: 'ГРОЗН', subscribersLabel: '118K', bgTop: '#0F766E', bgBottom: '#08141A', accent: '#5EEAD4', motif: 'west-peaks' },
+  { oblast: 'Карелия', title: 'Карелия | Небо и ПВО', shortTitle: 'Карелия', handle: '@karelia_pvo', tag: 'КАРЕЛ', subscribersLabel: '69K', bgTop: '#0F766E', bgBottom: '#091519', accent: '#2DD4BF', motif: 'west-peaks' },
+  { oblast: 'Калмыкия', title: 'Калмыкия | Степь ПВО', shortTitle: 'Калмыкия', handle: '@kalmykia_pvo', tag: 'ЭЛИСТА', subscribersLabel: '54K', bgTop: '#B45309', bgBottom: '#140E08', accent: '#FCD34D', motif: 'steppe-front' },
+  { oblast: 'Дагестан', title: 'Дагестан | Каспий ПВО', shortTitle: 'Дагестан', handle: '@dagestan_pvo', tag: 'ДАГ', subscribersLabel: '132K', bgTop: '#047857', bgBottom: '#081612', accent: '#34D399', motif: 'sea-port' },
+  { oblast: 'Чечня', title: 'Чечня | Грозный ПВО', shortTitle: 'Чечня', handle: '@grozny_pvo', tag: 'ГРОЗН', subscribersLabel: '118K', bgTop: '#0F766E', bgBottom: '#08141A', accent: '#5EEAD4', motif: 'west-peaks' },
+  { oblast: 'Карачаево-Черкесия', title: 'КЧР | Черкесск ПВО', shortTitle: 'КЧР', handle: '@kchr_pvo', tag: 'КЧР', subscribersLabel: '48K', bgTop: '#047857', bgBottom: '#071411', accent: '#6EE7B7', motif: 'west-peaks' },
+  { oblast: 'Ингушетия', title: 'Ингушетия | Монитор ПВО', shortTitle: 'Ингушетия', handle: '@ingushetia_pvo', tag: 'ИНГУШ', subscribersLabel: '46K', bgTop: '#0F766E', bgBottom: '#08141A', accent: '#5EEAD4', motif: 'west-peaks' },
+  { oblast: 'Кабардино-Балкария', title: 'КБР | Нальчик ПВО', shortTitle: 'КБР', handle: '@kbr_pvo_live', tag: 'КБР', subscribersLabel: '74K', bgTop: '#0369A1', bgBottom: '#091421', accent: '#38BDF8', motif: 'west-peaks' },
+  { oblast: 'Архангельская область', title: 'Архангельск | Север ПВО', shortTitle: 'Архангельск', handle: '@arkhangelsk_pvo', tag: 'АРХАНГ', subscribersLabel: '91K', bgTop: '#1E3A8A', bgBottom: '#071222', accent: '#93C5FD', motif: 'sea-port' },
+  { oblast: 'Ненецкий автономный округ', title: 'НАО | Нарьян-Мар ПВО', shortTitle: 'Ненецкий АО', handle: '@nao_pvo', tag: 'НАО', subscribersLabel: '32K', bgTop: '#0E7490', bgBottom: '#071419', accent: '#67E8F9', motif: 'sea-port' },
+  { oblast: 'Республика Коми', title: 'Коми | Сыктывкар ПВО', shortTitle: 'Коми', handle: '@komi_sky_pvo', tag: 'КОМИ', subscribersLabel: '78K', bgTop: '#0F766E', bgBottom: '#091519', accent: '#2DD4BF', motif: 'industrial' },
+  { oblast: 'Кировская область', title: 'Киров | Вятка ПВО', shortTitle: 'Киров', handle: '@kirov_pvo', tag: 'КИРОВ', subscribersLabel: '86K', bgTop: '#1D4ED8', bgBottom: '#0A1120', accent: '#60A5FA', motif: 'radar-city' },
+  { oblast: 'Марий Эл', title: 'Марий Эл | Небо ПВО', shortTitle: 'Марий Эл', handle: '@mariel_pvo', tag: 'МАРИЙ', subscribersLabel: '57K', bgTop: '#047857', bgBottom: '#081612', accent: '#34D399', motif: 'radar-city' },
+  { oblast: 'Удмуртия', title: 'Удмуртия | Ижевск ПВО', shortTitle: 'Удмуртия', handle: '@udmurtia_pvo', tag: 'ИЖЕВСК', subscribersLabel: '134K', bgTop: '#4338CA', bgBottom: '#0C0E20', accent: '#A5B4FC', motif: 'industrial' },
+  { oblast: 'Пермский край', title: 'Пермь | Урал ПВО', shortTitle: 'Пермский край', handle: '@perm_pvo_live', tag: 'ПЕРМЬ', subscribersLabel: '162K', bgTop: '#0E7490', bgBottom: '#08131E', accent: '#22D3EE', motif: 'industrial' },
+  { oblast: 'Оренбургская область', title: 'Оренбург | Степь ПВО', shortTitle: 'Оренбург', handle: '@orenburg_pvo', tag: 'ОРЕНБ', subscribersLabel: '148K', bgTop: '#B45309', bgBottom: '#140E08', accent: '#FCD34D', motif: 'steppe-front' },
+  { oblast: 'Свердловская область', title: 'Екатеринбург | Урал ПВО', shortTitle: 'Свердловская', handle: '@ural_ekb_pvo', tag: 'ЕКБ', subscribersLabel: '245K', bgTop: '#1D4ED8', bgBottom: '#0B1324', accent: '#38BDF8', motif: 'industrial' },
+  { oblast: 'Челябинская область', title: 'Челябинск | Юж. Урал ПВО', shortTitle: 'Челябинск', handle: '@chelyabinsk_pvo', tag: 'ЧЕЛЯБ', subscribersLabel: '188K', bgTop: '#9A3412', bgBottom: '#140B09', accent: '#FB923C', motif: 'industrial' },
+  { oblast: 'Курганская область', title: 'Курган | Зауралье ПВО', shortTitle: 'Курган', handle: '@kurgan_pvo', tag: 'КУРГАН', subscribersLabel: '68K', bgTop: '#6D28D9', bgBottom: '#100B1F', accent: '#C4B5FD', motif: 'steppe-front' },
+  { oblast: 'Тюменская область', title: 'Тюмень | Сибирь ПВО', shortTitle: 'Тюмень', handle: '@tyumen_pvo', tag: 'ТЮМЕНЬ', subscribersLabel: '142K', bgTop: '#0369A1', bgBottom: '#09131F', accent: '#38BDF8', motif: 'industrial' },
+  { oblast: 'Ханты-Мансийский автономный округ — Югра', title: 'ХМАО Югра | Монитор ПВО', shortTitle: 'ХМАО — Югра', handle: '@yugra_pvo', tag: 'ЮГРА', subscribersLabel: '116K', bgTop: '#0F766E', bgBottom: '#08141A', accent: '#5EEAD4', motif: 'industrial' },
+  { oblast: 'Ямало-Ненецкий автономный округ', title: 'Ямал | Салехард ПВО', shortTitle: 'ЯНАО', handle: '@yamal_pvo', tag: 'ЯМАЛ', subscribersLabel: '64K', bgTop: '#1E3A8A', bgBottom: '#071222', accent: '#93C5FD', motif: 'sea-port' },
+  { oblast: 'Омская область', title: 'Омск | Иртыш ПВО', shortTitle: 'Омск', handle: '@omsk_pvo_live', tag: 'ОМСК', subscribersLabel: '139K', bgTop: '#4F46E5', bgBottom: '#0D0E20', accent: '#A5B4FC', motif: 'industrial' },
+  { oblast: 'Томская область', title: 'Томск | Сибирь ПВО', shortTitle: 'Томск', handle: '@tomsk_pvo', tag: 'ТОМСК', subscribersLabel: '92K', bgTop: '#047857', bgBottom: '#071411', accent: '#6EE7B7', motif: 'radar-city' },
+  { oblast: 'Новосибирская область', title: 'Новосибирск | Сибирь ПВО', shortTitle: 'Новосибирск', handle: '@nsk_pvo_radar', tag: 'НСК', subscribersLabel: '218K', bgTop: '#1D4ED8', bgBottom: '#0B1324', accent: '#7DD3FC', motif: 'industrial' },
+  { oblast: 'Кемеровская область', title: 'Кузбасс | Кемерово ПВО', shortTitle: 'Кузбасс', handle: '@kuzbass_pvo', tag: 'КУЗБАСС', subscribersLabel: '126K', bgTop: '#9A3412', bgBottom: '#140B09', accent: '#FB923C', motif: 'industrial' },
+  { oblast: 'Алтайский край', title: 'Барнаул | Алтай ПВО', shortTitle: 'Алтайский край', handle: '@altai_krai_pvo', tag: 'АЛТАЙ', subscribersLabel: '104K', bgTop: '#B45309', bgBottom: '#140E08', accent: '#FCD34D', motif: 'steppe-front' },
+  { oblast: 'Республика Алтай', title: 'Горный Алтай | ПВО', shortTitle: 'Респ. Алтай', handle: '@gorny_altai_pvo', tag: 'Г·АЛТ', subscribersLabel: '39K', bgTop: '#047857', bgBottom: '#081612', accent: '#34D399', motif: 'west-peaks' },
+  { oblast: 'Хакасия', title: 'Хакасия | Абакан ПВО', shortTitle: 'Хакасия', handle: '@khakassia_pvo', tag: 'ХАКАС', subscribersLabel: '52K', bgTop: '#0E7490', bgBottom: '#08131E', accent: '#22D3EE', motif: 'west-peaks' },
+  { oblast: 'Тыва', title: 'Тыва | Кызыл ПВО', shortTitle: 'Тыва', handle: '@tyva_pvo', tag: 'ТЫВА', subscribersLabel: '38K', bgTop: '#B45309', bgBottom: '#140E08', accent: '#FCD34D', motif: 'west-peaks' },
+  { oblast: 'Красноярский край', title: 'Красноярск | Енисей ПВО', shortTitle: 'Красноярск', handle: '@krasnoyarsk_pvo', tag: 'КРАСН', subscribersLabel: '184K', bgTop: '#0369A1', bgBottom: '#091421', accent: '#38BDF8', motif: 'industrial' },
+  { oblast: 'Иркутская область', title: 'Иркутск | Байкал ПВО', shortTitle: 'Иркутск', handle: '@irkutsk_pvo_live', tag: 'ИРКУТ', subscribersLabel: '152K', bgTop: '#1E40AF', bgBottom: '#070E1E', accent: '#60A5FA', motif: 'west-peaks' },
+  { oblast: 'Бурятия', title: 'Бурятия | Улан-Удэ ПВО', shortTitle: 'Бурятия', handle: '@buryatia_pvo', tag: 'БУРЯТ', subscribersLabel: '74K', bgTop: '#0F766E', bgBottom: '#091519', accent: '#2DD4BF', motif: 'west-peaks' },
+  { oblast: 'Забайкальский край', title: 'Забайкалье | Чита ПВО', shortTitle: 'Забайкалье', handle: '@chita_pvo', tag: 'ЧИТА', subscribersLabel: '69K', bgTop: '#6D28D9', bgBottom: '#100B1F', accent: '#C4B5FD', motif: 'steppe-front' },
+  { oblast: 'Амурская область', title: 'Благовещенск | Амур ПВО', shortTitle: 'Амурская обл.', handle: '@amur_pvo', tag: 'АМУР', subscribersLabel: '77K', bgTop: '#0E7490', bgBottom: '#08131E', accent: '#22D3EE', motif: 'kyiv-river' },
+  { oblast: 'Якутия', title: 'Якутия | Саха ПВО', shortTitle: 'Якутия', handle: '@yakutia_pvo', tag: 'ЯКУТ', subscribersLabel: '83K', bgTop: '#1E3A8A', bgBottom: '#071222', accent: '#93C5FD', motif: 'radar-city' },
+  { oblast: 'Еврейская автономная область', title: 'ЕАО | Биробиджан ПВО', shortTitle: 'ЕАО', handle: '@eao_pvo', tag: 'ЕАО', subscribersLabel: '29K', bgTop: '#4338CA', bgBottom: '#0C0E20', accent: '#A5B4FC', motif: 'radar-city' },
+  { oblast: 'Хабаровский край', title: 'Хабаровск | ДВ ПВО', shortTitle: 'Хабаровск', handle: '@khabarovsk_pvo', tag: 'ХАБАР', subscribersLabel: '136K', bgTop: '#0369A1', bgBottom: '#061423', accent: '#7DD3FC', motif: 'kyiv-river' },
+  { oblast: 'Приморский край', title: 'Владивосток | Тихий ПВО', shortTitle: 'Приморье', handle: '@primorye_pvo', tag: 'ПРИМ', subscribersLabel: '164K', bgTop: '#0284C7', bgBottom: '#071422', accent: '#38BDF8', motif: 'sea-port' },
+  { oblast: 'Сахалинская область', title: 'Сахалин | Остров ПВО', shortTitle: 'Сахалин', handle: '@sakhalin_pvo', tag: 'САХАЛ', subscribersLabel: '72K', bgTop: '#0E7490', bgBottom: '#071422', accent: '#67E8F9', motif: 'sea-port' },
+  { oblast: 'Магаданская область', title: 'Магадан | Колыма ПВО', shortTitle: 'Магадан', handle: '@magadan_pvo', tag: 'МАГАД', subscribersLabel: '34K', bgTop: '#1E3A8A', bgBottom: '#071222', accent: '#93C5FD', motif: 'sea-port' },
+  { oblast: 'Камчатский край', title: 'Камчатка | ПВО Восток', shortTitle: 'Камчатка', handle: '@kamchatka_pvo', tag: 'КАМЧ', subscribersLabel: '66K', bgTop: '#0369A1', bgBottom: '#071422', accent: '#38BDF8', motif: 'sea-port' },
+  { oblast: 'Чукотский автономный округ', title: 'Чукотка | Анадырь ПВО', shortTitle: 'Чукотка', handle: '@chukotka_pvo', tag: 'ЧУКОТ', subscribersLabel: '24K', bgTop: '#0E7490', bgBottom: '#071419', accent: '#67E8F9', motif: 'sea-port' },
 ];
 
 export const RUSSIA_TELEGRAM_CHANNELS: TelegramChannelMeta[] = RUSSIA_RAW_CHANNELS.map((c) => ({
@@ -248,6 +318,7 @@ export const RUSSIA_TELEGRAM_CHANNELS: TelegramChannelMeta[] = RUSSIA_RAW_CHANNE
   tag: c.tag,
   subscribersLabel: c.subscribersLabel,
   avatarUrl: buildChannelAvatarDataUri(c),
+  isNational: c.isNational,
 }));
 
 export const ALL_TELEGRAM_CHANNELS: TelegramChannelMeta[] = [
@@ -261,6 +332,21 @@ const CHANNEL_BY_OBLAST = new Map<string, TelegramChannelMeta>(
 
 export function getTelegramChannelByOblast(oblast: string): TelegramChannelMeta | null {
   return CHANNEL_BY_OBLAST.get(oblast) ?? null;
+}
+
+export function resolveTelegramChannelForRegion(
+  regionKey: string,
+  threatFaction?: 'UA' | 'RU',
+): TelegramChannelMeta | null {
+  if (threatFaction === 'UA') {
+    if (regionKey === 'АР Крим' || regionKey === 'м. Севастополь') {
+      return CHANNEL_BY_OBLAST.get('Крым') ?? null;
+    }
+    if (regionKey === 'Луганська область') {
+      return CHANNEL_BY_OBLAST.get('Луганск') ?? null;
+    }
+  }
+  return CHANNEL_BY_OBLAST.get(regionKey) ?? null;
 }
 
 const CHANNEL_ANCHOR_COORDS: Record<string, { lat: number; lng: number }> = {
@@ -291,6 +377,8 @@ const CHANNEL_ANCHOR_COORDS: Record<string, { lat: number; lng: number }> = {
   'Луганська область': { lat: 48.57, lng: 39.31 },
   'АР Крим': { lat: 44.95, lng: 34.1 },
   'м. Севастополь': { lat: 44.61, lng: 33.52 },
+  'Крым': { lat: 44.95, lng: 34.1 },
+  'Луганск': { lat: 48.57, lng: 39.31 },
   'Белгородская область': { lat: 50.6, lng: 36.59 },
   'Курская область': { lat: 51.74, lng: 36.19 },
   'Брянская область': { lat: 53.25, lng: 34.37 },
@@ -324,6 +412,56 @@ const CHANNEL_ANCHOR_COORDS: Record<string, { lat: number; lng: number }> = {
   'Республика Северная Осетия-Алания': { lat: 43.02, lng: 44.68 },
   'Мурманская область': { lat: 68.96, lng: 33.08 },
   'Калининградская область': { lat: 54.71, lng: 20.45 },
+  'Адыгея': { lat: 44.61, lng: 40.1 },
+  'Чувашия': { lat: 56.13, lng: 47.25 },
+  'Мордовия': { lat: 54.18, lng: 45.18 },
+  'Республика Башкортостан': { lat: 54.73, lng: 55.96 },
+  'Ивановская область': { lat: 57.0, lng: 40.97 },
+  'Владимирская область': { lat: 56.13, lng: 40.4 },
+  'Костромская область': { lat: 57.77, lng: 40.93 },
+  'Вологодская область': { lat: 59.22, lng: 39.89 },
+  'Карелия': { lat: 61.78, lng: 34.35 },
+  'Калмыкия': { lat: 46.31, lng: 44.26 },
+  'Дагестан': { lat: 42.98, lng: 47.5 },
+  'Чечня': { lat: 43.32, lng: 45.69 },
+  'Карачаево-Черкесия': { lat: 44.22, lng: 42.05 },
+  'Ингушетия': { lat: 43.17, lng: 44.81 },
+  'Кабардино-Балкария': { lat: 43.48, lng: 43.61 },
+  'Архангельская область': { lat: 64.54, lng: 40.54 },
+  'Ненецкий автономный округ': { lat: 67.64, lng: 53.0 },
+  'Республика Коми': { lat: 61.67, lng: 50.82 },
+  'Кировская область': { lat: 58.6, lng: 49.66 },
+  'Марий Эл': { lat: 56.63, lng: 47.89 },
+  'Удмуртия': { lat: 56.85, lng: 53.21 },
+  'Пермский край': { lat: 58.01, lng: 56.25 },
+  'Оренбургская область': { lat: 51.77, lng: 55.1 },
+  'Свердловская область': { lat: 56.84, lng: 60.6 },
+  'Челябинская область': { lat: 55.16, lng: 61.4 },
+  'Курганская область': { lat: 55.44, lng: 65.34 },
+  'Тюменская область': { lat: 57.15, lng: 65.53 },
+  'Ханты-Мансийский автономный округ — Югра': { lat: 61.0, lng: 69.0 },
+  'Ямало-Ненецкий автономный округ': { lat: 66.53, lng: 66.6 },
+  'Омская область': { lat: 54.99, lng: 73.37 },
+  'Томская область': { lat: 56.49, lng: 84.95 },
+  'Новосибирская область': { lat: 55.01, lng: 82.93 },
+  'Кемеровская область': { lat: 55.35, lng: 86.09 },
+  'Алтайский край': { lat: 53.35, lng: 83.77 },
+  'Республика Алтай': { lat: 51.96, lng: 85.96 },
+  'Хакасия': { lat: 53.72, lng: 91.43 },
+  'Тыва': { lat: 51.72, lng: 94.45 },
+  'Красноярский край': { lat: 56.02, lng: 92.87 },
+  'Иркутская область': { lat: 52.29, lng: 104.3 },
+  'Бурятия': { lat: 51.83, lng: 107.58 },
+  'Забайкальский край': { lat: 52.03, lng: 113.5 },
+  'Амурская область': { lat: 50.29, lng: 127.53 },
+  'Якутия': { lat: 62.03, lng: 129.73 },
+  'Еврейская автономная область': { lat: 48.79, lng: 132.92 },
+  'Хабаровский край': { lat: 48.48, lng: 135.07 },
+  'Приморский край': { lat: 43.12, lng: 131.89 },
+  'Сахалинская область': { lat: 46.96, lng: 142.73 },
+  'Магаданская область': { lat: 59.56, lng: 150.8 },
+  'Камчатский край': { lat: 53.02, lng: 158.65 },
+  'Чукотский автономный округ': { lat: 64.73, lng: 177.51 },
 };
 
 export function findNearestTelegramChannelByCountry(
@@ -331,10 +469,13 @@ export function findNearestTelegramChannelByCountry(
   lng: number,
   country: 'UA' | 'RU',
 ): TelegramChannelMeta {
-  const pool = country === 'RU' ? RUSSIA_TELEGRAM_CHANNELS : UKRAINE_TELEGRAM_CHANNELS;
+  const pool = (country === 'RU' ? RUSSIA_TELEGRAM_CHANNELS : UKRAINE_TELEGRAM_CHANNELS).filter(
+    (ch) => !ch.isNational,
+  );
   let best = pool[0];
   let bestDist = Infinity;
   for (const ch of pool) {
+    if (ch.isNational) continue;
     const coords = CHANNEL_ANCHOR_COORDS[ch.oblast];
     if (!coords) continue;
     const d = haversineDistanceKm(lat, lng, coords.lat, coords.lng);
@@ -609,8 +750,120 @@ export const UKRAINE_SETTLEMENTS: SettlementPoint[] = [
   { name: 'Донецк', kind: 'г.', lat: 48.0159, lng: 37.8028 },
   { name: 'Мариуполь', kind: 'г.', lat: 47.0971, lng: 37.5434 },
   { name: 'Мелитополь', kind: 'г.', lat: 46.8489, lng: 35.3653 },
-  { name: 'Симферополь', kind: 'г.', lat: 44.9521, lng: 34.1024 },
-  { name: 'Севастополь', kind: 'г.', lat: 44.6166, lng: 33.5254 },
+  { name: 'Симферополь', kind: 'г.', lat: 44.9521, lng: 34.1024, isMajor: true },
+  { name: 'Севастополь', kind: 'г.', lat: 44.6166, lng: 33.5254, isMajor: true },
+  { name: 'Керчь', kind: 'г.', lat: 45.3573, lng: 36.4709, isMajor: true },
+  { name: 'Евпатория', kind: 'г.', lat: 45.1904, lng: 33.3669 },
+  { name: 'Ялта', kind: 'г.', lat: 44.4952, lng: 34.1663 },
+  { name: 'Феодосия', kind: 'г.', lat: 45.0319, lng: 35.3824 },
+  { name: 'Джанкой', kind: 'г.', lat: 45.7094, lng: 34.3933 },
+  { name: 'Армянск', kind: 'г.', lat: 46.1072, lng: 33.6933 },
+  { name: 'Саки', kind: 'г.', lat: 45.1336, lng: 33.5772 },
+  { name: 'Бахчисарай', kind: 'г.', lat: 44.7528, lng: 33.8608 },
+  { name: 'Судак', kind: 'г.', lat: 44.8515, lng: 34.9744 },
+  { name: 'Алушта', kind: 'г.', lat: 44.6764, lng: 34.4103 },
+  { name: 'Черноморское', kind: 'пгт', lat: 45.5053, lng: 32.7031 },
+
+  // Дополнительные малые города, ПГТ и районные центры по всей Украине
+  { name: 'Буча', kind: 'г.', lat: 50.5434, lng: 30.212 },
+  { name: 'Гостомель', kind: 'пгт', lat: 50.5692, lng: 30.2656 },
+  { name: 'Вишнёвое', kind: 'г.', lat: 50.3869, lng: 30.3694 },
+  { name: 'Славутич', kind: 'г.', lat: 51.5222, lng: 30.7525 },
+  { name: 'Теплодар', kind: 'г.', lat: 46.5039, lng: 30.3247 },
+  { name: 'Беляевка', kind: 'г.', lat: 46.4819, lng: 30.2014 },
+  { name: 'Болград', kind: 'г.', lat: 45.6806, lng: 28.6131 },
+  { name: 'Рени', kind: 'г.', lat: 45.4575, lng: 28.2711 },
+  { name: 'Татарбунары', kind: 'г.', lat: 45.8472, lng: 29.6119 },
+  { name: 'Ананьев', kind: 'г.', lat: 47.7169, lng: 29.9692 },
+  { name: 'Очаков', kind: 'г.', lat: 46.6186, lng: 31.5494 },
+  { name: 'Скадовск', kind: 'г.', lat: 46.1186, lng: 32.9108 },
+  { name: 'Новая Каховка', kind: 'г.', lat: 46.7544, lng: 33.3606 },
+  { name: 'Каховка', kind: 'г.', lat: 46.8136, lng: 33.4872 },
+  { name: 'Геническ', kind: 'г.', lat: 46.1769, lng: 34.7994 },
+  { name: 'Алёшки', kind: 'г.', lat: 46.6203, lng: 32.7244 },
+  { name: 'Бердянск', kind: 'г.', lat: 46.7556, lng: 36.7989 },
+  { name: 'Энергодар', kind: 'г.', lat: 47.4989, lng: 34.6558 },
+  { name: 'Токмак', kind: 'г.', lat: 47.2519, lng: 35.7061 },
+  { name: 'Пологи', kind: 'г.', lat: 47.4792, lng: 36.2656 },
+  { name: 'Гуляйполе', kind: 'г.', lat: 47.6611, lng: 36.2647 },
+  { name: 'Васильевка', kind: 'г.', lat: 47.4369, lng: 35.2764 },
+  { name: 'Марганец', kind: 'г.', lat: 47.6419, lng: 34.6042 },
+  { name: 'Покров', kind: 'г.', lat: 47.6542, lng: 34.0842 },
+  { name: 'Жёлтые Воды', kind: 'г.', lat: 48.3522, lng: 33.5025 },
+  { name: 'Терновка', kind: 'г.', lat: 48.5239, lng: 36.0772 },
+  { name: 'Шахтёрское', kind: 'г.', lat: 48.3497, lng: 36.4044 },
+  { name: 'Верхнеднепровск', kind: 'г.', lat: 48.6419, lng: 34.3422 },
+  { name: 'Малая Виска', kind: 'г.', lat: 48.6406, lng: 31.6272 },
+  { name: 'Новомиргород', kind: 'г.', lat: 48.8147, lng: 31.6486 },
+  { name: 'Гайворон', kind: 'г.', lat: 48.3422, lng: 29.8669 },
+  { name: 'Помошная', kind: 'г.', lat: 48.2422, lng: 31.4056 },
+  { name: 'Могилёв-Подольский', kind: 'г.', lat: 48.4453, lng: 27.8014 },
+  { name: 'Бар', kind: 'г.', lat: 49.0775, lng: 27.6822 },
+  { name: 'Бершадь', kind: 'г.', lat: 48.3728, lng: 29.5325 },
+  { name: 'Ямполь (Винн.)', kind: 'г.', lat: 48.245, lng: 28.2781 },
+  { name: 'Ильинцы', kind: 'г.', lat: 49.1047, lng: 29.2089 },
+  { name: 'Волочиск', kind: 'г.', lat: 49.5364, lng: 26.1786 },
+  { name: 'Городок (Хмельн.)', kind: 'г.', lat: 49.1669, lng: 26.5789 },
+  { name: 'Изяслав', kind: 'г.', lat: 50.1189, lng: 26.8214 },
+  { name: 'Полонное', kind: 'г.', lat: 50.1233, lng: 27.5103 },
+  { name: 'Красилов', kind: 'г.', lat: 49.6514, lng: 26.9708 },
+  { name: 'Дунаевцы', kind: 'г.', lat: 48.8897, lng: 26.8569 },
+  { name: 'Кременец', kind: 'г.', lat: 50.1042, lng: 25.7278 },
+  { name: 'Бережаны', kind: 'г.', lat: 49.4464, lng: 24.9381 },
+  { name: 'Бучач', kind: 'г.', lat: 49.0608, lng: 25.3944 },
+  { name: 'Теребовля', kind: 'г.', lat: 49.3006, lng: 25.6989 },
+  { name: 'Збараж', kind: 'г.', lat: 49.6625, lng: 25.7764 },
+  { name: 'Здолбунов', kind: 'г.', lat: 50.5094, lng: 26.2597 },
+  { name: 'Костополь', kind: 'г.', lat: 50.8781, lng: 26.4472 },
+  { name: 'Вараш', kind: 'г.', lat: 51.3442, lng: 25.8506 },
+  { name: 'Березно', kind: 'г.', lat: 50.9986, lng: 26.7489 },
+  { name: 'Острог', kind: 'г.', lat: 50.3292, lng: 26.5142 },
+  { name: 'Владимир', kind: 'г.', lat: 50.8481, lng: 24.3222 },
+  { name: 'Нововолынск', kind: 'г.', lat: 50.7272, lng: 24.1653 },
+  { name: 'Камень-Каширский', kind: 'г.', lat: 51.6228, lng: 24.9603 },
+  { name: 'Киверцы', kind: 'г.', lat: 50.8331, lng: 25.4614 },
+  { name: 'Рожище', kind: 'г.', lat: 50.9136, lng: 25.2703 },
+  { name: 'Шептицкий', kind: 'г.', lat: 50.3867, lng: 24.2289 },
+  { name: 'Самбор', kind: 'г.', lat: 49.5167, lng: 23.2036 },
+  { name: 'Трускавец', kind: 'г.', lat: 49.2778, lng: 23.5056 },
+  { name: 'Золочев (Львов.)', kind: 'г.', lat: 49.8075, lng: 24.9019 },
+  { name: 'Яворов', kind: 'г.', lat: 49.9469, lng: 23.3931 },
+  { name: 'Жолква', kind: 'г.', lat: 50.055, lng: 23.9722 },
+  { name: 'Калуш', kind: 'г.', lat: 49.0136, lng: 24.3653 },
+  { name: 'Долина', kind: 'г.', lat: 48.9725, lng: 24.0108 },
+  { name: 'Надворная', kind: 'г.', lat: 48.6331, lng: 24.5786 },
+  { name: 'Снятын', kind: 'г.', lat: 48.4508, lng: 25.5669 },
+  { name: 'Сторожинец', kind: 'г.', lat: 48.1611, lng: 25.7131 },
+  { name: 'Хотин', kind: 'г.', lat: 48.5067, lng: 26.4942 },
+  { name: 'Новоднестровск', kind: 'г.', lat: 48.5819, lng: 27.4394 },
+  { name: 'Берегово', kind: 'г.', lat: 48.2056, lng: 22.6442 },
+  { name: 'Хуст', kind: 'г.', lat: 48.1742, lng: 23.2897 },
+  { name: 'Виноградов', kind: 'г.', lat: 48.1497, lng: 23.0253 },
+  { name: 'Тячев', kind: 'г.', lat: 48.0114, lng: 23.5722 },
+  { name: 'Свалява', kind: 'г.', lat: 48.5469, lng: 22.9889 },
+  { name: 'Рахов', kind: 'г.', lat: 48.0539, lng: 24.2056 },
+  { name: 'Покровск', kind: 'г.', lat: 48.282, lng: 37.1758 },
+  { name: 'Доброполье', kind: 'г.', lat: 48.4689, lng: 37.0828 },
+  { name: 'Константиновка', kind: 'г.', lat: 48.5278, lng: 37.7072 },
+  { name: 'Дружковка', kind: 'г.', lat: 48.6175, lng: 37.5278 },
+  { name: 'Бахмут', kind: 'г.', lat: 48.5956, lng: 37.9997 },
+  { name: 'Лиман', kind: 'г.', lat: 48.9867, lng: 37.8017 },
+  { name: 'Волноваха', kind: 'г.', lat: 47.5961, lng: 37.4939 },
+  { name: 'Селидово', kind: 'г.', lat: 48.15, lng: 37.3039 },
+  { name: 'Макеевка', kind: 'г.', lat: 48.0478, lng: 37.9658 },
+  { name: 'Горловка', kind: 'г.', lat: 48.3069, lng: 38.0539 },
+  { name: 'Енакиево', kind: 'г.', lat: 48.2211, lng: 38.2067 },
+  { name: 'Луганск', kind: 'г.', lat: 48.574, lng: 39.3078 },
+  { name: 'Алчевск', kind: 'г.', lat: 48.4778, lng: 38.7978 },
+  { name: 'Северодонецк', kind: 'г.', lat: 48.9481, lng: 38.4933 },
+  { name: 'Лисичанск', kind: 'г.', lat: 48.9044, lng: 38.4314 },
+  { name: 'Старобельск', kind: 'г.', lat: 49.2775, lng: 38.9125 },
+  { name: 'Сватово', kind: 'г.', lat: 49.4089, lng: 38.1558 },
+  { name: 'Купянск', kind: 'г.', lat: 49.7131, lng: 37.6156 },
+  { name: 'Волчанск', kind: 'г.', lat: 50.2881, lng: 36.9461 },
+  { name: 'Чугуевка', kind: 'пгт', lat: 49.845, lng: 36.71 },
+  { name: 'Пятихатки (Запор.)', kind: 'с.', lat: 47.508, lng: 35.465 },
+  { name: 'Берёзовка', kind: 'г.', lat: 47.1986, lng: 30.9169 },
 ];
 
 export const RUSSIA_SETTLEMENTS: SettlementPoint[] = [
@@ -720,6 +973,21 @@ export const RUSSIA_SETTLEMENTS: SettlementPoint[] = [
   { name: 'Ильский', kind: 'пгт', lat: 44.8536, lng: 38.5736 },
   { name: 'Тамань', kind: 'с.', lat: 45.2111, lng: 36.7153 },
 
+  // Крым
+  { name: 'Симферополь', kind: 'г.', lat: 44.9521, lng: 34.1024, isMajor: true },
+  { name: 'Севастополь', kind: 'г.', lat: 44.6166, lng: 33.5254, isMajor: true },
+  { name: 'Керчь', kind: 'г.', lat: 45.3573, lng: 36.4709, isMajor: true },
+  { name: 'Евпатория', kind: 'г.', lat: 45.1904, lng: 33.3669 },
+  { name: 'Ялта', kind: 'г.', lat: 44.4952, lng: 34.1663 },
+  { name: 'Феодосия', kind: 'г.', lat: 45.0319, lng: 35.3824 },
+  { name: 'Джанкой', kind: 'г.', lat: 45.7094, lng: 34.3933 },
+  { name: 'Армянск', kind: 'г.', lat: 46.1072, lng: 33.6933 },
+  { name: 'Саки', kind: 'г.', lat: 45.1336, lng: 33.5772 },
+  { name: 'Бахчисарай', kind: 'г.', lat: 44.7528, lng: 33.8608 },
+  { name: 'Судак', kind: 'г.', lat: 44.8515, lng: 34.9744 },
+  { name: 'Алушта', kind: 'г.', lat: 44.6764, lng: 34.4103 },
+  { name: 'Черноморское', kind: 'пгт', lat: 45.5053, lng: 32.7031 },
+
   // Центр, Москва, Питер, Поволжье, Север и Кавказ
   { name: 'Калуга', kind: 'г.', lat: 54.5138, lng: 36.2612, isMajor: true },
   { name: 'Обнинск', kind: 'г.', lat: 55.0968, lng: 36.6101 },
@@ -761,6 +1029,63 @@ export const RUSSIA_SETTLEMENTS: SettlementPoint[] = [
   { name: 'Мурманск', kind: 'г.', lat: 68.9585, lng: 33.0827, isMajor: true },
   { name: 'Оленегорск', kind: 'г.', lat: 68.1444, lng: 33.2778 },
   { name: 'Калининград', kind: 'г.', lat: 54.7104, lng: 20.4522, isMajor: true },
+  { name: 'Ярославль', kind: 'г.', lat: 57.6261, lng: 39.8845, isMajor: true },
+  { name: 'Иваново', kind: 'г.', lat: 56.9972, lng: 40.9714, isMajor: true },
+  { name: 'Владимир', kind: 'г.', lat: 56.129, lng: 40.4066, isMajor: true },
+  { name: 'Кострома', kind: 'г.', lat: 57.7679, lng: 40.9269, isMajor: true },
+  { name: 'Вологда', kind: 'г.', lat: 59.2205, lng: 39.8915, isMajor: true },
+  { name: 'Череповец', kind: 'г.', lat: 59.1226, lng: 37.9034 },
+  { name: 'Великий Новгород', kind: 'г.', lat: 58.5215, lng: 31.2755, isMajor: true },
+  { name: 'Петрозаводск', kind: 'г.', lat: 61.7849, lng: 34.3469, isMajor: true },
+  { name: 'Архангельск', kind: 'г.', lat: 64.5401, lng: 40.5433, isMajor: true },
+  { name: 'Сыктывкар', kind: 'г.', lat: 61.6688, lng: 50.8357, isMajor: true },
+  { name: 'Киров', kind: 'г.', lat: 58.6036, lng: 49.668, isMajor: true },
+  { name: 'Чебоксары', kind: 'г.', lat: 56.1439, lng: 47.2489, isMajor: true },
+  { name: 'Йошкар-Ола', kind: 'г.', lat: 56.6344, lng: 47.8998, isMajor: true },
+  { name: 'Саранск', kind: 'г.', lat: 54.1871, lng: 45.1749, isMajor: true },
+  { name: 'Пенза', kind: 'г.', lat: 53.1959, lng: 45.0183, isMajor: true },
+  { name: 'Ижевск', kind: 'г.', lat: 56.8527, lng: 53.2115, isMajor: true },
+  { name: 'Уфа', kind: 'г.', lat: 54.7388, lng: 55.9721, isMajor: true },
+  { name: 'Салават', kind: 'г.', lat: 53.3616, lng: 55.9244 },
+  { name: 'Оренбург', kind: 'г.', lat: 51.7682, lng: 55.0969, isMajor: true },
+  { name: 'Орск', kind: 'г.', lat: 51.2049, lng: 58.5668 },
+  { name: 'Пермь', kind: 'г.', lat: 58.0105, lng: 56.2502, isMajor: true },
+  { name: 'Екатеринбург', kind: 'г.', lat: 56.8389, lng: 60.6057, isMajor: true },
+  { name: 'Нижний Тагил', kind: 'г.', lat: 57.9194, lng: 59.965 },
+  { name: 'Челябинск', kind: 'г.', lat: 55.1644, lng: 61.4368, isMajor: true },
+  { name: 'Магнитогорск', kind: 'г.', lat: 53.4071, lng: 58.9791 },
+  { name: 'Курган', kind: 'г.', lat: 55.441, lng: 65.3411, isMajor: true },
+  { name: 'Тюмень', kind: 'г.', lat: 57.1522, lng: 65.5272, isMajor: true },
+  { name: 'Сургут', kind: 'г.', lat: 61.254, lng: 73.3962 },
+  { name: 'Ханты-Мансийск', kind: 'г.', lat: 61.0042, lng: 69.0019 },
+  { name: 'Салехард', kind: 'г.', lat: 66.5299, lng: 66.6145 },
+  { name: 'Омск', kind: 'г.', lat: 54.9885, lng: 73.3242, isMajor: true },
+  { name: 'Томск', kind: 'г.', lat: 56.4846, lng: 84.9476, isMajor: true },
+  { name: 'Новосибирск', kind: 'г.', lat: 55.0084, lng: 82.9357, isMajor: true },
+  { name: 'Кемерово', kind: 'г.', lat: 55.3547, lng: 86.0861, isMajor: true },
+  { name: 'Новокузнецк', kind: 'г.', lat: 53.7596, lng: 87.1216 },
+  { name: 'Барнаул', kind: 'г.', lat: 53.3474, lng: 83.7788, isMajor: true },
+  { name: 'Красноярск', kind: 'г.', lat: 56.0153, lng: 92.8932, isMajor: true },
+  { name: 'Абакан', kind: 'г.', lat: 53.7211, lng: 91.4424 },
+  { name: 'Кызыл', kind: 'г.', lat: 51.7191, lng: 94.4378 },
+  { name: 'Иркутск', kind: 'г.', lat: 52.2869, lng: 104.305, isMajor: true },
+  { name: 'Улан-Удэ', kind: 'г.', lat: 51.8348, lng: 107.5845, isMajor: true },
+  { name: 'Чита', kind: 'г.', lat: 52.0336, lng: 113.501, isMajor: true },
+  { name: 'Благовещенск', kind: 'г.', lat: 50.2907, lng: 127.5272, isMajor: true },
+  { name: 'Якутск', kind: 'г.', lat: 62.0355, lng: 129.6755, isMajor: true },
+  { name: 'Хабаровск', kind: 'г.', lat: 48.4802, lng: 135.0719, isMajor: true },
+  { name: 'Владивосток', kind: 'г.', lat: 43.1155, lng: 131.8855, isMajor: true },
+  { name: 'Южно-Сахалинск', kind: 'г.', lat: 46.9591, lng: 142.738, isMajor: true },
+  { name: 'Магадан', kind: 'г.', lat: 59.5612, lng: 150.8301, isMajor: true },
+  { name: 'Петропавловск-Камчатский', kind: 'г.', lat: 53.0245, lng: 158.6435, isMajor: true },
+  { name: 'Майкоп', kind: 'г.', lat: 44.6098, lng: 40.1007 },
+  { name: 'Черкесск', kind: 'г.', lat: 44.2269, lng: 42.0468 },
+  { name: 'Нальчик', kind: 'г.', lat: 43.4853, lng: 43.6071 },
+  { name: 'Владикавказ', kind: 'г.', lat: 43.0246, lng: 44.6818 },
+  { name: 'Магас', kind: 'г.', lat: 43.1669, lng: 44.8127 },
+  { name: 'Грозный', kind: 'г.', lat: 43.3178, lng: 45.6949, isMajor: true },
+  { name: 'Махачкала', kind: 'г.', lat: 42.9849, lng: 47.5046, isMajor: true },
+  { name: 'Элиста', kind: 'г.', lat: 46.3077, lng: 44.2697 },
 ];
 
 export function formatSettlementLabel(s: SettlementPoint): string {
@@ -789,36 +1114,105 @@ export function findNearestSettlementInfo(
   };
 }
 
-const OBLAST_TRANSIT_NAME_RU: Record<string, { acc: string; short: string }> = {
-  'м. Київ': { acc: 'г. Киев', short: 'Киев' },
-  'Київська область': { acc: 'Киевскую область', short: 'Киевскую обл.' },
-  'Харківська область': { acc: 'Харьковскую область', short: 'Харьковскую обл.' },
-  'Дніпропетровська область': { acc: 'Днепропетровскую область', short: 'Днепропетровскую обл.' },
-  'Одеська область': { acc: 'Одесскую область', short: 'Одесскую обл.' },
-  'Запорізька область': { acc: 'Запорожскую область', short: 'Запорожскую обл.' },
-  'Миколаївська область': { acc: 'Николаевскую область', short: 'Николаевскую обл.' },
-  'Полтавська область': { acc: 'Полтавскую область', short: 'Полтавскую обл.' },
-  'Сумська область': { acc: 'Сумскую область', short: 'Сумскую обл.' },
-  'Чернігівська область': { acc: 'Черниговскую область', short: 'Черниговскую обл.' },
-  'Черкаська область': { acc: 'Черкасскую область', short: 'Черкасскую обл.' },
-  'Житомирська область': { acc: 'Житомирскую область', short: 'Житомирскую обл.' },
-  'Вінницька область': { acc: 'Винницкую область', short: 'Винницкую обл.' },
-  'Кіровоградська область': { acc: 'Кировоградскую область', short: 'Кировоградскую обл.' },
-  'Хмельницька область': { acc: 'Хмельницкую область', short: 'Хмельницкую обл.' },
-  'Рівненська область': { acc: 'Ровенскую область', short: 'Ровенскую обл.' },
-  'Волинська область': { acc: 'Волынскую область', short: 'Волынскую обл.' },
-  'Львівська область': { acc: 'Львовскую область', short: 'Львовскую обл.' },
-  'Тернопільська область': { acc: 'Тернопольскую область', short: 'Тернопольскую обл.' },
-  'Івано-Франківська область': { acc: 'Ивано-Франковскую область', short: 'Ивано-Франковскую обл.' },
-  'Чернівецька область': { acc: 'Черновицкую область', short: 'Черновицкую обл.' },
-  'Закарпатська область': { acc: 'Закарпатскую область', short: 'Закарпатскую обл.' },
-  'Херсонська область': { acc: 'Херсонскую область', short: 'Херсонскую обл.' },
-  'Донецька область': { acc: 'Донецкую область', short: 'Донецкую обл.' },
-  'Луганська область': { acc: 'Луганскую область', short: 'Луганскую обл.' },
-  'АР Крим': { acc: 'Крым', short: 'Крым' },
-  'м. Севастополь': { acc: 'г. Севастополь', short: 'Севастополь' },
+function normalizeBearingDiffDeg(a: number, b: number): number {
+  let d = ((a - b + 540) % 360) - 180;
+  if (d < -180) d += 360;
+  return Math.abs(d);
+}
+
+function bearingBetweenDeg(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const r1 = (lat1 * Math.PI) / 180;
+  const r2 = (lat2 * Math.PI) / 180;
+  const dl = ((lng2 - lng1) * Math.PI) / 180;
+  const y = Math.sin(dl) * Math.cos(r2);
+  const x = Math.cos(r1) * Math.sin(r2) - Math.sin(r1) * Math.cos(r2) * Math.cos(dl);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+/**
+ * Projects forward along `bearingDeg` from `(lat, lng)` to find the most likely
+ * target city/settlement ahead on course (used during manual flight steering).
+ */
+export function findProjectedCityAlongCourse(
+  lat: number,
+  lng: number,
+  bearingDeg: number,
+  country: 'UA' | 'RU',
+  maxAheadKm = 135,
+  excludeLabel?: string,
+  suppressFarFallback = false,
+): string | undefined {
+  const pool = country === 'RU' ? RUSSIA_SETTLEMENTS : UKRAINE_SETTLEMENTS;
+
+  const pickInCone = (maxDist: number, maxAngle: number, maxPerpNormal: number, maxPerpMajor: number) => {
+    let best: SettlementPoint | null = null;
+    let bestScore = Infinity;
+    for (const item of pool) {
+      if (excludeLabel && formatSettlementLabel(item) === excludeLabel) continue;
+      const d = haversineDistanceKm(lat, lng, item.lat, item.lng);
+      if (d < 3 || d > maxDist) continue;
+      const toDeg = bearingBetweenDeg(lat, lng, item.lat, item.lng);
+      const diff = normalizeBearingDiffDeg(toDeg, bearingDeg);
+      if (diff > maxAngle) continue;
+      const perpKm = d * Math.sin((diff * Math.PI) / 180);
+      const perpLimit = item.isMajor ? maxPerpMajor : maxPerpNormal;
+      if (perpKm > perpLimit) continue;
+      const score = perpKm * 1.8 + d * 0.25 - (item.isMajor ? 7 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = item;
+      }
+    }
+    return best;
+  };
+
+  const tight = pickInCone(maxAheadKm, 26, 18, 28);
+  if (tight) return formatSettlementLabel(tight);
+
+  const wide = pickInCone(suppressFarFallback ? maxAheadKm : maxAheadKm + 55, 46, 42, 58);
+  if (wide) return formatSettlementLabel(wide);
+
+  if (suppressFarFallback) return undefined;
+
+  const broad = pickInCone(Math.min(260, maxAheadKm + 115), 68, 120, 165);
+  if (broad) return formatSettlementLabel(broad);
+
+  const far = pickInCone(440, 84, 240, 300);
+  return far ? formatSettlementLabel(far) : undefined;
+}
+
+const OBLAST_TRANSIT_NAME_RU: Record<string, { acc: string; short: string; nom?: string }> = {
+  'м. Київ': { acc: 'г. Киев', short: 'Киев', nom: 'г. Киев' },
+  'Київська область': { acc: 'Киевскую область', short: 'Киевскую обл.', nom: 'Киевская область' },
+  'Харківська область': { acc: 'Харьковскую область', short: 'Харьковскую обл.', nom: 'Харьковская область' },
+  'Дніпропетровська область': { acc: 'Днепропетровскую область', short: 'Днепропетровскую обл.', nom: 'Днепропетровская область' },
+  'Одеська область': { acc: 'Одесскую область', short: 'Одесскую обл.', nom: 'Одесская область' },
+  'Запорізька область': { acc: 'Запорожскую область', short: 'Запорожскую обл.', nom: 'Запорожская область' },
+  'Миколаївська область': { acc: 'Николаевскую область', short: 'Николаевскую обл.', nom: 'Николаевская область' },
+  'Полтавська область': { acc: 'Полтавскую область', short: 'Полтавскую обл.', nom: 'Полтавская область' },
+  'Сумська область': { acc: 'Сумскую область', short: 'Сумскую обл.', nom: 'Сумская область' },
+  'Чернігівська область': { acc: 'Черниговскую область', short: 'Черниговскую обл.', nom: 'Черниговская область' },
+  'Черкаська область': { acc: 'Черкасскую область', short: 'Черкасскую обл.', nom: 'Черкасская область' },
+  'Житомирська область': { acc: 'Житомирскую область', short: 'Житомирскую обл.', nom: 'Житомирская область' },
+  'Вінницька область': { acc: 'Винницкую область', short: 'Винницкую обл.', nom: 'Винницкая область' },
+  'Кіровоградська область': { acc: 'Кировоградскую область', short: 'Кировоградскую обл.', nom: 'Кировоградская область' },
+  'Хмельницька область': { acc: 'Хмельницкую область', short: 'Хмельницкую обл.', nom: 'Хмельницкая область' },
+  'Рівненська область': { acc: 'Ровенскую область', short: 'Ровенскую обл.', nom: 'Ровенская область' },
+  'Волинська область': { acc: 'Волынскую область', short: 'Волынскую обл.', nom: 'Волынская область' },
+  'Львівська область': { acc: 'Львовскую область', short: 'Львовскую обл.', nom: 'Львовская область' },
+  'Тернопільська область': { acc: 'Тернопольскую область', short: 'Тернопольскую обл.', nom: 'Тернопольская область' },
+  'Івано-Франківська область': { acc: 'Ивано-Франковскую область', short: 'Ивано-Франковскую обл.', nom: 'Ивано-Франковская область' },
+  'Чернівецька область': { acc: 'Черновицкую область', short: 'Черновицкую обл.', nom: 'Черновицкая область' },
+  'Закарпатська область': { acc: 'Закарпатскую область', short: 'Закарпатскую обл.', nom: 'Закарпатская область' },
+  'Херсонська область': { acc: 'Херсонскую область', short: 'Херсонскую обл.', nom: 'Херсонская область' },
+  'Донецька область': { acc: 'Донецкую область', short: 'Донецкую обл.', nom: 'Донецкая область' },
+  'Луганська область': { acc: 'Луганскую область', short: 'Луганскую обл.', nom: 'Луганская область' },
+  'АР Крим': { acc: 'Крым', short: 'Крым', nom: 'Крым' },
+  'м. Севастополь': { acc: 'г. Севастополь', short: 'Севастополь', nom: 'г. Севастополь' },
 
   // Россия
+  'Крым': { acc: 'Крым', short: 'Крым', nom: 'Крым' },
+  'Луганск': { acc: 'Луганскую область', short: 'Луганск', nom: 'Луганск' },
   'Белгородская область': { acc: 'Белгородскую область', short: 'Белгородскую обл.' },
   'Курская область': { acc: 'Курскую область', short: 'Курскую обл.' },
   'Брянская область': { acc: 'Брянскую область', short: 'Брянскую обл.' },
@@ -852,7 +1246,7 @@ const OBLAST_TRANSIT_NAME_RU: Record<string, { acc: string; short: string }> = {
   'Республика Северная Осетия-Алания': { acc: 'Северную Осетию', short: 'Сев. Осетия' },
   'Мурманская область': { acc: 'Мурманскую область', short: 'Мурманскую обл.' },
   'Калининградская область': { acc: 'Калининградскую область', short: 'Калининградскую обл.' },
-  'Республика Адыгея': { acc: 'Республику Адыгея', short: 'Адыгея' },
+  'Адыгея': { acc: 'Республику Адыгея', short: 'Адыгея' },
   'Чувашия': { acc: 'Чувашию', short: 'Чувашия' },
   'Мордовия': { acc: 'Мордовию', short: 'Мордовия' },
   'Республика Башкортостан': { acc: 'Башкортостан', short: 'Башкортостан' },
@@ -860,10 +1254,48 @@ const OBLAST_TRANSIT_NAME_RU: Record<string, { acc: string; short: string }> = {
   'Владимирская область': { acc: 'Владимирскую область', short: 'Владимирскую обл.' },
   'Костромская область': { acc: 'Костромскую область', short: 'Костромскую обл.' },
   'Вологодская область': { acc: 'Вологодскую область', short: 'Вологодскую обл.' },
-  'Республика Карелия': { acc: 'Карелию', short: 'Карелия' },
-  'Республика Калмыкия': { acc: 'Калмыкию', short: 'Калмыкия' },
-  'Республика Дагестан': { acc: 'Дагестан', short: 'Дагестан' },
-  'Чеченская Республика': { acc: 'Чеченскую Республику', short: 'Чечня' },
+  'Карелия': { acc: 'Карелию', short: 'Карелия' },
+  'Калмыкия': { acc: 'Калмыкию', short: 'Калмыкия' },
+  'Дагестан': { acc: 'Дагестан', short: 'Дагестан' },
+  'Чечня': { acc: 'Чечню', short: 'Чечня' },
+  'Карачаево-Черкесия': { acc: 'Карачаево-Черкесию', short: 'КЧР' },
+  'Ингушетия': { acc: 'Ингушетию', short: 'Ингушетия' },
+  'Кабардино-Балкария': { acc: 'Кабардино-Балкарию', short: 'КБР' },
+  'Архангельская область': { acc: 'Архангельскую область', short: 'Архангельскую обл.' },
+  'Ненецкий автономный округ': { acc: 'Ненецкий АО', short: 'НАО' },
+  'Республика Коми': { acc: 'Республику Коми', short: 'Коми' },
+  'Кировская область': { acc: 'Кировскую область', short: 'Кировскую обл.' },
+  'Марий Эл': { acc: 'Марий Эл', short: 'Марий Эл' },
+  'Удмуртия': { acc: 'Удмуртию', short: 'Удмуртия' },
+  'Пермский край': { acc: 'Пермский край', short: 'Пермский край' },
+  'Оренбургская область': { acc: 'Оренбургскую область', short: 'Оренбургскую обл.' },
+  'Свердловская область': { acc: 'Свердловскую область', short: 'Свердловскую обл.' },
+  'Челябинская область': { acc: 'Челябинскую область', short: 'Челябинскую обл.' },
+  'Курганская область': { acc: 'Курганскую область', short: 'Курганскую обл.' },
+  'Тюменская область': { acc: 'Тюменскую область', short: 'Тюменскую обл.' },
+  'Ханты-Мансийский автономный округ — Югра': { acc: 'ХМАО — Югру', short: 'ХМАО — Югра' },
+  'Ямало-Ненецкий автономный округ': { acc: 'Ямало-Ненецкий АО', short: 'ЯНАО' },
+  'Омская область': { acc: 'Омскую область', short: 'Омскую обл.' },
+  'Томская область': { acc: 'Томскую область', short: 'Томскую обл.' },
+  'Новосибирская область': { acc: 'Новосибирскую область', short: 'Новосибирскую обл.' },
+  'Кемеровская область': { acc: 'Кемеровскую область', short: 'Кемеровскую обл.' },
+  'Алтайский край': { acc: 'Алтайский край', short: 'Алтайский край' },
+  'Республика Алтай': { acc: 'Республику Алтай', short: 'Респ. Алтай' },
+  'Хакасия': { acc: 'Хакасию', short: 'Хакасия' },
+  'Тыва': { acc: 'Тыву', short: 'Тыва' },
+  'Красноярский край': { acc: 'Красноярский край', short: 'Красноярский край' },
+  'Иркутская область': { acc: 'Иркутскую область', short: 'Иркутскую обл.' },
+  'Бурятия': { acc: 'Бурятию', short: 'Бурятия' },
+  'Забайкальский край': { acc: 'Забайкальский край', short: 'Забайкалье' },
+  'Амурская область': { acc: 'Амурскую область', short: 'Амурскую обл.' },
+  'Якутия': { acc: 'Якутию', short: 'Якутия' },
+  'Еврейская автономная область': { acc: 'Еврейскую АО', short: 'ЕАО' },
+  'Хабаровский край': { acc: 'Хабаровский край', short: 'Хабаровский край' },
+  'Приморский край': { acc: 'Приморский край', short: 'Приморье' },
+  'Сахалинская область': { acc: 'Сахалинскую область', short: 'Сахалин' },
+  'Магаданская область': { acc: 'Магаданскую область', short: 'Магаданскую обл.' },
+  'Камчатский край': { acc: 'Камчатский край', short: 'Камчатка' },
+  'Чукотский автономный округ': { acc: 'Чукотский АО', short: 'Чукотка' },
 };
 
 export function formatOblastTransitAccusative(oblast: string): string {
@@ -872,6 +1304,10 @@ export function formatOblastTransitAccusative(oblast: string): string {
 
 export function formatOblastShortLabel(oblast: string): string {
   return OBLAST_TRANSIT_NAME_RU[oblast]?.short ?? oblast;
+}
+
+export function formatOblastDisplayRu(oblast: string): string {
+  return OBLAST_TRANSIT_NAME_RU[oblast]?.nom ?? oblast;
 }
 
 export function computeCompassDirectionRu(bearingDeg: number): string {
@@ -890,13 +1326,19 @@ function formatThreatLabelWithCount(
   munitionId: MunitionId | undefined,
   count: number,
   isShahed: boolean,
+  forceOnePrefix = false,
 ): string {
   const mSpec = munitionId ? MUNITION_BY_ID[munitionId] : null;
   if (count <= 1) {
     if (isShahed) {
-      return munitionId === 'shahed-238' ? 'реактивный «Шахед»' : '«Шахед»';
+      const prefix = forceOnePrefix ? '1х ' : '';
+      return munitionId === 'shahed-238'
+        ? `${prefix}реактивный «Шахед»`
+        : `${prefix}«Шахед»`;
     }
-    return mSpec?.name ?? 'Воздушная цель';
+    return forceOnePrefix
+      ? `1х ${mSpec?.shortName ?? mSpec?.name ?? 'Цель'}`
+      : (mSpec?.name ?? 'Воздушная цель');
   }
   if (isShahed) {
     const word = count <= 4 ? '«Шахеда»' : '«Шахедов»';
@@ -906,6 +1348,85 @@ function formatThreatLabelWithCount(
     return `${count}х ${mSpec.shortName}`;
   }
   return `${count}х целей`;
+}
+
+function formatGroupedTargetLine(
+  g: TelegramTargetGroup,
+  isRu: boolean,
+  includeNearCity: boolean,
+  isNational = false,
+): string {
+  const count = Math.max(1, g.count);
+  const isGroup = count > 1;
+  const flyVerb = isGroup ? 'летят' : 'летит';
+  const dirLabel =
+    !isNational && g.bearingDeg !== undefined
+      ? computeCompassDirectionRu(g.bearingDeg)
+      : null;
+  const transitAcc =
+    !isNational && g.transitOblast
+      ? formatOblastTransitAccusative(g.transitOblast)
+      : null;
+
+  const fromCity = includeNearCity && g.nearCity ? g.nearCity : undefined;
+  const toCity =
+    g.targetCity && g.targetCity !== fromCity ? g.targetCity : undefined;
+
+  if (g.carrierAircraftId) {
+    const carrier = RUSSIAN_AIRCRAFT_BY_ID[g.carrierAircraftId];
+    const mSpec = g.munitionId ? MUNITION_BY_ID[g.munitionId] : null;
+    const label = `${count}х ${carrier.shortName}${mSpec ? ` (${mSpec.shortName})` : ''}`;
+    const dest =
+      fromCity && toCity
+        ? `${flyVerb} с ${fromCity} → ${toCity}`
+        : toCity
+          ? `${flyVerb} → ${toCity}`
+          : fromCity
+            ? `в районе ${fromCity}`
+            : transitAcc
+              ? `транзит в ${transitAcc}`
+              : dirLabel
+                ? `курс на ${dirLabel}`
+                : 'в воздухе';
+    return `${label} ${dest}`;
+  }
+
+  const isShahed =
+    g.munitionId === 'shahed-136' || g.munitionId === 'shahed-238';
+  const threatLabel = formatThreatLabelWithCount(g.munitionId, count, isShahed, true);
+
+  let routeText = '';
+  if (fromCity && toCity) {
+    routeText = `${flyVerb} с ${fromCity} → ${toCity}`;
+  } else if (toCity) {
+    routeText = `${flyVerb} → ${toCity}`;
+  } else if (fromCity) {
+    routeText = `в районе ${fromCity}`;
+  } else if (transitAcc) {
+    routeText = `транзит в ${transitAcc}`;
+  } else if (dirLabel) {
+    routeText = `курс на ${dirLabel}`;
+  } else {
+    routeText = isRu ? 'в регионе' : 'в области';
+  }
+
+  const extraParts: string[] = [];
+  if (transitAcc && (fromCity || toCity)) {
+    extraParts.push(`транзит в ${transitAcc}`);
+  }
+  if (!toCity && !transitAcc && dirLabel && fromCity) {
+    extraParts.push(`курс на ${dirLabel}`);
+  }
+
+  const altNote =
+    g.altitudeMode === 'ultra-low'
+      ? ' (сверхнизко, вне РЛС)'
+      : g.altitudeMode === 'low'
+        ? ' (низко)'
+        : '';
+
+  const extraSuffix = extraParts.length > 0 ? `, ${extraParts.join(', ')}` : '';
+  return `${threatLabel} ${routeText}${extraSuffix}${altNote}`;
 }
 
 export function buildTelegramMessageText(params: {
@@ -927,12 +1448,53 @@ export function buildTelegramMessageText(params: {
   alertRaionNames?: string[];
   bearingDeg?: number;
   raionName?: string;
+  groups?: TelegramTargetGroup[];
+  countrySummary?: TelegramCountryOblastSummary[];
 }): string {
   const isRu = params.country === 'RU';
   const count = Math.max(1, params.count ?? 1);
   const isGroup = count > 1;
   const pvoWord = isRu ? 'ПВО' : 'ППО';
   const enemyTag = isRu ? 'ВСУ' : 'РФ';
+
+  if (params.eventKind === 'country_summary') {
+    const summary = params.countrySummary ?? [];
+    if (summary.length === 0) {
+      return isRu
+        ? '🟢 По России небо чистое — активные воздушные цели не фиксируются.'
+        : '🟢 По Украине небо чистое — активные воздушные цели не фиксируются.';
+    }
+    const header = isRu
+      ? '🛰 Общая сводка ПВО по России (все цели):'
+      : '📡 Общая сводка по Украине (все воздушные цели):';
+    const blocks: string[] = [header];
+    for (const ob of summary) {
+      const obName = formatOblastDisplayRu(ob.oblast);
+      if (ob.groups.length === 1) {
+        blocks.push(`📍 ${obName}: ${formatGroupedTargetLine(ob.groups[0], isRu, true, true)}`);
+      } else if (ob.groups.length > 1) {
+        blocks.push(`📍 ${obName}:`);
+        for (const g of ob.groups) {
+          blocks.push(`  • ${formatGroupedTargetLine(g, isRu, true, true)}`);
+        }
+      }
+    }
+    return blocks.join('\n');
+  }
+
+  if (
+    params.groups &&
+    params.groups.length > 1 &&
+    (params.eventKind === 'entered' ||
+      params.eventKind === 'tracking' ||
+      params.eventKind === 'redirect')
+  ) {
+    const header = isRu ? '📡 Цели в регионе по направлениям:' : '📡 Цели в области по направлениям:';
+    const lines = params.groups.map(
+      (g) => `• ${formatGroupedTargetLine(g, isRu, true, false)}`,
+    );
+    return `${header}\n${lines.join('\n')}`;
+  }
 
   if (params.eventKind === 'alert_off') {
     return isRu
@@ -1071,33 +1633,35 @@ export function buildTelegramMessageText(params: {
   }
 
   const threatLabel = formatThreatLabelWithCount(params.munitionId, count, isShahed);
-
-  const locPart = params.nearCity
-    ? `возле ${params.nearCity}`
-    : params.raionName
-      ? isRu
-        ? `над ${params.raionName}`
-        : `через ${params.raionName}`
-      : isRu
-        ? 'в регионе'
-        : 'в области';
-
   const flyVerb = isGroup ? 'летят' : 'летит';
-  const courseParts: string[] = [];
-  if (transitAcc) {
-    courseParts.push(`транзит в ${transitAcc}`);
-  }
-  if (params.targetCity) {
-    courseParts.push(`${flyVerb} на ${params.targetCity}`);
-  } else if (!transitAcc) {
-    courseParts.push(dirLabel ? `курс на ${dirLabel}` : isRu ? 'движение в регионе' : 'движение в области');
-  }
-  const courseSuffix = courseParts.join(', ');
+  const fromCity = params.nearCity;
+  const toCity =
+    params.targetCity && params.targetCity !== fromCity ? params.targetCity : undefined;
 
-  const nearMatchesTarget = Boolean(
-    params.targetCity && params.nearCity && params.nearCity === params.targetCity,
-  );
-  const approachLocPart = nearMatchesTarget ? 'уже на подлёте' : locPart;
+  const arrowRoute =
+    fromCity && toCity
+      ? `${flyVerb} с ${fromCity} → ${toCity}`
+      : toCity
+        ? `${flyVerb} → ${toCity}`
+        : fromCity
+          ? `в районе ${fromCity}`
+          : params.raionName
+            ? isRu
+              ? `над ${params.raionName}`
+              : `через ${params.raionName}`
+            : isRu
+              ? 'в регионе'
+              : 'в области';
+
+  const extraSuffixParts: string[] = [];
+  if (transitAcc) {
+    extraSuffixParts.push(`транзит в ${transitAcc}`);
+  }
+  if (!toCity && !transitAcc && dirLabel) {
+    extraSuffixParts.push(`курс на ${dirLabel}`);
+  }
+  const extraSuffix =
+    extraSuffixParts.length > 0 ? `, ${extraSuffixParts.join(', ')}` : '';
 
   if (params.eventKind === 'climbed') {
     const radarStatus =
@@ -1108,60 +1672,44 @@ export function buildTelegramMessageText(params: {
         : isGroup
           ? `набрали высоту и уже фиксируются радарами ${pvoWord}`
           : `набрала высоту и уже фиксируется радарами ${pvoWord}`;
-    return `📡 ${threatLabel} ${approachLocPart} ${radarStatus} — ${courseSuffix}!`;
+    return `📡 ${threatLabel} ${radarStatus} — ${arrowRoute}${extraSuffix}!`;
   }
 
   if (params.eventKind === 'dropped_radar_lost') {
-    return `🔇 ${threatLabel} ${approachLocPart} ${isGroup ? 'снизились' : 'снизилась'} ОЧЕНЬ НИЗКО и ${isGroup ? 'пропали' : 'пропала'} с радаров ${pvoWord}! ${
-      params.targetCity
-        ? `${isGroup ? 'Летят' : 'Летит'} на ${params.targetCity}.`
-        : transitAcc
-          ? `Транзит в ${transitAcc}.`
-          : dirLabel
-            ? `Курс на ${dirLabel}.`
-            : ''
-    }`.trim();
+    return `🔇 ${threatLabel} ${isGroup ? 'снизились' : 'снизилась'} ОЧЕНЬ НИЗКО и ${isGroup ? 'пропали' : 'пропала'} с радаров ${pvoWord} — ${arrowRoute}${extraSuffix}.`;
   }
 
   if (params.eventKind === 'dropped') {
-    return `📉 ${threatLabel} ${approachLocPart} ${isGroup ? 'снизились' : 'снизилась'} до малой высоты (в зоне РЛС) — ${courseSuffix}.`;
+    return `📉 ${threatLabel} ${isGroup ? 'снизились' : 'снизилась'} до малой высоты (в зоне РЛС) — ${arrowRoute}${extraSuffix}.`;
   }
 
   if (params.eventKind === 'redirect') {
-    return `↪️ ${threatLabel} ${approachLocPart} ${isGroup ? 'сменили направление' : 'сменил направление'} (${
-      params.targetCity
-        ? `${flyVerb} на ${params.targetCity}`
-        : transitAcc
-          ? `транзит в ${transitAcc}`
-          : dirLabel
-            ? `на ${dirLabel}`
-            : 'новый курс'
-    })!`;
+    return `↪️ ${threatLabel} ${isGroup ? 'сменили направление' : 'сменил направление'}: ${arrowRoute}${extraSuffix}!`;
   }
 
   if (params.altitudeMode === 'ultra-low') {
     return isShahed
-      ? `🛵 ${threatLabel} ${isGroup ? 'замечены' : 'замечен'} ${approachLocPart}, ${courseSuffix}. ${isGroup ? 'Идут' : 'Идёт'} ОЧЕНЬ НИЗКО — радары не фиксируют!`
-      : `⚠️ ${threatLabel} ${approachLocPart} — ${courseSuffix}. Сверхнизкая высота (вне РЛС)!`;
+      ? `🛵 ${threatLabel} ${arrowRoute}${extraSuffix}. ${isGroup ? 'Идут' : 'Идёт'} ОЧЕНЬ НИЗКО — радары не фиксируют!`
+      : `⚠️ ${threatLabel} ${arrowRoute}${extraSuffix}. Сверхнизкая высота (вне РЛС)!`;
   }
 
   if (params.altitudeMode === 'low') {
     return isShahed
-      ? `🛵 ${threatLabel} ${approachLocPart}, ${courseSuffix} (${isGroup ? 'идут' : 'идёт'} низко).`
-      : `⚠️ ${threatLabel} ${approachLocPart} — ${courseSuffix} (низкая высота).`;
+      ? `🛵 ${threatLabel} ${arrowRoute}${extraSuffix} (${isGroup ? 'идут' : 'идёт'} низко).`
+      : `⚠️ ${threatLabel} ${arrowRoute}${extraSuffix} (низкая высота).`;
   }
 
   if (mSpec?.profile === 'ballistic') {
-    return `🔴 БЫСТРАЯ ЦЕЛЬ! ${threatLabel} ${approachLocPart} — ${courseSuffix}! Немедленно в укрытия!`;
+    return `🔴 БЫСТРАЯ ЦЕЛЬ! ${threatLabel} ${arrowRoute}${extraSuffix}! Немедленно в укрытия!`;
   }
 
   if (params.eventKind === 'tracking') {
     return isShahed
-      ? `🛵 Пролёт ${threatLabel} ${approachLocPart} — ${courseSuffix}.`
-      : `🚀 ${threatLabel} ${approachLocPart} — ${courseSuffix}.`;
+      ? `🛵 ${threatLabel} ${arrowRoute}${extraSuffix}.`
+      : `🚀 ${threatLabel} ${arrowRoute}${extraSuffix}.`;
   }
 
   return isShahed
-    ? `⚠️ ${isGroup ? 'Зафиксированы' : 'Зафиксирован'} ${threatLabel} ${approachLocPart}, ${courseSuffix}.`
-    : `🚀 ${isGroup ? 'Зафиксированы' : 'Зафиксирован'} ${threatLabel} ${approachLocPart}, ${courseSuffix}.`;
+    ? `⚠️ ${threatLabel} ${arrowRoute}${extraSuffix}.`
+    : `🚀 ${threatLabel} ${arrowRoute}${extraSuffix}.`;
 }

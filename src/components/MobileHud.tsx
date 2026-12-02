@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowLeft,
   ArrowUpCircle,
@@ -55,6 +55,7 @@ import type {
   SelectedFlightInfo,
   TacticalEventPayload,
 } from './TacticalMap';
+import { computePowerGridState } from '../utils/powerGrid';
 import {
   ALL_AIRCRAFT,
   RUSSIAN_AIRBASE_PRESETS,
@@ -192,6 +193,8 @@ interface MobileHudProps {
   onClearRouteWaypoints: () => void;
   effectiveRouteLaunchCount: number;
   onChangeRouteLaunchCount: (next: number) => void;
+  routeRadiusKm: number;
+  onChangeRouteRadiusKm: (next: number) => void;
   routeAltitudeMode: AltitudeMode;
   onChangeRouteAltitudeMode: (mode: AltitudeMode) => void;
   onLaunchRoute: () => void;
@@ -284,7 +287,7 @@ function findLastPost(posts: TelegramPost[], oblast: string): TelegramPost | und
   return undefined;
 }
 
-export function MobileHud(props: MobileHudProps) {
+export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
   const {
     lang,
     onChangeLang,
@@ -362,6 +365,8 @@ export function MobileHud(props: MobileHudProps) {
     onClearRouteWaypoints,
     effectiveRouteLaunchCount,
     onChangeRouteLaunchCount,
+    routeRadiusKm,
+    onChangeRouteRadiusKm,
     routeAltitudeMode,
     onChangeRouteAltitudeMode,
     onLaunchRoute,
@@ -433,6 +438,7 @@ export function MobileHud(props: MobileHudProps) {
 
   const t = getUiText(lang);
   const mapStyleOptions = getMapStyleOptions(lang);
+  const powerGrid = useMemo(() => computePowerGridState(buildings), [buildings]);
 
   useEffect(() => {
     setCatalogTab(gameMode === 'ai' ? 'infra' : 'strike');
@@ -489,6 +495,9 @@ export function MobileHud(props: MobileHudProps) {
       ch.handle.toLowerCase().includes(q)
     );
   }).sort((a, b) => {
+    const na = a.isNational ? 1 : 0;
+    const nb = b.isNational ? 1 : 0;
+    if (na !== nb) return nb - na;
     const ua = telegramUnreadByOblast[a.oblast] ?? 0;
     const ub = telegramUnreadByOblast[b.oblast] ?? 0;
     if (ua !== ub) return ub - ua;
@@ -680,7 +689,7 @@ export function MobileHud(props: MobileHudProps) {
   return (
     <>
       {/* 1. Compact Mobile Top Bar (44px) */}
-      <header className="fixed top-0 left-0 right-0 z-30 flex h-11 items-center justify-between gap-1.5 border-b border-slate-800 bg-[#0A111C]/96 px-2 backdrop-blur-md">
+      <header className="fixed top-0 left-0 right-0 z-30 flex h-11 items-center justify-between gap-1.5 border-b border-slate-800 bg-[#0A111C]/98 px-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
@@ -768,17 +777,17 @@ export function MobileHud(props: MobileHudProps) {
             setLayersPopoverOpen((v) => !v);
           }}
           aria-label={mt.layersAndTime}
-          className={`flex h-11 w-11 items-center justify-center rounded-xl border backdrop-blur-md transition-colors cursor-pointer ${
+          className={`flex h-11 w-11 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
             layersPopoverOpen
               ? 'border-sky-400 bg-sky-500/25 text-sky-100'
-              : 'border-slate-700/90 bg-[#0A111C]/92 text-slate-200'
+              : 'border-slate-700/90 bg-[#0A111C]/96 text-slate-200'
           }`}
         >
           <Layers className="h-5 w-5" />
         </button>
 
         {layersPopoverOpen && (
-          <div className="w-64 rounded-2xl border border-slate-700 bg-[#0A111C]/96 p-3 space-y-2.5 shadow-2xl backdrop-blur-md">
+          <div className="w-64 rounded-2xl border border-slate-700 bg-[#0A111C]/98 p-3 space-y-2.5 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <span className="text-xs font-semibold text-slate-100">{mt.layersAndTime}</span>
               <span className="font-mono-tabular text-[11px] text-sky-300">
@@ -868,7 +877,7 @@ export function MobileHud(props: MobileHudProps) {
 
       {/* 4. Mobile Thumb-Zone Contextual Action Deck (docked right above the 56px bottom nav) */}
       {hasContextualDeck && (
-        <div className="fixed bottom-14 left-0 right-0 z-25 border-t border-slate-700/90 bg-[#0A111C]/96 px-3 py-2.5 backdrop-blur-md shadow-2xl">
+        <div className="fixed bottom-14 left-0 right-0 z-25 border-t border-slate-700/90 bg-[#0A111C]/98 px-3 py-2.5 shadow-2xl">
           {pendingPlacement ? (
             <div className="flex items-center justify-between gap-2.5">
               <div className="min-w-0 flex-1 text-xs leading-snug text-slate-200">
@@ -1185,9 +1194,64 @@ export function MobileHud(props: MobileHudProps) {
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeRouteLaunchCount(selectedLauncher.ammo)}
+                        className={`h-8 rounded-lg border px-2 text-[11px] font-semibold cursor-pointer ${
+                          effectiveRouteLaunchCount === selectedLauncher.ammo
+                            ? 'border-amber-400/70 bg-amber-500/25 text-amber-200'
+                            : 'border-slate-700 bg-[#0E1726] text-slate-300'
+                        }`}
+                      >
+                        {t.filterAll}
+                      </button>
                     </div>
                   )}
                 </div>
+
+                {selectedLauncher.ammo > 1 && effectiveRouteLaunchCount > 1 && (() => {
+                  const steps = [0, 5, 10, 15, 25, 40, 60, 80, 100, 120];
+                  const prevStep = [...steps].reverse().find((s) => s < routeRadiusKm) ?? 0;
+                  const nextStep = steps.find((s) => s > routeRadiusKm) ?? steps[steps.length - 1];
+                  return (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#080D16] px-2.5 py-1.5">
+                      <span className="text-[11px] font-medium text-slate-300">
+                        {lang === 'uk' ? 'Радіус кола цілей' : lang === 'en' ? 'Target circle radius' : 'Круг разброса целей'}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={routeRadiusKm <= 0}
+                          onClick={() => onChangeRouteRadiusKm(prevStep)}
+                          aria-label="-"
+                          className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-[#0E1726] disabled:opacity-35 text-slate-200 cursor-pointer"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <span
+                          className={`font-mono-tabular text-xs font-bold min-w-14 text-center ${
+                            routeRadiusKm > 0 ? 'text-amber-300' : 'text-slate-400'
+                          }`}
+                        >
+                          {routeRadiusKm > 0
+                            ? `${routeRadiusKm} ${t.kmShort}`
+                            : lang === 'en'
+                              ? 'Point'
+                              : 'Точка'}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={routeRadiusKm >= steps[steps.length - 1]}
+                          onClick={() => onChangeRouteRadiusKm(nextStep)}
+                          aria-label="+"
+                          className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-[#0E1726] disabled:opacity-35 text-slate-200 cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {selectedSpec.canFlyLow && (
                   <div className="grid grid-cols-3 gap-1.5">
@@ -1240,6 +1304,7 @@ export function MobileHud(props: MobileHudProps) {
                       onSetIsPlottingRoute(false);
                       onClearRouteWaypoints();
                       onChangeRouteLaunchCount(1);
+                      onChangeRouteRadiusKm(0);
                     }}
                     className="min-h-[44px] rounded-xl border border-slate-700 bg-[#0E1726] text-xs font-semibold text-slate-300 cursor-pointer"
                   >
@@ -1266,6 +1331,94 @@ export function MobileHud(props: MobileHudProps) {
                           : mt.tapMapTarget}
                   </span>
                 </div>
+
+                {selectedLauncher.ammo > 1 && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#080D16] px-2.5 py-1.5">
+                    <span className="text-[11px] font-medium text-slate-300">
+                      {lang === 'uk' ? 'Кількість цілей' : lang === 'en' ? 'Targets count' : 'Количество целей'}
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={effectiveRouteLaunchCount <= 1}
+                        onClick={() => onChangeRouteLaunchCount(Math.max(1, effectiveRouteLaunchCount - 1))}
+                        aria-label="-"
+                        className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-[#0E1726] disabled:opacity-35 text-slate-200 cursor-pointer"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="font-mono-tabular text-xs font-bold text-amber-300 min-w-9 text-center">
+                        {effectiveRouteLaunchCount}/{selectedLauncher.ammo}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={effectiveRouteLaunchCount >= selectedLauncher.ammo}
+                        onClick={() =>
+                          onChangeRouteLaunchCount(Math.min(selectedLauncher.ammo, effectiveRouteLaunchCount + 1))
+                        }
+                        aria-label="+"
+                        className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-[#0E1726] disabled:opacity-35 text-slate-200 cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeRouteLaunchCount(selectedLauncher.ammo)}
+                        className={`h-7 rounded-md border px-2 text-[11px] font-semibold cursor-pointer ${
+                          effectiveRouteLaunchCount === selectedLauncher.ammo
+                            ? 'border-amber-400/70 bg-amber-500/25 text-amber-200'
+                            : 'border-slate-700 bg-[#0E1726] text-slate-300'
+                        }`}
+                      >
+                        {t.filterAll}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {selectedLauncher.ammo > 1 && effectiveRouteLaunchCount > 1 && (() => {
+                  const steps = [0, 5, 10, 15, 25, 40, 60, 80, 100, 120];
+                  const prevStep = [...steps].reverse().find((s) => s < routeRadiusKm) ?? 0;
+                  const nextStep = steps.find((s) => s > routeRadiusKm) ?? steps[steps.length - 1];
+                  return (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#080D16] px-2.5 py-1.5">
+                      <span className="text-[11px] font-medium text-slate-300">
+                        {lang === 'uk' ? 'Радіус кола цілей' : lang === 'en' ? 'Target circle radius' : 'Круг разброса целей'}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={routeRadiusKm <= 0}
+                          onClick={() => onChangeRouteRadiusKm(prevStep)}
+                          aria-label="-"
+                          className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-[#0E1726] disabled:opacity-35 text-slate-200 cursor-pointer"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <span
+                          className={`font-mono-tabular text-xs font-bold min-w-14 text-center ${
+                            routeRadiusKm > 0 ? 'text-amber-300' : 'text-slate-400'
+                          }`}
+                        >
+                          {routeRadiusKm > 0
+                            ? `${routeRadiusKm} ${t.kmShort}`
+                            : lang === 'en'
+                              ? 'Point'
+                              : 'Точка'}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={routeRadiusKm >= steps[steps.length - 1]}
+                          onClick={() => onChangeRouteRadiusKm(nextStep)}
+                          aria-label="+"
+                          className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-[#0E1726] disabled:opacity-35 text-slate-200 cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {selectedSpec.canFlyLow && selectedLauncher.ammo > 0 && (
                   <div className="grid grid-cols-3 gap-1.5">
@@ -1309,7 +1462,6 @@ export function MobileHud(props: MobileHudProps) {
                         onResetSu57DropPoint();
                         onSetIsPlottingRoute(true);
                         onClearRouteWaypoints();
-                        onChangeRouteLaunchCount(1);
                       }}
                       className="flex-1 min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/60 bg-amber-500/15 text-xs font-semibold text-amber-200 cursor-pointer"
                     >
@@ -1449,7 +1601,7 @@ export function MobileHud(props: MobileHudProps) {
       {activeSheet !== 'none' && (
         <div
           onClick={() => openSheet('none')}
-          className="fixed inset-0 top-11 bottom-14 z-35 flex flex-col justify-end bg-slate-950/60 backdrop-blur-[2px]"
+          className="fixed inset-0 top-11 bottom-14 z-35 flex flex-col justify-end bg-slate-950/75"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -2194,8 +2346,33 @@ export function MobileHud(props: MobileHudProps) {
                                         </span>
                                       </div>
                                       <span className={`font-mono-tabular text-[11px] whitespace-nowrap shrink-0 ${isDead ? 'text-rose-400/90' : 'text-slate-400'}`}>
-                                        {Math.max(0, Math.ceil(b.hp))}/{b.maxHp} HP · +${isDead ? 0 : lvlStats.incomePerSec}
-                                        {t.perSecShort}
+                                        {(() => {
+                                          const pRatio = isDead ? 0 : (powerGrid.buildingPowerById[b.id] ?? 1);
+                                          const pStatus = powerGrid.buildingStatusById[b.id];
+                                          const effIncome = isDead
+                                            ? 0
+                                            : Math.round(lvlStats.incomePerSec * pRatio * 10) / 10;
+                                          const pPct = Math.round(pRatio * 100);
+                                          return (
+                                            <>
+                                              {Math.max(0, Math.ceil(b.hp))}/{b.maxHp} HP · +${effIncome}
+                                              {t.perSecShort}
+                                              {!isDead && (
+                                                <span
+                                                  className={`ml-1.5 ${
+                                                    pStatus === 'blackout' || pPct <= 1
+                                                      ? 'text-red-400 font-semibold'
+                                                      : pPct < 88
+                                                        ? 'text-amber-300'
+                                                        : 'text-sky-300'
+                                                  }`}
+                                                >
+                                                  {pStatus === 'blackout' ? '⚡БЛЭКАУТ' : `⚡${pPct}%`}
+                                                </span>
+                                              )}
+                                            </>
+                                          );
+                                        })()}
                                       </span>
                                     </button>
                                     {!isDead && (
@@ -2512,10 +2689,33 @@ export function MobileHud(props: MobileHudProps) {
                                         </span>
                                       </div>
                                       <div className={`text-[11px] font-mono-tabular truncate ${isDead ? 'text-rose-400/90' : 'text-slate-400'}`}>
-                                        {Math.max(0, Math.ceil(b.hp))}/{b.maxHp} HP
-                                        {gameMode === 'ai'
-                                          ? ` · +$${isDead ? 0 : lvlStats.incomePerSec}${t.perSecShort}`
-                                          : ''}
+                                        {(() => {
+                                          const pRatio = isDead ? 0 : (powerGrid.buildingPowerById[b.id] ?? 1);
+                                          const pStatus = powerGrid.buildingStatusById[b.id];
+                                          const effIncome = isDead
+                                            ? 0
+                                            : Math.round(lvlStats.incomePerSec * pRatio * 10) / 10;
+                                          const pPct = Math.round(pRatio * 100);
+                                          return (
+                                            <>
+                                              {Math.max(0, Math.ceil(b.hp))}/{b.maxHp} HP
+                                              {gameMode === 'ai' ? ` · +$${effIncome}${t.perSecShort}` : ''}
+                                              {!isDead && (
+                                                <span
+                                                  className={`ml-1.5 ${
+                                                    pStatus === 'blackout' || pPct <= 1
+                                                      ? 'text-red-400 font-semibold'
+                                                      : pPct < 88
+                                                        ? 'text-amber-300'
+                                                        : 'text-sky-300'
+                                                  }`}
+                                                >
+                                                  {pStatus === 'blackout' ? '⚡БЛЭКАУТ' : `⚡${pPct}%`}
+                                                </span>
+                                              )}
+                                            </>
+                                          );
+                                        })()}
                                       </div>
                                     </div>
                                   </button>
@@ -2919,7 +3119,21 @@ export function MobileHud(props: MobileHudProps) {
                                 {post.text}
                               </div>
                               <div className="flex items-center justify-between gap-2 pt-0.5 text-[10.5px] text-slate-400">
-                                {post.eventKind === 'alert_off' ? (
+                                {post.eventKind === 'country_summary' ? (
+                                  post.countrySummary && post.countrySummary.length === 0 ? (
+                                    <span className="truncate font-semibold text-emerald-300">
+                                      Отбой тревоги
+                                    </span>
+                                  ) : (
+                                    <span className="truncate font-semibold text-sky-300">
+                                      Сводка по стране · {post.count ?? 0} цел.
+                                    </span>
+                                  )
+                                ) : post.groups && post.groups.length > 1 ? (
+                                  <span className="truncate font-semibold text-amber-300">
+                                    По направлениям · {post.count ?? post.groups.reduce((s, g) => s + g.count, 0)} цел.
+                                  </span>
+                                ) : post.eventKind === 'alert_off' ? (
                                   <span className="truncate font-semibold text-emerald-300">
                                     Отбой тревоги
                                   </span>
@@ -3119,7 +3333,9 @@ export function MobileHud(props: MobileHudProps) {
                               </div>
                               <div className="flex items-center justify-between gap-2 mt-0.5">
                                 <span className="truncate text-[11px] text-slate-300">
-                                  {lastPost ? lastPost.text : `${ch.oblast} · тихо`}
+                                  {lastPost
+                                    ? lastPost.text.replace(/\n+/g, ' · ')
+                                    : `${ch.isNational ? ch.shortTitle : ch.oblast} · тихо`}
                                 </span>
                                 {unread > 0 && (
                                   <span className="flex h-5 min-w-5 items-center justify-center rounded-md bg-[#2AABEE] px-1.5 font-mono-tabular text-[10px] font-bold text-slate-950 shrink-0">
@@ -3444,7 +3660,7 @@ export function MobileHud(props: MobileHudProps) {
       {/* 6. Fixed Bottom Tab Bar (56px, thumb-zone anchor) */}
       <nav
         aria-label="Mobile Navigation"
-        className="fixed bottom-0 left-0 right-0 z-30 grid h-14 grid-cols-4 border-t border-slate-800 bg-[#0A111C]/96 backdrop-blur-md"
+        className="fixed bottom-0 left-0 right-0 z-30 grid h-14 grid-cols-4 border-t border-slate-800 bg-[#0A111C]/98"
       >
         <button
           type="button"
@@ -3590,4 +3806,4 @@ export function MobileHud(props: MobileHudProps) {
       )}
     </>
   );
-}
+});

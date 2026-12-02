@@ -57,7 +57,11 @@ export type BuildingId =
   | 'metallurgy'
   | 'railway-hub'
   | 'command-center'
-  | 'bridge';
+  | 'bridge'
+  | 'fire-station'
+  | 'substation'
+  | 'hub-substation'
+  | 'dtek';
 
 export type FlightProfile = 'prop-drone' | 'jet-drone' | 'cruise' | 'ballistic' | 'airstrike' | 'kab';
 
@@ -91,6 +95,11 @@ export interface MunitionSpec {
 export const MAX_DAILY_BUILDINGS = 6;
 export const UA_AIRFIELD_AI_COST = 650;
 export const RU_AIRFIELD_AI_COST = 700;
+export const FIRE_STATION_RANGE_KM = 9;
+export const POWER_PLANT_FEED_KM = 135;
+export const HUB_SUBSTATION_FEED_KM = 115;
+export const SUBSTATION_SUPPLY_KM = 32;
+export const DTEK_RANGE_KM = 28;
 
 export interface AirDefenseSpec {
   id: AirDefenseId;
@@ -960,16 +969,16 @@ export const BUILDINGS: BuildingSpec[] = [
   },
   {
     id: 'power-plant',
-    name: 'ТЭС / Подстанция',
+    name: 'ТЭС (Электростанция)',
     shortName: 'ТЭС',
-    category: 'Энергетика',
+    category: 'Генерация энергии',
     maxHp: 170,
     cost: 440,
     incomePerSec: 4,
     secondaryBlastPower: 0.85,
     secondaryBlastRadiusKm: 12,
     accentColor: '#FACC15',
-    summary: 'Энергоблок и трансформаторное поле высокого напряжения',
+    summary: 'Питает только узлы 750 кВ и ПС 330 кВ; при повреждении или перегрузке падает свет и доход объектов',
   },
   {
     id: 'ammo-depot',
@@ -1061,6 +1070,58 @@ export const BUILDINGS: BuildingSpec[] = [
     secondaryBlastRadiusKm: 6,
     accentColor: '#2DD4BF',
     summary: 'Опорный речной переход, связывающий транспортные коридоры',
+  },
+  {
+    id: 'fire-station',
+    name: 'Пожарная часть',
+    shortName: 'Пож. часть',
+    category: 'Служба спасения',
+    maxHp: 180,
+    cost: 390,
+    incomePerSec: 2,
+    secondaryBlastPower: 0.25,
+    secondaryBlastRadiusKm: 5,
+    accentColor: '#EF4444',
+    summary: 'Высылает пожарные машины (до 9 км), тушит огонь водой на ближайших объектах',
+  },
+  {
+    id: 'substation',
+    name: 'Подстанция 330 кВ',
+    shortName: 'ПС 330 кВ',
+    category: 'Электросеть · 330 кВ',
+    maxHp: 150,
+    cost: 340,
+    incomePerSec: 2,
+    secondaryBlastPower: 0.65,
+    secondaryBlastRadiusKm: 8,
+    accentColor: '#38BDF8',
+    summary: 'Получает питание от ТЭС или узла 750 кВ и раздаёт свет объектам (32 км)',
+  },
+  {
+    id: 'hub-substation',
+    name: 'Узловая ПС 750 кВ',
+    shortName: 'Узловая 750',
+    category: 'Магистраль · 750 кВ',
+    maxHp: 210,
+    cost: 620,
+    incomePerSec: 4,
+    secondaryBlastPower: 1.1,
+    secondaryBlastRadiusKm: 12,
+    accentColor: '#0EA5E9',
+    summary: 'Узловой энергохаб (до 115 км): питает ПС 330 кВ; при выбивании гасит свет в 2–4 областях',
+  },
+  {
+    id: 'dtek',
+    name: 'База ДТЭК (Ремонт)',
+    shortName: 'ДТЭК',
+    category: 'Энергоремонт',
+    maxHp: 140,
+    cost: 460,
+    incomePerSec: 0,
+    secondaryBlastPower: 0.35,
+    secondaryBlastRadiusKm: 5,
+    accentColor: '#FACC15',
+    summary: 'Высылает ремонтные бригады ДТЭК (до 28 км): восстанавливает ТЭС, узлы 750 и ПС 330 кВ (в игровых часах/днях)',
   },
 ];
 

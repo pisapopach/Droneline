@@ -59,6 +59,11 @@ export function formatSimClock(simTimeMinutes: number, lang: AppLang = 'ru'): st
   return `${dd} ${mon} ${yyyy} · ${hh}:${mm} (${dayAbbr}${dayNum})`;
 }
 
+export function getSimClockHours(simTimeMinutes: number): number {
+  const totalMins = Math.max(0, simTimeMinutes);
+  return ((480 + totalMins) % 1440) / 60;
+}
+
 export function formatSimTimeShort(simTimeMinutes: number): string {
   const totalMins = Math.max(0, Math.floor(simTimeMinutes));
   const d = new Date(SIM_BASE_UTC_MS + totalMins * 60_000);
@@ -95,6 +100,21 @@ export interface UiText {
   appName: string;
   tagline: string;
   playBtn: string;
+  playSub: string;
+  leadersTitle: string;
+  leadersSub: string;
+  telegramChannelTitle: string;
+  telegramChannelSub: string;
+  nicknameLabel: string;
+  nicknamePlaceholder: string;
+  randomNickBtn: string;
+  saveNickBtn: string;
+  yourPlaytimeLabel: string;
+  playerCol: string;
+  playtimeCol: string;
+  youBadge: string;
+  leadersEmpty: string;
+  leadersHint: string;
   featurePvo: string;
   featureAir: string;
   featureManual: string;
@@ -386,6 +406,21 @@ const UI_TEXT: Record<AppLang, UiText> = {
     appName: 'Оперативный штаб ПВО',
     tagline: 'Тактический симулятор противовоздушной обороны, пусков БПЛА, крылатых и баллистических ракет',
     playBtn: 'Играть',
+    playSub: 'Против ИИ или в песочнице',
+    leadersTitle: 'Лидеры',
+    leadersSub: 'Рекорды и время в игре',
+    telegramChannelTitle: 'Наш Telegram-канал',
+    telegramChannelSub: 'Новости и обновления',
+    nicknameLabel: 'Ваш никнейм',
+    nicknamePlaceholder: 'Введите любой или рандомный ник...',
+    randomNickBtn: 'Рандомный ник',
+    saveNickBtn: 'Сохранить',
+    yourPlaytimeLabel: 'Время в игре',
+    playerCol: 'Игрок',
+    playtimeCol: 'Время в игре',
+    youBadge: 'Вы',
+    leadersEmpty: 'Список пока пуст. Введите никнейм и запустите бой, чтобы время в игре записалось в таблицу.',
+    leadersHint: 'Время засчитывается автоматически во время игры в песочнице или против ИИ.',
     featurePvo: 'Системы ППО и РЛС',
     featureAir: 'Авиация и ракеты',
     featureManual: 'Ручное управление',
@@ -675,6 +710,21 @@ const UI_TEXT: Record<AppLang, UiText> = {
     appName: 'Оперативний штаб ППО',
     tagline: 'Тактичний симулятор протиповітряної оборони, пусків БПЛА, крилатих і балістичних ракет',
     playBtn: 'Грати',
+    playSub: 'Проти ШІ або в пісочниці',
+    leadersTitle: 'Лідери',
+    leadersSub: 'Рекорди та час у грі',
+    telegramChannelTitle: 'Наш Telegram-канал',
+    telegramChannelSub: 'Новини та оновлення',
+    nicknameLabel: 'Ваш нікнейм',
+    nicknamePlaceholder: 'Введіть будь-який або рандомний нік...',
+    randomNickBtn: 'Випадковий нік',
+    saveNickBtn: 'Зберегти',
+    yourPlaytimeLabel: 'Час у грі',
+    playerCol: 'Гравець',
+    playtimeCol: 'Час у грі',
+    youBadge: 'Ви',
+    leadersEmpty: 'Список поки порожній. Введіть нікнейм і запустіть бій, щоб час у грі записався в таблицю.',
+    leadersHint: 'Час зараховується автоматично під час гри в пісочниці або проти ШІ.',
     featurePvo: 'Системи ППО та РЛС',
     featureAir: 'Авіація та ракети',
     featureManual: 'Ручне керування',
@@ -964,6 +1014,21 @@ const UI_TEXT: Record<AppLang, UiText> = {
     appName: 'Air Defense HQ',
     tagline: 'Tactical air defense, UAV, cruise missile, and ballistic strike simulator',
     playBtn: 'Play',
+    playSub: 'Vs AI or in Sandbox',
+    leadersTitle: 'Leaders',
+    leadersSub: 'Records and time played',
+    telegramChannelTitle: 'Our Telegram Channel',
+    telegramChannelSub: 'News and updates',
+    nicknameLabel: 'Your Nickname',
+    nicknamePlaceholder: 'Enter any or random nickname...',
+    randomNickBtn: 'Random Nick',
+    saveNickBtn: 'Save',
+    yourPlaytimeLabel: 'Time Played',
+    playerCol: 'Player',
+    playtimeCol: 'Time Played',
+    youBadge: 'You',
+    leadersEmpty: 'No players recorded yet. Enter a nickname and play to log your time in game.',
+    leadersHint: 'Playtime is recorded automatically while playing Sandbox or Vs AI.',
     featurePvo: 'SAM & Radar Grid',
     featureAir: 'Aviation & Missiles',
     featureManual: 'Manual Control',
@@ -1475,8 +1540,8 @@ const BUILDING_TRANSLATIONS: Record<
     en: { name: 'Oil Depot / Refinery', shortName: 'Refinery', category: 'Fuel & Energy', summary: 'Fuel storage tanks — large secondary detonation' },
   },
   'power-plant': {
-    uk: { name: 'ТЕС / Підстанція', shortName: 'ТЕС', category: 'Енергетика', summary: 'Енергоблок і трансформаторне поле високої напруги' },
-    en: { name: 'Thermal Power Plant', shortName: 'Power Plant', category: 'Power Grid', summary: 'Generation unit and high-voltage transformer yard' },
+    uk: { name: 'ТЕС (Електростанція)', shortName: 'ТЕС', category: 'Генерація енергії', summary: 'Живить лише вузли 750 кВ і ПС 330 кВ; пошкодження чи перевантаження знижує світло і дохід' },
+    en: { name: 'Thermal Power Plant', shortName: 'Power Plant', category: 'Power Generation', summary: 'Feeds only 750 kV hubs & 330 kV substations; damage or overload drops power & income' },
   },
   'ammo-depot': {
     uk: { name: 'Склад БК / Арсенал', shortName: 'Склад БК', category: 'Логістика та арсенал', summary: 'Арсенал боєприпасів — потужна вторинна детонація' },
@@ -1505,6 +1570,22 @@ const BUILDING_TRANSLATIONS: Record<
   bridge: {
     uk: { name: 'Стратегічний міст', shortName: 'Міст', category: 'Переправа та логістика', summary: 'Опорний річковий перехід, що з’єднує транспортні коридори' },
     en: { name: 'Strategic Bridge', shortName: 'Bridge', category: 'Crossing', summary: 'Major river crossing linking transport corridors' },
+  },
+  'fire-station': {
+    uk: { name: 'Пожежна частина', shortName: 'Пож. частина', category: 'Служба порятунку', summary: 'Висилає пожежні машини (до 9 км), гасить вогонь водою на сусідніх об’єктах' },
+    en: { name: 'Fire Station', shortName: 'Fire Stn', category: 'Emergency Response', summary: 'Dispatches fire engines (up to 9 km) to extinguish nearby burning buildings' },
+  },
+  substation: {
+    uk: { name: 'Підстанція 330 кВ', shortName: 'ПС 330 кВ', category: 'Електромережа · 330 кВ', summary: 'Отримує живлення від ТЕС або вузлової ПС і подає світло об’єктам (32 км)' },
+    en: { name: '330 kV Substation', shortName: '330 kV Sub', category: 'Power Grid · 330 kV', summary: 'Receives power from TPPs or 750 kV hubs and feeds facilities (32 km)' },
+  },
+  'hub-substation': {
+    uk: { name: 'Вузлова ПС 750 кВ', shortName: 'Вузлова 750', category: 'Магістраль · 750 кВ', summary: 'Магістральний вузол (до 115 км): при знищенні зникає світло в 2–4 областях' },
+    en: { name: '750 kV Hub Substation', shortName: '750 kV Hub', category: 'Backbone · 750 kV', summary: 'Major grid hub (up to 115 km); destroying it plunges 2–4 oblasts into blackout' },
+  },
+  dtek: {
+    uk: { name: 'База ДТЕК (Ремонт)', shortName: 'ДТЕК', category: 'Енергоремонт', summary: 'Висилає ремонтні бригади ДТЕК (до 28 км): відновлює ТЕС, вузли 750 та ПС 330 кВ' },
+    en: { name: 'DTEK Repair Depot', shortName: 'DTEK', category: 'Grid Repair', summary: 'Dispatches DTEK crews (up to 28 km) to repair TPPs, 750 kV hubs, and substations' },
   },
 };
 

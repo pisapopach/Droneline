@@ -423,6 +423,28 @@ export const RUSSIAN_AIRBASE_PRESETS: RussianAirbasePreset[] = [
     availableAircraftIds: ['tu160', 'tu95', 'tu22m3', 'mig31bm-cap'],
     summary: 'Северная база Ту-160, Ту-95МС, Ту-22М3 и МиГ-31БМ',
   },
+  {
+    id: 'belbek',
+    faction: 'RU',
+    name: 'Бельбек (Севастополь)',
+    region: 'Крым',
+    lat: 44.692,
+    lng: 33.575,
+    defaultAircraftId: 'su35-cap',
+    availableAircraftIds: ['su35-cap', 'mig31bm-cap', 'orion', 'mi28nm', 'ka52-hunter'],
+    summary: 'Крымский аэродром Су-35С ПВО, МиГ-31БМ, БПЛА «Орион», Ми-28НМ и Ка-52',
+  },
+  {
+    id: 'dzhankoy',
+    faction: 'RU',
+    name: 'Джанкой',
+    region: 'Крым',
+    lat: 45.701,
+    lng: 34.419,
+    defaultAircraftId: 'mi28nm',
+    availableAircraftIds: ['mi28nm', 'orion', 'ka52-hunter', 'su35-cap'],
+    summary: 'Передовой аэродром в Крыму: Ми-28НМ, БПЛА «Орион», Ка-52 ПВО и Су-35С',
+  },
 ];
 
 export const UKRAINIAN_AIRBASE_PRESETS: RussianAirbasePreset[] = [

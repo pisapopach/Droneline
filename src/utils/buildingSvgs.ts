@@ -255,6 +255,84 @@ export const BUILDING_SVG_MARKUP: Record<BuildingId, string> = {
   <line x1="58.6" y1="14" x2="72" y2="28" stroke="#9DA7B2" stroke-width="0.75" />
   <rect x="6" y="27.5" width="68" height="4.2" fill="#4A525C" stroke="#181D24" stroke-width="0.7" />
 </svg>`,
+
+  'fire-station': `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 56">
+  <ellipse cx="40" cy="49" rx="31" ry="3.1" fill="#090D14" opacity="0.55" />
+  <rect x="10" y="45" width="60" height="3.8" rx="0.8" fill="#2A3038" stroke="#181D23" stroke-width="0.6" />
+  <rect x="14" y="13" width="10.5" height="32" rx="0.7" fill="#992B2B" stroke="#1C2026" stroke-width="0.7" />
+  <rect x="13" y="11" width="12.5" height="2.6" fill="#525B66" stroke="#1C2026" stroke-width="0.55" />
+  <circle cx="19.2" cy="8.5" r="2.1" fill="#EF4444" />
+  <rect x="24.5" y="24" width="38" height="21" rx="0.8" fill="#B83535" stroke="#1C2026" stroke-width="0.75" />
+  <rect x="23" y="21.5" width="41" height="3" fill="#47505A" stroke="#1C2026" stroke-width="0.6" />
+  <rect x="29" y="31" width="11.5" height="14" fill="#1F252D" stroke="#CBD5E1" stroke-width="0.65" />
+  <rect x="44" y="31" width="11.5" height="14" fill="#1F252D" stroke="#CBD5E1" stroke-width="0.65" />
+  <line x1="29" y1="35" x2="40.5" y2="35" stroke="#475569" stroke-width="0.7" />
+  <line x1="29" y1="39" x2="40.5" y2="39" stroke="#475569" stroke-width="0.7" />
+  <line x1="44" y1="35" x2="55.5" y2="35" stroke="#475569" stroke-width="0.7" />
+  <line x1="44" y1="39" x2="55.5" y2="39" stroke="#475569" stroke-width="0.7" />
+  <rect x="16.5" y="16" width="5.5" height="3.5" fill="#7DD3FC" opacity="0.8" />
+  <rect x="16.5" y="22" width="5.5" height="3.5" fill="#7DD3FC" opacity="0.75" />
+  <rect x="52" y="38.5" width="17" height="6.2" rx="1" fill="#DC2626" stroke="#181D24" stroke-width="0.65" />
+  <rect x="53" y="40.8" width="15" height="1.5" fill="#F8FAFC" />
+  <rect x="63.5" y="39.5" width="3.5" height="2.4" fill="#7DD3FC" />
+  <rect x="57" y="37" width="4" height="1.5" fill="#38BDF8" />
+  <circle cx="55.5" cy="45.2" r="1.8" fill="#111827" stroke="#94A3B8" stroke-width="0.5" />
+  <circle cx="65" cy="45.2" r="1.8" fill="#111827" stroke="#94A3B8" stroke-width="0.5" />
+</svg>`,
+
+  substation: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 56">
+  <ellipse cx="40" cy="49" rx="30" ry="3" fill="#090D14" opacity="0.55" />
+  <rect x="10" y="45" width="60" height="3.6" rx="0.8" fill="#2A313B" stroke="#181D23" stroke-width="0.6" />
+  <line x1="20" y1="15" x2="20" y2="45" stroke="#64748B" stroke-width="1.6" />
+  <line x1="36" y1="15" x2="36" y2="45" stroke="#64748B" stroke-width="1.6" />
+  <line x1="17" y1="18" x2="39" y2="18" stroke="#94A3B8" stroke-width="1.5" />
+  <line x1="17" y1="22" x2="39" y2="22" stroke="#38BDF8" stroke-width="1" />
+  <rect x="22" y="29" width="12" height="16" rx="1" fill="#475569" stroke="#1E293B" stroke-width="0.7" />
+  <rect x="24" y="25" width="2.2" height="4" fill="#38BDF8" />
+  <rect x="30" y="25" width="2.2" height="4" fill="#38BDF8" />
+  <rect x="42" y="30" width="11" height="15" rx="1" fill="#3B4754" stroke="#1E293B" stroke-width="0.7" />
+  <rect x="44" y="26" width="2.2" height="4" fill="#38BDF8" />
+  <rect x="49" y="26" width="2.2" height="4" fill="#38BDF8" />
+  <rect x="57" y="28" width="11" height="17" rx="0.8" fill="#334155" stroke="#181D24" stroke-width="0.7" />
+  <polygon points="63,31 60,36.5 62.6,36.5 61.4,41.5 66,35 63.2,35" fill="#FACC15" />
+</svg>`,
+
+  'hub-substation': `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 56">
+  <ellipse cx="40" cy="49" rx="32" ry="3.2" fill="#090D14" opacity="0.58" />
+  <rect x="8" y="45" width="64" height="3.8" rx="0.8" fill="#252C36" stroke="#141920" stroke-width="0.6" />
+  <line x1="16" y1="10" x2="16" y2="45" stroke="#94A3B8" stroke-width="1.8" />
+  <line x1="32" y1="10" x2="32" y2="45" stroke="#94A3B8" stroke-width="1.8" />
+  <line x1="48" y1="10" x2="48" y2="45" stroke="#94A3B8" stroke-width="1.8" />
+  <line x1="12" y1="14" x2="52" y2="14" stroke="#CBD5E1" stroke-width="1.8" />
+  <line x1="12" y1="19" x2="52" y2="19" stroke="#38BDF8" stroke-width="1.3" />
+  <rect x="19" y="27" width="10" height="18" rx="1" fill="#475569" stroke="#1E293B" stroke-width="0.7" />
+  <rect x="35" y="27" width="10" height="18" rx="1" fill="#475569" stroke="#1E293B" stroke-width="0.7" />
+  <rect x="19" y="31" width="10" height="2.2" fill="#0EA5E9" />
+  <rect x="35" y="31" width="10" height="2.2" fill="#0EA5E9" />
+  <rect x="21" y="22.5" width="2.2" height="4.5" fill="#7DD3FC" />
+  <rect x="25" y="22.5" width="2.2" height="4.5" fill="#7DD3FC" />
+  <rect x="37" y="22.5" width="2.2" height="4.5" fill="#7DD3FC" />
+  <rect x="41" y="22.5" width="2.2" height="4.5" fill="#7DD3FC" />
+  <rect x="53" y="24" width="16" height="21" rx="0.8" fill="#334155" stroke="#151B24" stroke-width="0.75" />
+  <rect x="53" y="21.5" width="16" height="2.6" fill="#0284C7" />
+  <polygon points="61,28 57.5,34.5 60.5,34.5 59,40.5 64.8,33 61.5,33" fill="#38BDF8" />
+</svg>`,
+  dtek: `<svg viewBox="0 0 80 56" xmlns="http://www.w3.org/2000/svg">
+  <rect x="4" y="6" width="72" height="44" rx="3" fill="#2A3038" stroke="#14181F" stroke-width="1" />
+  <rect x="8" y="34" width="64" height="12" fill="#3D4652" />
+  <rect x="9" y="10" width="38" height="20" rx="1" fill="#475569" stroke="#1E293B" stroke-width="0.9" />
+  <rect x="9" y="8" width="38" height="4" rx="0.8" fill="#FACC15" />
+  <rect x="13" y="21" width="9" height="9" fill="#1E293B" />
+  <rect x="25" y="21" width="9" height="9" fill="#1E293B" />
+  <rect x="52" y="12" width="18" height="17" rx="1" fill="#334155" stroke="#1E293B" stroke-width="0.8" />
+  <circle cx="57" cy="18" r="3" fill="#B45309" stroke="#FDE047" stroke-width="0.7" />
+  <circle cx="65" cy="18" r="3" fill="#B45309" stroke="#FDE047" stroke-width="0.7" />
+  <rect x="14" y="36" width="14" height="7" rx="1.2" fill="#FACC15" stroke="#713F12" stroke-width="0.7" />
+  <rect x="24" y="36.5" width="3.5" height="6" fill="#0F172A" />
+  <rect x="35" y="36" width="14" height="7" rx="1.2" fill="#FACC15" stroke="#713F12" stroke-width="0.7" />
+  <rect x="45" y="36.5" width="3.5" height="6" fill="#0F172A" />
+  <polygon points="62,34 59,40 61.5,40 60.2,45 65.5,38.5 62.6,38.5" fill="#FACC15" />
+</svg>`,
 };
 
 export const BUILDING_SVG_DATA_URLS: Record<BuildingId, string> = {
@@ -270,6 +348,10 @@ export const BUILDING_SVG_DATA_URLS: Record<BuildingId, string> = {
   'railway-hub': `data:image/svg+xml;charset=utf-8,${encodeURIComponent(BUILDING_SVG_MARKUP['railway-hub'])}`,
   'command-center': `data:image/svg+xml;charset=utf-8,${encodeURIComponent(BUILDING_SVG_MARKUP['command-center'])}`,
   bridge: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(BUILDING_SVG_MARKUP.bridge)}`,
+  'fire-station': `data:image/svg+xml;charset=utf-8,${encodeURIComponent(BUILDING_SVG_MARKUP['fire-station'])}`,
+  substation: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(BUILDING_SVG_MARKUP.substation)}`,
+  'hub-substation': `data:image/svg+xml;charset=utf-8,${encodeURIComponent(BUILDING_SVG_MARKUP['hub-substation'])}`,
+  dtek: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(BUILDING_SVG_MARKUP.dtek)}`,
 };
 
 const imageCache: Partial<Record<BuildingId, HTMLImageElement>> = {};

@@ -19,6 +19,7 @@ import {
   haversineDistanceKm,
   isBlackOrAzovSeaPoint,
   isFlightPathAllowed,
+  resolveAirspaceBypassRoute,
 } from '../utils/geoBoundaries';
 import { isFactionPlacementAllowed } from '../utils/frontline2026';
 
@@ -216,7 +217,7 @@ export function buildDynamicAiRedirectWaypoints(
       { lat: targetLat, lng: targetLng },
     ];
   }
-  return null;
+  return resolveAirspaceBypassRoute(startLat, startLng, targetLat, targetLng);
 }
 
 export function createInitialAiBuildings() {
@@ -741,7 +742,14 @@ export function pickAiBuildingCandidate(
   if (chosenLat === null || chosenLng === null) return null;
 
   // Early game: prioritize affordable income buildings; later prefer higher-income facilities
-  const affordable = BUILDINGS.filter((b) => b.cost <= aiMoney);
+  const affordable = BUILDINGS.filter(
+    (b) =>
+      b.cost <= aiMoney &&
+      b.id !== 'fire-station' &&
+      b.id !== 'substation' &&
+      b.id !== 'hub-substation' &&
+      b.id !== 'dtek',
+  );
   if (affordable.length === 0) return null;
 
   if (preferredId && existingAiBuildings.length >= 2) {

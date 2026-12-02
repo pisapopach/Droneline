@@ -17,8 +17,9 @@ import {
 } from './realisticSprites';
 import { getLauncher3DMapSprite, getPvo3DMapLayers } from './threeModelBaker';
 import { drawVolumetricExplosionSprite, warmupExplosionVfx } from './explosionVfx';
+import { drawVolumetricFirePlume, warmupFireVfx } from './fireVfx';
 
-export { warmupExplosionVfx };
+export { warmupExplosionVfx, warmupFireVfx };
 
 const charredCanvasCache = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
 
@@ -55,36 +56,115 @@ function getCharredSpriteCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
   return out;
 }
 
+let cachedScorchedCraterCanvas: HTMLCanvasElement | null = null;
+let cachedFireBaseGlowStamp: HTMLCanvasElement | null = null;
+let cachedFireDestroyedGlowStamp: HTMLCanvasElement | null = null;
+let cachedFireHotCoreStamp: HTMLCanvasElement | null = null;
+let cachedBlackoutAuraStamp: HTMLCanvasElement | null = null;
+
+function ensureCraterAndFireStamps() {
+  if (typeof document === 'undefined') return;
+  if (!cachedScorchedCraterCanvas) {
+    const c = document.createElement('canvas');
+    c.width = 96;
+    c.height = 72;
+    const g = c.getContext('2d');
+    if (g) {
+      g.translate(48, 36);
+      const sootGrad = g.createRadialGradient(0, 0, 4, 0, 0, 44);
+      sootGrad.addColorStop(0, 'rgba(5, 5, 7, 0.88)');
+      sootGrad.addColorStop(0.52, 'rgba(12, 11, 10, 0.68)');
+      sootGrad.addColorStop(0.82, 'rgba(20, 18, 16, 0.3)');
+      sootGrad.addColorStop(1, 'rgba(10, 10, 10, 0)');
+      g.fillStyle = sootGrad;
+      g.beginPath();
+      g.ellipse(0, 1, 44, 32, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+    cachedScorchedCraterCanvas = c;
+  }
+  if (!cachedFireBaseGlowStamp) {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const g = c.getContext('2d');
+    if (g) {
+      const glow = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      glow.addColorStop(0, 'rgba(251, 146, 60, 1)');
+      glow.addColorStop(0.48, 'rgba(220, 38, 38, 0.55)');
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      g.fillStyle = glow;
+      g.fillRect(0, 0, 64, 64);
+    }
+    cachedFireBaseGlowStamp = c;
+  }
+  if (!cachedFireDestroyedGlowStamp) {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const g = c.getContext('2d');
+    if (g) {
+      const glow = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      glow.addColorStop(0, 'rgba(234, 88, 12, 1)');
+      glow.addColorStop(0.48, 'rgba(153, 27, 27, 0.6)');
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      g.fillStyle = glow;
+      g.fillRect(0, 0, 64, 64);
+    }
+    cachedFireDestroyedGlowStamp = c;
+  }
+  if (!cachedFireHotCoreStamp) {
+    const c = document.createElement('canvas');
+    c.width = 48;
+    c.height = 48;
+    const g = c.getContext('2d');
+    if (g) {
+      const hotCore = g.createRadialGradient(24, 24, 0, 24, 24, 24);
+      hotCore.addColorStop(0, 'rgba(254, 240, 138, 1)');
+      hotCore.addColorStop(0.45, 'rgba(249, 115, 22, 0.57)');
+      hotCore.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      g.fillStyle = hotCore;
+      g.fillRect(0, 0, 48, 48);
+    }
+    cachedFireHotCoreStamp = c;
+  }
+  if (!cachedBlackoutAuraStamp) {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const g = c.getContext('2d');
+    if (g) {
+      const darkAura = g.createRadialGradient(32, 32, 4, 32, 32, 32);
+      darkAura.addColorStop(0, 'rgba(2, 6, 18, 0.56)');
+      darkAura.addColorStop(0.7, 'rgba(2, 6, 18, 0.34)');
+      darkAura.addColorStop(1, 'rgba(2, 6, 18, 0)');
+      g.fillStyle = darkAura;
+      g.fillRect(0, 0, 64, 64);
+    }
+    cachedBlackoutAuraStamp = c;
+  }
+}
+
 function drawScorchedCrater(
   ctx: CanvasRenderingContext2D,
   radius: number,
   seed: number,
 ) {
+  ensureCraterAndFireStamps();
   ctx.save();
-  const sootGrad = ctx.createRadialGradient(0, 0, radius * 0.12, 0, 0, radius);
-  sootGrad.addColorStop(0, 'rgba(5, 5, 7, 0.88)');
-  sootGrad.addColorStop(0.52, 'rgba(12, 11, 10, 0.68)');
-  sootGrad.addColorStop(0.82, 'rgba(20, 18, 16, 0.3)');
-  sootGrad.addColorStop(1, 'rgba(10, 10, 10, 0)');
-  ctx.fillStyle = sootGrad;
-  ctx.beginPath();
-  ctx.ellipse(0, 1.5, radius, radius * 0.72, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = 'rgba(8, 8, 9, 0.62)';
-  for (let i = 0; i < 6; i++) {
-    const ang = seed * 1.7 + (i * Math.PI) / 3 + Math.sin(seed + i) * 0.25;
-    const dist = radius * (0.45 + ((i * 37) % 10) * 0.035);
-    ctx.beginPath();
-    ctx.ellipse(
-      Math.cos(ang) * dist,
-      Math.sin(ang) * dist * 0.7,
-      radius * 0.28,
-      radius * 0.08,
-      ang,
-      0,
-      Math.PI * 2,
+  if (cachedScorchedCraterCanvas) {
+    ctx.rotate((seed % 1) * 0.6 - 0.3);
+    ctx.drawImage(
+      cachedScorchedCraterCanvas,
+      -radius * 1.09,
+      -radius * 0.82,
+      radius * 2.18,
+      radius * 1.64,
     );
+  } else {
+    ctx.fillStyle = 'rgba(10, 10, 12, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(0, 1.5, radius, radius * 0.72, 0, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
@@ -98,188 +178,91 @@ function drawRealisticBurningPlume(
   seed: number,
   isDestroyed: boolean,
   hotspots: Array<{ ox: number; oy: number; weight: number }>,
+  fireIntensityOverride?: number,
 ) {
+  const hasOverride = fireIntensityOverride !== undefined;
+  const clampedOverride = hasOverride ? Math.max(0, Math.min(1, fireIntensityOverride)) : 1;
+  if (hasOverride && clampedOverride <= 0.005) return;
+
+  ensureCraterAndFireStamps();
   const s = Math.max(0.45, scale);
-  const intensity = isDestroyed ? 1 : Math.max(0.32, severity);
-  const fireScale = s * (isDestroyed ? 0.95 : 0.72 + intensity * 0.7);
-  const smokeScale = s * (isDestroyed ? 1.25 : 0.78 + intensity * 0.75);
-  const windDrift = 9.5 * s;
+  const intensity = hasOverride
+    ? clampedOverride
+    : isDestroyed
+      ? 1
+      : Math.max(0.35, severity);
+  const extinguishSizeMul = hasOverride ? 0.24 + clampedOverride * 0.76 : 1;
+  const extinguishAlphaMul = hasOverride ? Math.min(1, 0.16 + clampedOverride * 0.92) : 1;
+  const fireScale =
+    s *
+    (isDestroyed ? 0.96 : 0.74 + intensity * 0.68) *
+    extinguishSizeMul;
 
   ctx.save();
 
-  // 1. Base heat / ember glow over the burnt or burning structure
-  const glowPulse = 0.86 + 0.14 * Math.sin(timeSec * 13.5 + seed);
-  for (const hs of hotspots) {
-    const gx = hs.ox * s;
-    const gy = hs.oy * s;
-    const gRad = (isDestroyed ? 15 : 19) * fireScale * hs.weight * glowPulse;
-    const glow = ctx.createRadialGradient(gx, gy, 0, gx, gy, gRad);
-    glow.addColorStop(
-      0,
-      isDestroyed
-        ? `rgba(234, 88, 12, ${0.42 * glowPulse})`
-        : `rgba(251, 146, 60, ${0.58 * intensity * glowPulse})`,
-    );
-    glow.addColorStop(
-      0.48,
-      isDestroyed
-        ? `rgba(153, 27, 27, ${0.26 * glowPulse})`
-        : `rgba(220, 38, 38, ${0.34 * intensity * glowPulse})`,
-    );
-    glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(gx, gy, gRad, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // 2. Dense rising soot-black smoke plume (turbulent overlapping puffs drifting with wind)
-  const puffCount = isDestroyed ? 14 : Math.round(7 + intensity * 6);
-  for (let i = 0; i < puffCount; i++) {
-    const hs = hotspots[i % hotspots.length];
-    const speed = (isDestroyed ? 0.42 : 0.56) + (i % 3) * 0.09;
-    const cycle = (timeSec * speed + seed * 0.31 + i / puffCount) % 1;
-    const sway =
-      Math.sin(timeSec * 2.4 + i * 1.65 + seed) * (2.6 + cycle * 6.5) * smokeScale;
-    const px = hs.ox * s + sway + cycle * windDrift * (0.8 + hs.weight * 0.4);
-    const py = hs.oy * s - (3.5 + cycle * (isDestroyed ? 46 : 36) * smokeScale);
-    const rad = (3.8 + cycle * (isDestroyed ? 13.5 : 10.5)) * smokeScale * (0.78 + hs.weight * 0.25);
-
-    const fadeIn = Math.min(1, cycle * 5.2);
-    const fadeOut = Math.pow(Math.max(0, 1 - cycle), 1.35);
-    const maxAlpha = isDestroyed ? 0.88 : 0.45 + intensity * 0.36;
-    const alpha = fadeIn * fadeOut * maxAlpha;
-    if (alpha <= 0.02) continue;
-
-    const sGrad = ctx.createRadialGradient(px, py, rad * 0.1, px, py, rad);
-    if (cycle < 0.22) {
-      // Lower smoke illuminated from beneath by intense fire
-      sGrad.addColorStop(0, `rgba(14, 11, 10, ${Math.min(0.92, alpha * 1.05)})`);
-      sGrad.addColorStop(0.55, `rgba(38, 22, 16, ${alpha * 0.78})`);
-      sGrad.addColorStop(1, 'rgba(18, 16, 16, 0)');
-    } else {
-      // Heavy soot-black smoke column
-      sGrad.addColorStop(0, `rgba(6, 7, 9, ${Math.min(0.92, alpha * 1.08)})`);
-      sGrad.addColorStop(0.52, `rgba(16, 18, 22, ${alpha * 0.78})`);
-      sGrad.addColorStop(0.84, `rgba(28, 30, 35, ${alpha * 0.34})`);
-      sGrad.addColorStop(1, 'rgba(20, 22, 26, 0)');
+  // 1. Base heat / molten ember glow on the damaged or charred structure (cached stamp)
+  const glowPulse = 0.86 + 0.14 * Math.sin(timeSec * 12.8 + seed);
+  const baseStamp = isDestroyed ? cachedFireDestroyedGlowStamp : cachedFireBaseGlowStamp;
+  const prevAlpha = ctx.globalAlpha;
+  if (baseStamp) {
+    const baseGlowAlpha = isDestroyed
+      ? 0.44 * glowPulse * extinguishAlphaMul
+      : 0.62 * intensity * glowPulse * extinguishAlphaMul;
+    ctx.globalAlpha = prevAlpha * Math.min(1, baseGlowAlpha);
+    for (let hIdx = 0; hIdx < hotspots.length; hIdx++) {
+      const hs = hotspots[hIdx];
+      const gx = hs.ox * s;
+      const gy = hs.oy * s;
+      const gRad = (isDestroyed ? 14 : 18) * fireScale * hs.weight * glowPulse;
+      ctx.drawImage(baseStamp, gx - gRad, gy - gRad, gRad * 2, gRad * 2);
     }
-    ctx.fillStyle = sGrad;
-    ctx.beginPath();
-    ctx.arc(px, py, rad, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.globalAlpha = prevAlpha;
   }
 
-  // 3. Organic multi-layered flickering flames & glowing coals
+  // 2. Upward volumetric turbulent fire & shredded smoke columns
   for (let hIdx = 0; hIdx < hotspots.length; hIdx++) {
     const hs = hotspots[hIdx];
-    const tongueCount = isDestroyed ? 2 : 3;
-    const heightMul = isDestroyed ? 0.44 : 1.0;
-
-    if (isDestroyed) {
-      // Glowing charcoal embers in the ruined structure
-      for (let c = 0; c < 4; c++) {
-        const pulse = 0.55 + 0.45 * Math.sin(timeSec * 8 + c * 2.1 + hIdx + seed);
-        const cx = (hs.ox + (c - 1.5) * 3.1) * s;
-        const cy = (hs.oy + ((c % 2) - 0.5) * 2.2) * s;
-        ctx.fillStyle = `rgba(249, 115, 22, ${0.72 * pulse})`;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 1.55 * s * hs.weight, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    for (let t = 0; t < tongueCount; t++) {
-      const phase = hIdx * 1.9 + t * 2.4 + seed;
-      const spd = 11.5 + t * 2.7 + hIdx * 1.3;
-      const flick = 0.78 + 0.3 * Math.sin(timeSec * spd + phase);
-      const flick2 = 0.88 + 0.16 * Math.cos(timeSec * (spd * 1.37) + phase);
-      const fx = (hs.ox + (t - (tongueCount - 1) / 2) * 3.8 * hs.weight) * s;
-      const fy = (hs.oy + (t % 2) * 1.1) * s;
-      const fh = (11.5 + (t === 1 ? 4.5 : 0)) * fireScale * hs.weight * heightMul * flick * flick2;
-      const fw = (3.8 + (t === 1 ? 1.1 : 0)) * fireScale * hs.weight * (isDestroyed ? 0.72 : 1);
-      const sway =
-        (Math.sin(timeSec * (spd * 0.58) + phase) * 2.5 + 1.8) *
-        fireScale *
-        (isDestroyed ? 0.6 : 1);
-
-      // Deep crimson-red outer flame envelope
-      ctx.fillStyle = isDestroyed ? 'rgba(185, 28, 28, 0.8)' : 'rgba(185, 28, 28, 0.88)';
+    const px = hs.ox * s;
+    const py = hs.oy * s + 1.5 * s;
+    const w = (isDestroyed ? 30 : 34) * fireScale * hs.weight;
+    const h = (isDestroyed ? 48 : 54) * fireScale * hs.weight;
+    const plumeAlpha =
+      (isDestroyed ? 0.94 : Math.min(1, 0.72 + intensity * 0.28)) * extinguishAlphaMul;
+    const drawn = drawVolumetricFirePlume(
+      ctx,
+      px,
+      py,
+      w,
+      h,
+      timeSec,
+      seed + hIdx * 17.3,
+      isDestroyed,
+      plumeAlpha,
+    );
+    if (!drawn) {
+      ctx.fillStyle = isDestroyed
+        ? `rgba(30, 30, 35, ${0.75 * extinguishAlphaMul})`
+        : `rgba(249, 115, 22, ${0.85 * extinguishAlphaMul})`;
       ctx.beginPath();
-      ctx.moveTo(fx - fw * 1.08, fy);
-      ctx.bezierCurveTo(
-        fx - fw * 1.15,
-        fy - fh * 0.38,
-        fx - fw * 0.35 + sway * 0.45,
-        fy - fh * 0.72,
-        fx + sway,
-        fy - fh,
-      );
-      ctx.bezierCurveTo(
-        fx + fw * 0.45 + sway * 0.65,
-        fy - fh * 0.66,
-        fx + fw * 1.15,
-        fy - fh * 0.34,
-        fx + fw * 1.08,
-        fy,
-      );
-      ctx.closePath();
-      ctx.fill();
-
-      // Bright orange-red mid flame
-      ctx.fillStyle = isDestroyed ? 'rgba(234, 88, 12, 0.86)' : 'rgba(249, 115, 22, 0.94)';
-      ctx.beginPath();
-      ctx.moveTo(fx - fw * 0.74, fy);
-      ctx.bezierCurveTo(
-        fx - fw * 0.78,
-        fy - fh * 0.32,
-        fx - fw * 0.22 + sway * 0.35,
-        fy - fh * 0.58,
-        fx + sway * 0.82,
-        fy - fh * 0.8,
-      );
-      ctx.bezierCurveTo(
-        fx + fw * 0.28 + sway * 0.5,
-        fy - fh * 0.54,
-        fx + fw * 0.78,
-        fy - fh * 0.3,
-        fx + fw * 0.74,
-        fy,
-      );
-      ctx.closePath();
-      ctx.fill();
-
-      // Intense white-yellow hot core
-      ctx.fillStyle = isDestroyed ? 'rgba(253, 224, 71, 0.82)' : 'rgba(254, 249, 195, 0.96)';
-      ctx.beginPath();
-      ctx.moveTo(fx - fw * 0.34, fy);
-      ctx.quadraticCurveTo(
-        fx - fw * 0.26,
-        fy - fh * 0.26,
-        fx + sway * 0.45,
-        fy - fh * 0.48,
-      );
-      ctx.quadraticCurveTo(fx + fw * 0.26, fy - fh * 0.26, fx + fw * 0.34, fy);
-      ctx.closePath();
+      ctx.arc(px, py - h * 0.25, w * 0.28, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
-  // 4. Rising hot glowing ember sparks
-  const sparkCount = isDestroyed ? 5 : Math.round(5 + intensity * 6);
-  for (let sp = 0; sp < sparkCount; sp++) {
-    const hs = hotspots[sp % hotspots.length];
-    const cycle = (timeSec * (1.15 + (sp % 3) * 0.32) + sp * 0.41 + seed) % 1;
-    const sx =
-      hs.ox * s +
-      Math.sin(timeSec * 6.5 + sp * 2.3 + seed) * 3.8 * fireScale +
-      cycle * windDrift * 0.72;
-    const sy = hs.oy * s - (3 + cycle * (isDestroyed ? 24 : 30) * fireScale);
-    const alpha = Math.max(0, 1 - cycle) * (isDestroyed ? 0.78 : 0.92);
-    ctx.fillStyle = sp % 2 === 0 ? `rgba(254, 240, 138, ${alpha})` : `rgba(251, 146, 60, ${alpha})`;
-    ctx.beginPath();
-    ctx.arc(sx, sy, (isDestroyed ? 0.9 : 1.15) * s, 0, Math.PI * 2);
-    ctx.fill();
+  // 3. Subtle additive flame core illumination rising right above the hotspot base
+  if (!isDestroyed && cachedFireHotCoreStamp) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let hIdx = 0; hIdx < hotspots.length; hIdx++) {
+      const hs = hotspots[hIdx];
+      const gx = hs.ox * s;
+      const gy = hs.oy * s - 4.5 * fireScale * hs.weight;
+      const flick = 0.84 + 0.16 * Math.sin(timeSec * 16.4 + seed + hIdx * 2.7);
+      const rad = 11.5 * fireScale * hs.weight * flick;
+      ctx.globalAlpha = Math.min(1, 0.42 * intensity * flick * extinguishAlphaMul);
+      ctx.drawImage(cachedFireHotCoreStamp, gx - rad, gy - rad, rad * 2, rad * 2);
+    }
+    ctx.restore();
   }
 
   ctx.restore();
@@ -538,15 +521,15 @@ export function drawLauncher(
     ctx.font = '700 10px "JetBrains Mono", monospace';
     const r = ammo >= 10 ? 9.5 : 8.2;
 
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-    ctx.shadowBlur = 4;
-    ctx.shadowOffsetY = 1;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.beginPath();
+    ctx.arc(bx, by + 1.2, r + 1.1, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.fillStyle = isEmpty ? '#334155' : '#DC2626';
     ctx.beginPath();
     ctx.arc(bx, by, r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
 
     ctx.strokeStyle = isEmpty ? 'rgba(148, 163, 184, 0.65)' : 'rgba(255, 255, 255, 0.85)';
     ctx.lineWidth = 1.1;
@@ -1653,6 +1636,7 @@ export function drawExplosion(
   x: number,
   y: number,
   explosion: ActiveExplosion,
+  lightweight = false,
 ) {
   const t = Math.min(1, explosion.age / Math.max(0.1, explosion.duration));
   const p = explosion.power;
@@ -1664,18 +1648,25 @@ export function drawExplosion(
   if (t > 0.03) {
     const scorchFade = t > 0.72 ? Math.max(0, (1 - t) / 0.28) : Math.min(1, (t - 0.03) / 0.08);
     const scorchRad = 18 * p;
-    const sGrad = ctx.createRadialGradient(0, 0, 1.5, 0, 0, scorchRad);
-    sGrad.addColorStop(0, `rgba(12, 10, 9, ${scorchFade * 0.72})`);
-    sGrad.addColorStop(0.45, `rgba(28, 22, 18, ${scorchFade * 0.46})`);
-    sGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = sGrad;
-    ctx.beginPath();
-    ctx.arc(0, 0, scorchRad, 0, Math.PI * 2);
-    ctx.fill();
+    if (lightweight) {
+      ctx.fillStyle = `rgba(18, 14, 12, ${scorchFade * 0.42})`;
+      ctx.beginPath();
+      ctx.arc(0, 0, scorchRad * 0.85, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const sGrad = ctx.createRadialGradient(0, 0, 1.5, 0, 0, scorchRad);
+      sGrad.addColorStop(0, `rgba(12, 10, 9, ${scorchFade * 0.72})`);
+      sGrad.addColorStop(0.45, `rgba(28, 22, 18, ${scorchFade * 0.46})`);
+      sGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = sGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, scorchRad, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   // 1. Brief initial thermal flash (0..0.11)
-  if (t < 0.11) {
+  if (!lightweight && t < 0.11) {
     const flashT = t / 0.11;
     const flashAlpha = Math.pow(1 - flashT, 1.45) * 0.72;
     const flashRad = (20 + flashT * 74) * p;
@@ -1694,7 +1685,7 @@ export function drawExplosion(
   }
 
   // 2. Subtle supersonic shockwave ring (0..0.22)
-  if (t < 0.22) {
+  if (!lightweight && t < 0.22) {
     const waveT = t / 0.22;
     const eased = 1 - Math.pow(1 - waveT, 2.4);
     const waveRadius = (12 + eased * 88) * p;
@@ -1718,29 +1709,31 @@ export function drawExplosion(
   }
 
   // 3. Ballistic shrapnel sparks radiating from blast center (early burst)
-  for (const part of explosion.particles) {
-    if (explosion.age > part.life) continue;
-    const pt = explosion.age / part.life;
-    const drag = 1 - pt * 0.45;
-    const px = Math.cos(part.angle) * part.speed * explosion.age * drag;
-    const py = Math.sin(part.angle) * part.speed * explosion.age * drag + pt * pt * 20;
+  if (!lightweight) {
+    for (const part of explosion.particles) {
+      if (explosion.age > part.life) continue;
+      const pt = explosion.age / part.life;
+      const drag = 1 - pt * 0.45;
+      const px = Math.cos(part.angle) * part.speed * explosion.age * drag;
+      const py = Math.sin(part.angle) * part.speed * explosion.age * drag + pt * pt * 20;
 
-    const prevAge = Math.max(0, explosion.age - 0.032);
-    const prevPt = prevAge / part.life;
-    const prevDrag = 1 - prevPt * 0.45;
-    const tx = Math.cos(part.angle) * part.speed * prevAge * prevDrag;
-    const ty = Math.sin(part.angle) * part.speed * prevAge * prevDrag + prevPt * prevPt * 20;
+      const prevAge = Math.max(0, explosion.age - 0.032);
+      const prevPt = prevAge / part.life;
+      const prevDrag = 1 - prevPt * 0.45;
+      const tx = Math.cos(part.angle) * part.speed * prevAge * prevDrag;
+      const ty = Math.sin(part.angle) * part.speed * prevAge * prevDrag + prevPt * prevPt * 20;
 
-    ctx.globalAlpha = Math.max(0, 1 - pt) * 0.88;
-    ctx.strokeStyle = part.color;
-    ctx.lineWidth = part.size * (1 - pt * 0.35);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(tx, ty);
-    ctx.lineTo(px, py);
-    ctx.stroke();
+      ctx.globalAlpha = Math.max(0, 1 - pt) * 0.88;
+      ctx.strokeStyle = part.color;
+      ctx.lineWidth = part.size * (1 - pt * 0.35);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
   }
-  ctx.globalAlpha = 1;
 
   // 4. Primary volumetric turbulent fireball -> glowing-ember dark smoke -> dissipating smoke plume
   const spriteRad = (62 + t * 20) * Math.max(0.68, Math.min(1.85, p));
@@ -1780,6 +1773,7 @@ export function drawAirDefenseUnit(
     hovered?: boolean;
     isTargetLocked?: boolean;
     isAi?: boolean;
+    seed?: number;
     timeSec: number;
   },
 ) {
@@ -1798,8 +1792,10 @@ export function drawAirDefenseUnit(
     hovered = false,
     isTargetLocked = false,
     isAi = false,
+    seed: unitSeedOpt,
     timeSec,
   } = options;
+  const unitSeed = unitSeedOpt ?? 1.7;
 
   const isRadar = Boolean(spec.isRadar);
   const hpRatio = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
@@ -1869,7 +1865,7 @@ export function drawAirDefenseUnit(
       spec.id === 's400' ||
       spec.id === 's300' ||
       spec.id === 's300vm';
-    drawScorchedCrater(ctx, isLongPvo ? 26 : 22, Math.abs(Math.sin(x * 0.11 + y * 0.09)) * 8);
+    drawScorchedCrater(ctx, isLongPvo ? 26 : 22, unitSeed);
   }
 
   if (isPreview) {
@@ -2028,13 +2024,12 @@ export function drawAirDefenseUnit(
 
   // Realistic roaring fire & thick black smoke if damaged or destroyed (0 HP)
   if (isDamaged || isDead) {
-    const pvoSeed = Math.abs(Math.sin(x * 0.17 + y * 0.13)) * 10;
     drawRealisticBurningPlume(
       ctx,
       isLongSam ? 0.92 : 0.78,
       1 - hpRatio,
       timeSec,
-      pvoSeed,
+      unitSeed,
       isDead,
       [
         { ox: -2.2, oy: -2, weight: 1.0 },
@@ -2413,7 +2408,7 @@ export function drawPvoLaunchPlume(
     if (t < 0.42) {
       const fT = t / 0.42;
       const fAlpha = 1 - Math.pow(fT, 1.2);
-      const rackY = ((Math.round(x + y) & 1) === 0 ? -1 : 1) * 5.5;
+      const rackY = ((Math.round(angleRad * 10) & 1) === 0 ? -1 : 1) * 5.5;
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
 
@@ -2736,6 +2731,8 @@ export interface InterceptBurstRenderOptions {
   pvoShortName?: string;
   targetShortName?: string;
   accentColor?: string;
+  rotationRad?: number;
+  flipX?: boolean;
 }
 
 /**
@@ -2823,8 +2820,8 @@ export function drawAirInterceptBurst(
   }
 
   // 3. Compact volumetric fireball -> glowing embers -> dark charcoal smoke
-  const airRot = (((Math.round(x * 13 + y * 7) % 100) / 100) - 0.5) * 0.9;
-  drawVolumetricExplosionSprite(ctx, t, 36 + t * 12, airRot, false, 0.96);
+  const airRot = opts.rotationRad ?? 0;
+  drawVolumetricExplosionSprite(ctx, t, 36 + t * 12, airRot, Boolean(opts.flipX), 0.96);
 
   // 5. Tumbling burning aircraft/missile wreckage & hot debris arcing downward
   if (t < 0.82) {
@@ -2886,7 +2883,11 @@ export function drawBuilding(
     isPreview?: boolean;
     previewValid?: boolean;
     isAi?: boolean;
+    seed?: number;
     timeSec: number;
+    fireIntensity?: number;
+    powerRatio?: number;
+    powerStatus?: 'powered' | 'reduced' | 'blackout' | 'unfed' | 'reserve';
   },
 ) {
   const {
@@ -2899,14 +2900,20 @@ export function drawBuilding(
     isPreview = false,
     previewValid = true,
     isAi = false,
+    seed: buildingSeedOpt,
     timeSec,
+    fireIntensity,
+    powerRatio,
+    powerStatus,
   } = options;
 
   const s = Math.max(0.45, Math.min(2.2, scale));
   const hpRatio = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
   const isDead = !isPreview && hp <= 0;
-  const isBurning = !isPreview && (hpRatio < 0.995 || isDead);
-  const seed = Math.abs(Math.sin(x * 0.13 + y * 0.07)) * 10;
+  const hasExplicitFire = fireIntensity !== undefined;
+  const isBurning =
+    !isPreview && (hasExplicitFire ? fireIntensity > 0.005 : hpRatio < 0.995 || isDead);
+  const seed = buildingSeedOpt ?? 2.3;
 
   ctx.save();
   ctx.translate(x, y);
@@ -2955,27 +2962,53 @@ export function drawBuilding(
     drawScorchedCrater(ctx, 34 * s, seed);
   }
 
-  // Render high-res Three.js 3D building diorama (charred soot-black when 0 HP)
+  // Render high-res Three.js 3D building diorama (charred soot-black when 0 HP, dimmed when blacked out)
   const imgW = 72 * s;
   const imgH = 55.8 * s;
+  const isUnpoweredLive =
+    !isPreview && !isDead && (powerStatus === 'blackout' || (powerRatio !== undefined && powerRatio <= 0.01));
   const img = getBuildingSpriteCanvas(spec.id);
   if (img) {
     const drawImg = isDead ? getCharredSpriteCanvas(img) : img;
-    ctx.drawImage(drawImg, -imgW / 2, -imgH / 2, imgW, imgH);
+    if (isUnpoweredLive) {
+      ctx.save();
+      ctx.globalAlpha = 0.62;
+      ctx.drawImage(drawImg, -imgW / 2, -imgH / 2, imgW, imgH);
+      ctx.restore();
+    } else {
+      ctx.drawImage(drawImg, -imgW / 2, -imgH / 2, imgW, imgH);
+    }
   } else {
     ctx.fillStyle = isDead ? '#0A0A0C' : spec.accentColor;
-    ctx.globalAlpha = isDead ? 0.92 : 0.6;
+    ctx.globalAlpha = isDead ? 0.92 : isUnpoweredLive ? 0.35 : 0.6;
     ctx.fillRect(-14 * s, -9 * s, 28 * s, 18 * s);
     ctx.globalAlpha = 1;
   }
 
+  if (isUnpoweredLive) {
+    ensureCraterAndFireStamps();
+    if (cachedBlackoutAuraStamp) {
+      const auraR = 32 * s;
+      ctx.drawImage(cachedBlackoutAuraStamp, -auraR, -auraR, auraR * 2, auraR * 2);
+    }
+  }
+
   // Realistic multi-stage fire & dense black smoke plume when damaged or destroyed (0 HP)
   if (isBurning) {
-    drawRealisticBurningPlume(ctx, s, 1 - hpRatio, timeSec, seed, isDead, [
-      { ox: -9.5, oy: 1.5, weight: 0.9 },
-      { ox: 0.8, oy: -2.2, weight: 1.15 },
-      { ox: 9.2, oy: 2.0, weight: 0.82 },
-    ]);
+    drawRealisticBurningPlume(
+      ctx,
+      s,
+      1 - hpRatio,
+      timeSec,
+      seed,
+      isDead,
+      [
+        { ox: -9.5, oy: 1.5, weight: 0.9 },
+        { ox: 0.8, oy: -2.2, weight: 1.15 },
+        { ox: 9.2, oy: 2.0, weight: 0.82 },
+      ],
+      hasExplicitFire ? fireIntensity : undefined,
+    );
   }
 
   if (isPreview && !previewValid) {
@@ -3025,6 +3058,38 @@ export function drawBuilding(
 
     ctx.fillStyle = isDead ? '#FCA5A5' : '#F8FAFC';
     ctx.fillText(badgeText, -textW / 2, by + 15);
+
+    if (!isDead && powerRatio !== undefined) {
+      const pct = Math.round(Math.max(0, Math.min(1, powerRatio)) * 100);
+      const pLabel = powerStatus === 'blackout' ? '⚡0%' : `⚡${pct}%`;
+      ctx.font = '700 8.5px "JetBrains Mono", monospace';
+      const pw = ctx.measureText(pLabel).width + 8;
+      const px = -pw / 2;
+      const py = by + 20;
+      const pColor =
+        powerStatus === 'blackout' || pct <= 1
+          ? '#F87171'
+          : pct < 88
+            ? '#FBBF24'
+            : '#38BDF8';
+      ctx.fillStyle =
+        powerStatus === 'blackout' || pct <= 1
+          ? 'rgba(30, 10, 14, 0.92)'
+          : 'rgba(7, 13, 23, 0.88)';
+      ctx.strokeStyle =
+        powerStatus === 'blackout' || pct <= 1
+          ? 'rgba(239, 68, 68, 0.72)'
+          : pct < 88
+            ? 'rgba(245, 158, 11, 0.65)'
+            : 'rgba(56, 189, 248, 0.5)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.roundRect(px, py, pw, 13, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = pColor;
+      ctx.fillText(pLabel, px + 4, py + 9.6);
+    }
 
     if (level > 1) {
       const lvlLabel = `L${level}`;
@@ -3881,11 +3946,12 @@ export function drawAirfield(
     ctx.setLineDash([]);
   }
 
-  // 1. Airfield earth/turf clearing pad with drop shadow
-  ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.52)';
-  ctx.shadowBlur = 7;
-  ctx.shadowOffsetY = 2.5;
+  // 1. Airfield earth/turf clearing pad with lightweight soft shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+  ctx.beginPath();
+  ctx.roundRect(-rwHalf - 8 * s, -24.5 * s, rwHalf * 2 + 16 * s, 39 * s, 6.5 * s);
+  ctx.fill();
+
   ctx.fillStyle = 'rgba(34, 43, 30, 0.9)';
   ctx.strokeStyle = 'rgba(15, 22, 16, 0.85)';
   ctx.lineWidth = 1;
@@ -3893,7 +3959,6 @@ export function drawAirfield(
   ctx.roundRect(-rwHalf - 7 * s, -26.5 * s, rwHalf * 2 + 14 * s, 36.5 * s, 5.5 * s);
   ctx.fill();
   ctx.stroke();
-  ctx.restore();
 
   // 2. Concrete overrun / blast pads at both runway ends
   ctx.fillStyle = '#474F59';
@@ -4104,8 +4169,6 @@ export function drawAirfield(
     ctx.save();
     ctx.translate(rwHalf * 0.14, -17.2 * s);
     ctx.rotate(Math.PI * 0.5);
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
-    ctx.shadowBlur = 2.5;
     ctx.drawImage(parkedSprite, -8.2 * s, -6.15 * s, 16.4 * s, 12.3 * s);
     ctx.restore();
   }
@@ -4163,3 +4226,1012 @@ export function drawAirfield(
 
   ctx.restore();
 }
+
+export type MissileSmokeKind =
+  | 'sam'
+  | 'ballistic'
+  | 'cruise'
+  | 'jet-drone'
+  | 'prop-drone'
+  | 'aircraft';
+
+export interface MissileSmokeTrailOptions {
+  kind: MissileSmokeKind;
+  seed: number;
+  ageSec?: number;
+  isFromAircraft?: boolean;
+  scale?: number;
+  quality?: number;
+  viewWidth?: number;
+  viewHeight?: number;
+}
+
+type SmokePuffTone = 'white' | 'cool' | 'warm' | 'flash';
+
+const smokePuffCache: Partial<Record<SmokePuffTone, HTMLCanvasElement>> = {};
+
+function getSmokePuffCanvas(tone: SmokePuffTone): HTMLCanvasElement | null {
+  if (smokePuffCache[tone]) return smokePuffCache[tone]!;
+  if (typeof document === 'undefined') return null;
+
+  const size = 32;
+  const half = size / 2;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const gctx = c.getContext('2d');
+  if (!gctx) return null;
+
+  const grad = gctx.createRadialGradient(half, half, half * 0.08, half, half, half);
+  if (tone === 'warm') {
+    grad.addColorStop(0, 'rgba(255, 244, 200, 1)');
+    grad.addColorStop(0.55, 'rgba(254, 224, 152, 0.45)');
+    grad.addColorStop(1, 'rgba(254, 224, 152, 0)');
+  } else if (tone === 'flash') {
+    grad.addColorStop(0, 'rgba(255, 252, 224, 0.92)');
+    grad.addColorStop(0.45, 'rgba(251, 146, 60, 0.45)');
+    grad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+  } else if (tone === 'cool') {
+    grad.addColorStop(0, 'rgba(202, 210, 220, 1)');
+    grad.addColorStop(0.58, 'rgba(202, 210, 220, 0.45)');
+    grad.addColorStop(1, 'rgba(202, 210, 220, 0)');
+  } else {
+    grad.addColorStop(0, 'rgba(235, 240, 246, 1)');
+    grad.addColorStop(0.58, 'rgba(235, 240, 246, 0.45)');
+    grad.addColorStop(1, 'rgba(235, 240, 246, 0)');
+  }
+  gctx.fillStyle = grad;
+  gctx.fillRect(0, 0, size, size);
+  smokePuffCache[tone] = c;
+  return c;
+}
+
+/**
+ * Draws a realistic expanding, dissipating propellant/exhaust smoke trail behind
+ * SAM interceptors and cruise/ballistic missiles (ordered tail -> head).
+ * Uses deterministic path-normalized turbulence + pre-baked puff sprites + batched strokes
+ * for smooth 60fps rendering even with 25+ simultaneous trails zoomed in.
+ */
+export function drawMissileSmokeTrail(
+  ctx: CanvasRenderingContext2D,
+  points: ReadonlyArray<{ x: number; y: number }>,
+  options: MissileSmokeTrailOptions,
+): void {
+  const n = points.length;
+  if (n < 2) return;
+
+  const {
+    kind,
+    seed,
+    ageSec = 1,
+    isFromAircraft = false,
+    scale = 1,
+    quality = 1,
+    viewWidth = 2400,
+    viewHeight = 1600,
+  } = options;
+
+  // Quick bounding-box viewport reject before any path work
+  const margin = 90;
+  let minX = points[0].x;
+  let maxX = minX;
+  let minY = points[0].y;
+  let maxY = minY;
+  const cumLen = new Float64Array(n);
+  let totalLen = 0;
+  for (let i = 1; i < n; i++) {
+    const px = points[i].x;
+    const py = points[i].y;
+    if (px < minX) minX = px;
+    else if (px > maxX) maxX = px;
+    if (py < minY) minY = py;
+    else if (py > maxY) maxY = py;
+    totalLen += Math.hypot(px - points[i - 1].x, py - points[i - 1].y);
+    cumLen[i] = totalLen;
+  }
+  if (
+    totalLen < 2.5 ||
+    maxX < -margin ||
+    minX > viewWidth + margin ||
+    maxY < -margin ||
+    minY > viewHeight + margin
+  ) {
+    return;
+  }
+
+  const boosterBoost =
+    kind === 'sam' && ageSec < 0.85 ? 1.0 + (0.85 - ageSec) * 0.48 : 1.0;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // 1. Batched continuous smoke/contrail ribbon (4 bucketed stroke passes instead of ~120 calls)
+  const ribbonCount = kind === 'prop-drone' ? 1 : 2;
+  const bucketThresholds = [0.45, 0.72, 1.01];
+  for (let layer = 0; layer < ribbonCount; layer++) {
+    const isInner = layer === 1;
+    const startIdx = Math.max(0, Math.floor((n - 1) * (isInner ? 0.45 : 0.15)));
+    let prevBucket = -1;
+    let pathOpen = false;
+
+    for (let i = startIdx + 1; i < n; i++) {
+      const p0 = points[i - 1];
+      const p1 = points[i];
+      if (
+        (p0.x < -margin && p1.x < -margin) ||
+        (p0.x > viewWidth + margin && p1.x > viewWidth + margin) ||
+        (p0.y < -margin && p1.y < -margin) ||
+        (p0.y > viewHeight + margin && p1.y > viewHeight + margin)
+      ) {
+        continue;
+      }
+
+      const ratio = cumLen[i] / totalLen;
+      const bucket =
+        ratio < bucketThresholds[0] ? 0 : ratio < bucketThresholds[1] ? 1 : 2;
+
+      if (bucket !== prevBucket) {
+        if (pathOpen) {
+          ctx.stroke();
+          pathOpen = false;
+        }
+        prevBucket = bucket;
+        const rMid = bucket === 0 ? 0.3 : bucket === 1 ? 0.58 : 0.88;
+        let width = 1.6;
+        let stroke = 'rgba(226, 232, 240, 0.32)';
+
+        if (kind === 'sam') {
+          const baseW = (isFromAircraft ? 2.5 : 2.15) * boosterBoost * scale;
+          if (isInner) {
+            width = baseW * (0.45 + rMid * 0.45);
+            stroke =
+              rMid > 0.8
+                ? `rgba(255, 250, 232, ${Math.min(0.85, (rMid - 0.5) * 1.45)})`
+                : `rgba(241, 245, 249, ${rMid * 0.45})`;
+          } else {
+            width = baseW * (1.75 - rMid * 0.55);
+            stroke = `rgba(203, 213, 225, ${Math.pow(rMid, 1.35) * 0.28 * boosterBoost})`;
+          }
+        } else if (kind === 'ballistic') {
+          const baseW = 3.2 * scale;
+          if (isInner) {
+            width = baseW * (0.42 + rMid * 0.45);
+            stroke =
+              rMid > 0.78
+                ? `rgba(254, 240, 178, ${Math.min(0.9, rMid * 0.85)})`
+                : `rgba(248, 250, 252, ${rMid * 0.48})`;
+          } else {
+            width = baseW * (2.05 - rMid * 0.65);
+            stroke = `rgba(215, 222, 232, ${Math.pow(rMid, 1.25) * 0.34})`;
+          }
+        } else if (kind === 'cruise' || kind === 'jet-drone') {
+          const baseW = (kind === 'cruise' ? 2.1 : 1.7) * scale;
+          if (isInner) {
+            width = baseW * (0.4 + rMid * 0.45);
+            stroke = `rgba(248, 250, 252, ${rMid * 0.48})`;
+          } else {
+            width = baseW * (1.65 - rMid * 0.45);
+            stroke = `rgba(203, 213, 225, ${Math.pow(rMid, 1.3) * 0.24})`;
+          }
+        } else if (kind === 'aircraft') {
+          const baseW = 1.85 * scale;
+          if (isInner) {
+            width = baseW * (0.38 + rMid * 0.4);
+            stroke = `rgba(241, 245, 249, ${rMid * 0.36})`;
+          } else {
+            width = baseW * (1.55 - rMid * 0.45);
+            stroke = `rgba(203, 213, 225, ${Math.pow(rMid, 1.3) * 0.16})`;
+          }
+        } else {
+          width = 1.2 * scale * (0.6 + (1 - rMid) * 0.7);
+          stroke = `rgba(203, 213, 225, ${Math.pow(rMid, 1.4) * 0.22})`;
+        }
+
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        pathOpen = true;
+      } else if (!pathOpen) {
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        pathOpen = true;
+      }
+      ctx.lineTo(p1.x, p1.y);
+    }
+    if (pathOpen) {
+      ctx.stroke();
+    }
+  }
+
+  // 2. Expanding volumetric smoke puffs along the trajectory (pre-baked sprite blitting, viewport-culled)
+  const qScale = Math.max(0.35, Math.min(1, quality));
+  const desiredSpacing = (kind === 'prop-drone' ? 9.5 : 5.6) / qScale;
+  const maxPuffs = Math.max(6, Math.round((kind === 'prop-drone' ? 20 : 32) * qScale));
+  const puffCount = Math.max(4, Math.min(maxPuffs, Math.round(totalLen / desiredSpacing)));
+  let segIdx = 1;
+
+  const whitePuff = getSmokePuffCanvas('white');
+  const coolPuff = getSmokePuffCanvas('cool');
+  const warmPuff = getSmokePuffCanvas('warm');
+
+  if (whitePuff && coolPuff && warmPuff) {
+    for (let p = 0; p <= puffCount; p++) {
+      const t = p / puffCount;
+      const targetDist = t * totalLen;
+      while (segIdx < n - 1 && cumLen[segIdx] < targetDist) {
+        segIdx++;
+      }
+      const segStart = cumLen[segIdx - 1];
+      const segLen = Math.max(1e-5, cumLen[segIdx] - segStart);
+      const localF = Math.max(0, Math.min(1, (targetDist - segStart) / segLen));
+
+      const pA = points[segIdx - 1];
+      const pB = points[segIdx];
+      const bx = pA.x + (pB.x - pA.x) * localF;
+      const by = pA.y + (pB.y - pA.y) * localF;
+
+      if (
+        bx < -margin ||
+        bx > viewWidth + margin ||
+        by < -margin ||
+        by > viewHeight + margin
+      ) {
+        continue;
+      }
+
+      const dx = pB.x - pA.x;
+      const dy = pB.y - pA.y;
+      const dLen = Math.hypot(dx, dy) || 1;
+      const nx = -dy / dLen;
+      const ny = dx / dLen;
+
+      const ageFrac = 1 - t;
+      const wobble = Math.sin(seed * 1.9 + t * 18.5);
+      const spreadAmp =
+        kind === 'ballistic'
+          ? 2.2
+          : kind === 'sam'
+            ? 1.7
+            : kind === 'prop-drone'
+              ? 0.7
+              : 1.25;
+      const px = bx + nx * wobble * ageFrac * spreadAmp * scale;
+      const py = by + ny * wobble * ageFrac * spreadAmp * scale;
+
+      let puffR: number;
+      let alpha: number;
+      let puffSprite = whitePuff;
+
+      if (kind === 'sam') {
+        puffR = (1.5 + ageFrac * 4.4) * (isFromAircraft ? 1.12 : 1.0) * boosterBoost * scale;
+        alpha = Math.pow(t, 1.15) * (0.24 + 0.16 * (1 - ageFrac)) * Math.min(1.3, boosterBoost);
+        puffSprite = t > 0.84 ? warmPuff : t < 0.45 ? coolPuff : whitePuff;
+      } else if (kind === 'ballistic') {
+        puffR = (1.9 + ageFrac * 5.6) * scale;
+        alpha = Math.pow(t, 1.1) * 0.34;
+        puffSprite = t > 0.82 ? warmPuff : t < 0.45 ? coolPuff : whitePuff;
+      } else if (kind === 'cruise' || kind === 'jet-drone') {
+        puffR = ((kind === 'cruise' ? 1.35 : 1.1) + ageFrac * 3.3) * scale;
+        alpha = Math.pow(t, 1.25) * 0.22;
+        puffSprite = t < 0.4 ? coolPuff : whitePuff;
+      } else if (kind === 'aircraft') {
+        puffR = (1.15 + ageFrac * 2.6) * scale;
+        alpha = Math.pow(t, 1.3) * 0.14;
+      } else {
+        puffR = (0.85 + ageFrac * 1.9) * scale;
+        alpha = Math.pow(t, 1.4) * 0.12;
+        puffSprite = coolPuff;
+      }
+
+      if (alpha <= 0.015 || puffR <= 0.4) continue;
+      ctx.globalAlpha = Math.min(0.65, alpha);
+      const d = puffR * 2;
+      ctx.drawImage(puffSprite, px - puffR, py - puffR, d, d);
+    }
+  }
+
+  // 3. Hot rocket exhaust flash at missile tail for active SAM & ballistic boosters
+  if (kind === 'sam' || kind === 'ballistic') {
+    const head = points[n - 1];
+    if (
+      head.x >= -margin &&
+      head.x <= viewWidth + margin &&
+      head.y >= -margin &&
+      head.y <= viewHeight + margin
+    ) {
+      const flashPuff = getSmokePuffCanvas('flash');
+      if (flashPuff) {
+        const glowR = (kind === 'ballistic' ? 6.2 : 4.8 * boosterBoost) * scale;
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.82;
+        ctx.drawImage(flashPuff, head.x - glowR, head.y - glowR, glowR * 2, glowR * 2);
+      }
+    }
+  }
+
+  ctx.restore();
+}
+
+export function drawFireTruck(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  headingRad: number,
+  options: {
+    timeSec: number;
+    isSpraying: boolean;
+    sirenPhase?: number;
+    scale?: number;
+  },
+) {
+  const { timeSec, isSpraying, sirenPhase = 0, scale = 1 } = options;
+  const s = Math.max(0.65, Math.min(1.5, scale));
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(headingRad);
+  ctx.scale(s, s);
+
+  // Soft ground shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
+  ctx.beginPath();
+  ctx.roundRect(-10.5, -5.2, 22, 11.4, 2.5);
+  ctx.fill();
+
+  // Tires
+  ctx.fillStyle = '#0F172A';
+  for (const wx of [-6.5, -2.5, 5.8]) {
+    ctx.fillRect(wx - 1.5, -5.8, 3, 1.4);
+    ctx.fillRect(wx - 1.5, 4.4, 3, 1.4);
+  }
+
+  // Main fire engine chassis (bright crimson red)
+  ctx.fillStyle = '#DC2626';
+  ctx.strokeStyle = '#450A0A';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.roundRect(-9.5, -4.4, 19.2, 8.8, 1.8);
+  ctx.fill();
+  ctx.stroke();
+
+  // White reflective side stripes
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillRect(-8.8, -3.5, 13.5, 1.0);
+  ctx.fillRect(-8.8, 2.5, 13.5, 1.0);
+
+  // Pump panel & hose reel bay (rear)
+  ctx.fillStyle = '#94A3B8';
+  ctx.fillRect(-9.2, -2.6, 2.8, 5.2);
+  ctx.fillStyle = '#1E293B';
+  ctx.fillRect(-6.0, -2.2, 2.5, 4.4);
+
+  // Aluminum extension ladder on roof rack
+  ctx.fillStyle = '#CBD5E1';
+  ctx.fillRect(-8.5, -1.35, 11.2, 0.6);
+  ctx.fillRect(-8.5, 0.75, 11.2, 0.6);
+  ctx.fillStyle = '#E2E8F0';
+  for (let rx = -7.6; rx <= 2.2; rx += 1.6) {
+    ctx.fillRect(rx, -1.25, 0.45, 2.5);
+  }
+
+  // Front cab & dark panoramic windshield
+  ctx.fillStyle = '#B91C1C';
+  ctx.beginPath();
+  ctx.roundRect(3.4, -4.1, 6.1, 8.2, 1.5);
+  ctx.fill();
+
+  ctx.fillStyle = '#0F172A';
+  ctx.beginPath();
+  ctx.roundRect(6.5, -3.3, 2.3, 6.6, 0.8);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(125, 211, 252, 0.45)';
+  ctx.fillRect(7.1, -2.8, 1.1, 5.6);
+
+  // Chrome front grille & headlights
+  ctx.fillStyle = '#E2E8F0';
+  ctx.fillRect(9.2, -2.4, 0.8, 4.8);
+  ctx.fillStyle = '#FEF08A';
+  ctx.fillRect(9.3, -3.7, 0.9, 1.1);
+  ctx.fillRect(9.3, 2.6, 0.9, 1.1);
+
+  // Roof-mounted water monitor cannon (aimed toward fire when spraying)
+  ctx.fillStyle = '#CBD5E1';
+  ctx.beginPath();
+  ctx.arc(3.0, 0, 1.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(3.0, 0);
+  ctx.lineTo(isSpraying ? 7.2 : 5.0, 0);
+  ctx.stroke();
+
+  // Alternating flashing red & blue emergency lightbar on cab roof
+  const flashTick = Math.sin((timeSec * 14 + sirenPhase * 2.1));
+  const redOn = flashTick >= 0;
+  const blueOn = flashTick < 0;
+
+  ctx.fillStyle = redOn ? '#EF4444' : '#7F1D1D';
+  ctx.fillRect(4.7, -3.1, 1.4, 2.6);
+  ctx.fillStyle = blueOn ? '#38BDF8' : '#1E3A8A';
+  ctx.fillRect(4.7, 0.5, 1.4, 2.6);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  if (redOn) {
+    const rGlow = ctx.createRadialGradient(5.4, -1.8, 0, 5.4, -1.8, 8.5);
+    rGlow.addColorStop(0, 'rgba(239, 68, 68, 0.72)');
+    rGlow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.fillStyle = rGlow;
+    ctx.beginPath();
+    ctx.arc(5.4, -1.8, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (blueOn) {
+    const bGlow = ctx.createRadialGradient(5.4, 1.8, 0, 5.4, 1.8, 8.5);
+    bGlow.addColorStop(0, 'rgba(56, 189, 248, 0.75)');
+    bGlow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = bGlow;
+    ctx.beginPath();
+    ctx.arc(5.4, 1.8, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  ctx.restore();
+}
+
+export function drawWaterSprayStream(
+  ctx: CanvasRenderingContext2D,
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+  timeSec: number,
+  seed: number,
+) {
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 2) return;
+
+  // High-pressure arc midpoint slightly lifted upward for realistic 3D water trajectory
+  const sway = Math.sin(timeSec * 9.5 + seed) * 2.2;
+  const arcLift = Math.min(20, Math.max(6, dist * 0.24));
+  const ctrlX = (fromX + toX) * 0.5 + sway * 0.5;
+  const ctrlY = (fromY + toY) * 0.5 - arcLift + sway;
+
+  ctx.save();
+
+  // 1. Soft outer water mist cone along the arc
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(125, 211, 252, 0.34)';
+  ctx.lineWidth = 6.2;
+  ctx.beginPath();
+  ctx.moveTo(fromX, fromY);
+  ctx.quadraticCurveTo(ctrlX, ctrlY, toX, toY);
+  ctx.stroke();
+
+  // 2. Main pressurized cyan-white water stream
+  const grad = ctx.createLinearGradient(fromX, fromY, toX, toY);
+  grad.addColorStop(0, 'rgba(224, 242, 254, 0.96)');
+  grad.addColorStop(0.55, 'rgba(56, 189, 248, 0.9)');
+  grad.addColorStop(1, 'rgba(186, 230, 253, 0.65)');
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(fromX, fromY);
+  ctx.quadraticCurveTo(ctrlX, ctrlY, toX, toY);
+  ctx.stroke();
+
+  // 3. Rapidly moving foam pulses along the water jet
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([5, 7]);
+  ctx.lineDashOffset = -(timeSec * 95 + seed * 12);
+  ctx.beginPath();
+  ctx.moveTo(fromX, fromY);
+  ctx.quadraticCurveTo(ctrlX, ctrlY, toX, toY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 4. Flying water droplets & atomized spray particles along trajectory
+  const dropCount = 10;
+  for (let i = 0; i < dropCount; i++) {
+    const t = ((timeSec * 2.2 + seed * 0.37 + i / dropCount) % 1 + 1) % 1;
+    const omt = 1 - t;
+    const px = omt * omt * fromX + 2 * omt * t * ctrlX + t * t * toX;
+    const py = omt * omt * fromY + 2 * omt * t * ctrlY + t * t * toY;
+    const spread = (1.2 + t * 5.2) * Math.sin(i * 4.7 + timeSec * 13 + seed);
+    const dropR = 0.9 + t * 1.4;
+    ctx.fillStyle = `rgba(224, 242, 254, ${0.85 * (1 - t * 0.35)})`;
+    ctx.beginPath();
+    ctx.arc(px + spread * 0.55, py + spread * 0.4, dropR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 5. Impact splash & rising white steam puffs where water hits the fire
+  for (let si = 0; si < 5; si++) {
+    const sp = ((timeSec * 1.35 + seed * 0.71 + si * 0.2) % 1 + 1) % 1;
+    const steamX = toX + Math.sin(si * 2.9 + seed + timeSec * 3) * (4 + sp * 7);
+    const steamY = toY - sp * 18;
+    const steamR = 3.2 + sp * 7.5;
+    const steamAlpha = Math.sin(sp * Math.PI) * 0.42;
+    if (steamAlpha <= 0.02) continue;
+    const sGrad = ctx.createRadialGradient(steamX, steamY, 0, steamX, steamY, steamR);
+    sGrad.addColorStop(0, `rgba(241, 245, 249, ${steamAlpha})`);
+    sGrad.addColorStop(0.55, `rgba(186, 230, 253, ${steamAlpha * 0.55})`);
+    sGrad.addColorStop(1, 'rgba(226, 232, 240, 0)');
+    ctx.fillStyle = sGrad;
+    ctx.beginPath();
+    ctx.arc(steamX, steamY, steamR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+export function drawPowerTransmissionLink(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  kind: '750kv' | '330kv' | 'local',
+  powerRatio: number,
+  isBlackout: boolean,
+  timeSec: number,
+) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  if (Math.hypot(dx, dy) < 4) return;
+
+  ctx.save();
+  const isDead = isBlackout || powerRatio <= 0.01;
+  const isReduced = !isDead && powerRatio < 0.88;
+
+  if (isDead) {
+    ctx.strokeStyle = kind === 'local' ? 'rgba(239, 68, 68, 0.24)' : 'rgba(239, 68, 68, 0.42)';
+    ctx.lineWidth = kind === '750kv' ? 1.8 : kind === '330kv' ? 1.3 : 1.0;
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  const baseColor = isReduced
+    ? kind === 'local'
+      ? 'rgba(245, 158, 11, 0.34)'
+      : 'rgba(251, 191, 36, 0.52)'
+    : kind === '750kv'
+      ? 'rgba(56, 189, 248, 0.56)'
+      : kind === '330kv'
+        ? 'rgba(125, 211, 252, 0.46)'
+        : 'rgba(186, 230, 253, 0.3)';
+
+  // Subtle base transmission cable
+  ctx.strokeStyle = baseColor;
+  ctx.lineWidth = kind === '750kv' ? 2.1 : kind === '330kv' ? 1.5 : 1.1;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+
+  // Animated flowing current pulse along the ЛЭП line
+  const speed = (kind === '750kv' ? 38 : kind === '330kv' ? 28 : 20) * (0.35 + powerRatio * 0.65);
+  ctx.strokeStyle = isReduced ? 'rgba(254, 240, 138, 0.72)' : 'rgba(224, 242, 254, 0.82)';
+  ctx.lineWidth = kind === '750kv' ? 1.4 : 1.0;
+  ctx.setLineDash(kind === '750kv' ? [7, 14] : [5, 13]);
+  ctx.lineDashOffset = -(timeSec * speed);
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
+export function drawDtekRepairTruck(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  headingRad: number,
+  options: {
+    timeSec: number;
+    isRepairing: boolean;
+    beaconPhase?: number;
+    scale?: number;
+  },
+) {
+  const { timeSec, isRepairing, beaconPhase = 0, scale = 1 } = options;
+  const s = Math.max(0.65, Math.min(1.5, scale));
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(headingRad);
+  ctx.scale(s, s);
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
+  ctx.beginPath();
+  ctx.roundRect(-10.5, -5.2, 22, 11.4, 2.5);
+  ctx.fill();
+
+  // Tires
+  ctx.fillStyle = '#0F172A';
+  for (const wx of [-6.5, -2.0, 5.8]) {
+    ctx.fillRect(wx - 1.5, -5.8, 3, 1.4);
+    ctx.fillRect(wx - 1.5, 4.4, 3, 1.4);
+  }
+
+  // Main DTEK utility service body (bright signature yellow with dark slate trim)
+  ctx.fillStyle = '#FACC15';
+  ctx.strokeStyle = '#713F12';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.roundRect(-9.5, -4.4, 19.2, 8.8, 1.8);
+  ctx.fill();
+  ctx.stroke();
+
+  // Dark charcoal chevron/service stripe
+  ctx.fillStyle = '#1E293B';
+  ctx.fillRect(-8.8, -3.5, 12.6, 1.15);
+  ctx.fillRect(-8.8, 2.35, 12.6, 1.15);
+
+  // Rear cable reel & tool lockers
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(-9.0, -2.5, 3.2, 5.0);
+  ctx.fillStyle = '#CA8A04';
+  ctx.fillRect(-5.4, -2.1, 3.8, 4.2);
+
+  // Hydraulic bucket boom / insulated crane arm on roof
+  ctx.fillStyle = '#E2E8F0';
+  ctx.beginPath();
+  ctx.arc(0.5, 0, 1.7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(0.5, 0);
+  ctx.lineTo(isRepairing ? 7.8 : -4.8, isRepairing ? 0 : -0.4);
+  ctx.stroke();
+  ctx.strokeStyle = '#FDE047';
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.moveTo(0.5, 0);
+  ctx.lineTo(isRepairing ? 7.8 : -4.8, isRepairing ? 0 : -0.4);
+  ctx.stroke();
+
+  // Cab & windshield
+  ctx.fillStyle = '#EAB308';
+  ctx.beginPath();
+  ctx.roundRect(3.4, -4.1, 6.1, 8.2, 1.5);
+  ctx.fill();
+
+  ctx.fillStyle = '#0F172A';
+  ctx.beginPath();
+  ctx.roundRect(6.5, -3.3, 2.3, 6.6, 0.8);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(186, 230, 253, 0.45)';
+  ctx.fillRect(7.1, -2.8, 1.1, 5.6);
+
+  // Headlights
+  ctx.fillStyle = '#FEF9C3';
+  ctx.fillRect(9.3, -3.7, 0.9, 1.1);
+  ctx.fillRect(9.3, 2.6, 0.9, 1.1);
+
+  // Flashing amber roof beacons
+  const flashTick = Math.sin(timeSec * 9.5 + beaconPhase * 2.1);
+  const amberOn = flashTick >= -0.15;
+  ctx.fillStyle = amberOn ? '#F59E0B' : '#78350F';
+  ctx.fillRect(4.7, -2.7, 1.4, 5.4);
+
+  if (amberOn) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const aGlow = ctx.createRadialGradient(5.4, 0, 0, 5.4, 0, 9.0);
+    aGlow.addColorStop(0, 'rgba(251, 191, 36, 0.72)');
+    aGlow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = aGlow;
+    ctx.beginPath();
+    ctx.arc(5.4, 0, 9.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+export function drawDtekRepairBeam(
+  ctx: CanvasRenderingContext2D,
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+  timeSec: number,
+  seed: number,
+) {
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 2) return;
+
+  ctx.save();
+
+  // Insulated service tether / hydraulic reach line
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 4]);
+  ctx.lineDashOffset = -(timeSec * 24 + seed * 5);
+  ctx.beginPath();
+  ctx.moveTo(fromX, fromY);
+  ctx.lineTo(toX, toY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Welding / HV electrical work sparks around the substation or plant being repaired
+  ctx.globalCompositeOperation = 'lighter';
+  const pulse = 0.55 + 0.45 * Math.sin(timeSec * 16 + seed * 3.1);
+  const sparkGlow = ctx.createRadialGradient(toX, toY, 0, toX, toY, 15);
+  sparkGlow.addColorStop(0, `rgba(254, 249, 195, ${0.78 * pulse})`);
+  sparkGlow.addColorStop(0.45, `rgba(56, 189, 248, ${0.46 * pulse})`);
+  sparkGlow.addColorStop(1, 'rgba(250, 204, 21, 0)');
+  ctx.fillStyle = sparkGlow;
+  ctx.beginPath();
+  ctx.arc(toX, toY, 15, 0, Math.PI * 2);
+  ctx.fill();
+
+  for (let i = 0; i < 6; i++) {
+    const phase = ((timeSec * 2.8 + seed * 0.41 + i * 0.19) % 1 + 1) % 1;
+    const ang = seed * 4.2 + i * 1.15 + Math.sin(timeSec * 8 + i) * 0.45;
+    const rad = 2 + phase * 12;
+    const sx = toX + Math.cos(ang) * rad;
+    const sy = toY + Math.sin(ang) * rad - phase * 4;
+    const alpha = (1 - phase) * 0.92;
+    ctx.fillStyle = i % 2 === 0 ? `rgba(254, 240, 138, ${alpha})` : `rgba(125, 211, 252, ${alpha})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 1.35 * (1 - phase * 0.4), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+export interface NightCityLightNode {
+  lat: number;
+  lng: number;
+  tier: 1 | 2 | 3; // 3 = major metro, 2 = city, 1 = town/village
+  radiusKm: number;
+  weight: number; // relative brightness (1.0 - 1.65)
+  seed: number;
+  country: 'UA' | 'RU' | 'OTHER';
+  oblastNorm?: string;
+}
+
+let cachedNightHaloStamp: HTMLCanvasElement | null = null;
+let cachedNightCoreStamp: HTMLCanvasElement | null = null;
+let cachedNightWhiteHotStamp: HTMLCanvasElement | null = null;
+let cachedNightLampCombinedStamp: HTMLCanvasElement | null = null;
+
+function ensureNightLightStamps() {
+  if (!cachedNightHaloStamp && typeof document !== 'undefined') {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const g = c.getContext('2d');
+    if (g) {
+      const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+      grad.addColorStop(0, 'rgba(255, 196, 86, 0.56)');
+      grad.addColorStop(0.32, 'rgba(245, 148, 38, 0.30)');
+      grad.addColorStop(0.66, 'rgba(205, 92, 18, 0.10)');
+      grad.addColorStop(1, 'rgba(140, 46, 6, 0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 128, 128);
+    }
+    cachedNightHaloStamp = c;
+  }
+  if (!cachedNightCoreStamp && typeof document !== 'undefined') {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const g = c.getContext('2d');
+    if (g) {
+      const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grad.addColorStop(0, 'rgba(255, 246, 206, 0.92)');
+      grad.addColorStop(0.28, 'rgba(255, 208, 102, 0.58)');
+      grad.addColorStop(0.62, 'rgba(238, 138, 18, 0.16)');
+      grad.addColorStop(1, 'rgba(210, 78, 10, 0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 64, 64);
+    }
+    cachedNightCoreStamp = c;
+  }
+  if (!cachedNightWhiteHotStamp && typeof document !== 'undefined') {
+    const c = document.createElement('canvas');
+    c.width = 32;
+    c.height = 32;
+    const g = c.getContext('2d');
+    if (g) {
+      const grad = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+      grad.addColorStop(0, 'rgba(255, 251, 232, 0.96)');
+      grad.addColorStop(0.35, 'rgba(255, 218, 122, 0.62)');
+      grad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 32, 32);
+    }
+    cachedNightWhiteHotStamp = c;
+  }
+  if (!cachedNightLampCombinedStamp && typeof document !== 'undefined') {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const g = c.getContext('2d');
+    if (g) {
+      // Single pre-baked multi-stage sodium lamp sprite (soft amber halo + warm core + bright pinpoint)
+      const outer = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      outer.addColorStop(0, 'rgba(255, 250, 224, 0.96)');
+      outer.addColorStop(0.14, 'rgba(255, 218, 122, 0.78)');
+      outer.addColorStop(0.32, 'rgba(245, 166, 56, 0.44)');
+      outer.addColorStop(0.62, 'rgba(215, 102, 22, 0.16)');
+      outer.addColorStop(1, 'rgba(140, 46, 6, 0)');
+      g.fillStyle = outer;
+      g.fillRect(0, 0, 64, 64);
+    }
+    cachedNightLampCombinedStamp = c;
+  }
+}
+
+export function drawSatelliteCityLights(
+  ctx: CanvasRenderingContext2D,
+  projectPt: (lat: number, lng: number) => { x: number; y: number },
+  viewW: number,
+  viewH: number,
+  zoomNow: number,
+  pxPerKm: number,
+  nightLightAlpha: number,
+  blackoutOblasts: Set<string>,
+  cities: NightCityLightNode[],
+  timeSec: number,
+) {
+  if (nightLightAlpha <= 0.015 || cities.length === 0) return;
+  ensureNightLightStamps();
+  const haloStamp = cachedNightHaloStamp;
+  const coreStamp = cachedNightCoreStamp;
+  const hotStamp = cachedNightWhiteHotStamp;
+  const lampStamp = cachedNightLampCombinedStamp;
+  if (!haloStamp || !coreStamp || !hotStamp || !lampStamp) return;
+
+  // Brighter & sharper as the user zooms in so city streets and small towns stand out clearly
+  const closeZoomT = Math.max(0, Math.min(1, (zoomNow - 6.2) / 5.5));
+  const zoomClarityBoost = 1 + closeZoomT * 0.42;
+  const overviewScale = Math.max(0.68, Math.min(1.28, Math.pow(1.12, zoomNow - 5)));
+  const lampBasePx = 2.4 + closeZoomT * 1.45;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  for (let i = 0; i < cities.length; i++) {
+    const city = cities[i];
+
+    const minPx =
+      city.tier === 3
+        ? 10.5 * overviewScale
+        : city.tier === 2
+          ? 6.2 * overviewScale
+          : 3.9 * overviewScale;
+    const urbanPx = Math.max(minPx, city.radiusKm * pxPerKm);
+    const margin = Math.max(70, urbanPx * 1.55);
+
+    const pt = projectPt(city.lat, city.lng);
+    if (pt.x < -margin || pt.x > viewW + margin || pt.y < -margin || pt.y > viewH + margin) {
+      continue;
+    }
+
+    const isBlackout =
+      city.country === 'UA' &&
+      Boolean(city.oblastNorm) &&
+      blackoutOblasts.has(city.oblastNorm!);
+
+    const gridPowerMod = isBlackout ? 0.08 : 1.0;
+    const subtleTwinkle = 0.96 + 0.04 * Math.sin(timeSec * 1.15 + city.seed * 7.3);
+    const alpha = Math.min(1, nightLightAlpha * gridPowerMod * subtleTwinkle);
+    if (alpha <= 0.012) continue;
+
+    const { x, y } = pt;
+
+    if (isBlackout) {
+      const dimR = Math.min(9, urbanPx * 0.35);
+      ctx.globalAlpha = alpha * 0.6;
+      ctx.drawImage(coreStamp, x - dimR, y - dimR, dimR * 2, dimR * 2);
+      continue;
+    }
+
+    // 1. Soft atmospheric city skyglow across the built-up area
+    const skyglowR = urbanPx * (zoomNow >= 7.5 ? 1.2 : 1.45);
+    const baseHaloAlpha =
+      (city.tier === 3 ? 0.48 : city.tier === 2 ? 0.44 : 0.4) * (0.92 + closeZoomT * 0.14);
+    ctx.globalAlpha = Math.min(0.85, alpha * baseHaloAlpha * Math.min(1.18, city.weight));
+    ctx.drawImage(haloStamp, x - skyglowR, y - skyglowR, skyglowR * 2, skyglowR * 2);
+
+    // 2. Warm downtown center glow (capped in pixels so zooming never creates a giant blinding sun)
+    const centerGlowR = Math.min(22, Math.max(3.6, urbanPx * 0.42));
+    ctx.globalAlpha = Math.min(
+      0.92,
+      alpha * (city.tier === 3 ? 0.64 : city.tier === 2 ? 0.58 : 0.54) * zoomClarityBoost,
+    );
+    ctx.drawImage(coreStamp, x - centerGlowR, y - centerGlowR, centerGlowR * 2, centerGlowR * 2);
+
+    const centerDotR = Math.min(4.8, Math.max(1.8, lampBasePx * (city.tier === 3 ? 1.3 : 1.05)));
+    ctx.globalAlpha = Math.min(0.95, alpha * 0.82 * zoomClarityBoost);
+    ctx.drawImage(hotStamp, x - centerDotR, y - centerDotR, centerDotR * 2, centerDotR * 2);
+
+    // 3. District warm light pools when zooming in (illuminates quarters & blocks organically)
+    const closeFactor = Math.max(0, Math.min(1, (urbanPx - 10) / 170));
+    if (urbanPx >= 16) {
+      const poolCount =
+        city.tier === 3
+          ? Math.round(5 + closeFactor * 16)
+          : city.tier === 2
+            ? Math.round(3 + closeFactor * 10)
+            : Math.round(2 + closeFactor * 6);
+      const poolR = Math.max(10, Math.min(34, urbanPx * 0.2));
+      for (let p = 0; p < poolCount; p++) {
+        const frac = Math.sqrt((p + 0.5) / poolCount) * 0.92;
+        const ang = p * 2.399963 + city.seed * 17.7;
+        const warp =
+          0.74 +
+          0.22 * Math.sin(ang * 2 + city.seed * 8.1) +
+          0.12 * Math.cos(ang * 3 - city.seed * 5.4);
+        const dist = urbanPx * frac * warp;
+        const px = x + Math.cos(ang) * dist;
+        const py = y + Math.sin(ang) * dist;
+        if (px < -poolR || px > viewW + poolR || py < -poolR || py > viewH + poolR) continue;
+        ctx.globalAlpha = Math.min(0.58, alpha * 0.31 * (1 - frac * 0.35) * zoomClarityBoost);
+        ctx.drawImage(haloStamp, px - poolR, py - poolR, poolR * 2, poolR * 2);
+      }
+    }
+
+    // 4. Organic urban block & avenue street lights (single combined lamp blit per node -> 3x fewer drawImage calls)
+    if (urbanPx >= 5 || city.tier >= 2) {
+      const dotCount =
+        city.tier === 3
+          ? Math.round(8 + closeFactor * 78)
+          : city.tier === 2
+            ? Math.round(5 + closeFactor * 42)
+            : Math.round(4 + closeFactor * 22);
+
+      for (let d = 0; d < dotCount; d++) {
+        const frac = Math.sqrt((d + 0.35) / dotCount);
+        const ang = d * 2.399963 + city.seed * 23.1;
+        const shapeWarp =
+          0.7 +
+          0.26 * Math.sin(ang * 2 + city.seed * 9.3) +
+          0.16 * Math.cos(ang * 5 - city.seed * 6.1);
+        const radialJit = 0.88 + 0.24 * Math.sin(d * 1.9 + city.seed * 13.7);
+        const dist = urbanPx * frac * shapeWarp * radialJit;
+        const dx = x + Math.cos(ang) * dist;
+        const dy = y + Math.sin(ang) * dist;
+        if (dx < -24 || dx > viewW + 24 || dy < -24 || dy > viewH + 24) continue;
+
+        const falloff = 1 - frac * 0.38;
+        const lampSizeVar = 0.8 + (d % 4) * 0.16;
+        const lampR = Math.min(13, lampBasePx * (2.6 + (d % 3) * 0.7) * lampSizeVar);
+
+        ctx.globalAlpha = Math.min(0.92, alpha * (0.7 + (d % 2) * 0.16) * falloff * zoomClarityBoost);
+        ctx.drawImage(lampStamp, dx - lampR, dy - lampR, lampR * 2, lampR * 2);
+      }
+    }
+  }
+
+  ctx.restore();
+}
+
+
+
+
+
