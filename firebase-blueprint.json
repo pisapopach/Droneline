@@ -1,0 +1,48 @@
+{
+  "entities": {
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public player leaderboard record keyed by verified Firebase Auth UID. Strictly PII-free.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID of the player.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Public display nickname chosen by the player.",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[^\\n\\r\\t]+$"
+        },
+        "totalSeconds": {
+          "type": "integer",
+          "description": "Accumulated active playtime in seconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-update timestamp."
+        }
+      },
+      "required": ["uid", "nickname", "totalSeconds", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/leaderboard/{uid}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Public global leaderboard profiles keyed by Google Auth UID so returning with the same email preserves nickname and playtime without exposing email PII."
+    }
+  }
+}

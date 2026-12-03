@@ -15,6 +15,8 @@ class TacticalSoundEngine {
   private activeExplosionVoices = 0;
   private lastExplosionPlayedMs = 0;
   private lastAirExplosionPlayedMs = 0;
+  private uiNoiseBuffer: AudioBuffer | null = null;
+  private lastUiSoundMs = 0;
 
   // Background Air-Raid Siren & Munition Audio state
   private sirenEnabled = true;
@@ -1102,60 +1104,194 @@ class TacticalSoundEngine {
     nodes.flakGain.gain.setTargetAtTime(Math.max(0.0001, flakTarget), now, 0.07);
   }
 
+  private getUiNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (!this.uiNoiseBuffer || this.uiNoiseBuffer.sampleRate !== ctx.sampleRate) {
+      this.uiNoiseBuffer = this.createWhiteNoiseBuffer(ctx, 0.04);
+    }
+    return this.uiNoiseBuffer;
+  }
+
   /**
-   * Crisp hardware / tactical console button clicks instead of synthetic sine sweeps.
+   * Plays a crisp default click only if another UI sound didn't just trigger
+   * during the same DOM click event bubble.
+   */
+  playUiClickAuto() {
+    if (performance.now() - this.lastUiSoundMs < 55) return;
+    this.playUiClick('tap');
+  }
+
+  /**
+   * Multi-layered tactile mechanical switch & modern tactical console UI sounds.
    */
   playUiClick(variant: 'tap' | 'toggle' | 'tab' | 'back' | 'confirm' = 'tap') {
+    this.lastUiSoundMs = performance.now();
     const g = this.ensureGraph();
     if (!g) return;
     const { ctx, dry } = g;
+    const wet = this.reverbNode!;
     const now = ctx.currentTime;
+    const jitter = 0.97 + Math.random() * 0.06;
+    const noiseBuf = this.getUiNoiseBuffer(ctx);
 
-    // 1. Short mechanical switch transient (filtered crisp click)
+    // 1. Crisp micro-switch mechanical contact click (filtered burst + 9ms impulse drop)
     const snap = ctx.createBufferSource();
-    snap.buffer = this.createWhiteNoiseBuffer(ctx, 0.025);
+    snap.buffer = noiseBuf;
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
     bp.frequency.setValueAtTime(
-      variant === 'confirm' ? 2900 : variant === 'tab' ? 2400 : variant === 'back' ? 1650 : 2150,
+      (variant === 'confirm'
+        ? 3300
+        : variant === 'toggle'
+          ? 3000
+          : variant === 'tab'
+            ? 2750
+            : variant === 'back'
+              ? 1850
+              : 2550) * jitter,
       now,
     );
-    bp.Q.value = 2.4;
+    bp.Q.value = 1.9;
 
     const sg = ctx.createGain();
-    sg.gain.setValueAtTime(variant === 'confirm' ? 0.14 : 0.11, now);
-    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
+    sg.gain.setValueAtTime(variant === 'confirm' ? 0.16 : variant === 'toggle' ? 0.145 : 0.13, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.017);
     snap.connect(bp);
     bp.connect(sg);
     sg.connect(dry);
-    snap.start(now);
+    snap.start(now, 0, 0.02);
 
-    // 2. Subtle housing body resonance
-    const body = ctx.createOscillator();
+    const tick = ctx.createOscillator();
+    const tg = ctx.createGain();
+    tick.type = 'sine';
+    tick.frequency.setValueAtTime((variant === 'back' ? 1750 : 2500) * jitter, now);
+    tick.frequency.exponentialRampToValueAtTime(340 * jitter, now + 0.011);
+    tg.gain.setValueAtTime(0.095, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.013);
+    tick.connect(tg);
+    tg.connect(dry);
+    tick.start(now);
+    tick.stop(now + 0.015);
+
+    // 2. Warm tactile keycap/housing "thock" punch
+    const thock = ctx.createOscillator();
     const bg = ctx.createGain();
-    body.type = 'triangle';
+    thock.type = 'triangle';
     if (variant === 'confirm') {
-      body.frequency.setValueAtTime(340, now);
-      body.frequency.exponentialRampToValueAtTime(510, now + 0.036);
+      thock.frequency.setValueAtTime(275 * jitter, now);
+      thock.frequency.exponentialRampToValueAtTime(118 * jitter, now + 0.032);
+      bg.gain.setValueAtTime(0.11, now);
     } else if (variant === 'back') {
-      body.frequency.setValueAtTime(310, now);
-      body.frequency.exponentialRampToValueAtTime(195, now + 0.035);
-    } else if (variant === 'toggle') {
-      body.frequency.setValueAtTime(420, now);
-      body.frequency.exponentialRampToValueAtTime(260, now + 0.024);
+      thock.frequency.setValueAtTime(260 * jitter, now);
+      thock.frequency.exponentialRampToValueAtTime(92 * jitter, now + 0.038);
+      bg.gain.setValueAtTime(0.095, now);
     } else {
-      body.frequency.setValueAtTime(variant === 'tab' ? 380 : 295, now);
-      body.frequency.exponentialRampToValueAtTime(150, now + 0.026);
+      thock.frequency.setValueAtTime((variant === 'tab' ? 290 : 240) * jitter, now);
+      thock.frequency.exponentialRampToValueAtTime(98 * jitter, now + 0.028);
+      bg.gain.setValueAtTime(0.095, now);
     }
-    bg.gain.setValueAtTime(0.065, now);
     bg.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
-    body.connect(bg);
+    thock.connect(bg);
     bg.connect(dry);
-    body.start(now);
-    body.stop(now + 0.045);
+    thock.start(now);
+    thock.stop(now + 0.044);
+
+    // 3. Variant signature character
+    if (variant === 'confirm') {
+      // Bright dual-note tactical lock-on chime
+      const notes = [
+        { f: 587.33 * jitter, dt: 0.004, dur: 0.055, vol: 0.075 },
+        { f: 880.0 * jitter, dt: 0.034, dur: 0.09, vol: 0.088 },
+      ];
+      for (const n of notes) {
+        const t = now + n.dt;
+        const osc = ctx.createOscillator();
+        const gNote = ctx.createGain();
+        const wetTap = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(n.f, t);
+        gNote.gain.setValueAtTime(0.001, t);
+        gNote.gain.linearRampToValueAtTime(n.vol, t + 0.005);
+        gNote.gain.exponentialRampToValueAtTime(0.0008, t + n.dur);
+        wetTap.gain.value = 0.22;
+        osc.connect(gNote);
+        gNote.connect(dry);
+        gNote.connect(wetTap);
+        wetTap.connect(wet);
+        osc.start(t);
+        osc.stop(t + n.dur + 0.01);
+      }
+    } else if (variant === 'toggle') {
+      // Secondary spring relay rebound click (+26ms)
+      const t2 = now + 0.026;
+      const spring = ctx.createBufferSource();
+      spring.buffer = noiseBuf;
+      const bp2 = ctx.createBiquadFilter();
+      bp2.type = 'bandpass';
+      bp2.frequency.setValueAtTime(3600 * jitter, t2);
+      bp2.Q.value = 2.6;
+      const sg2 = ctx.createGain();
+      sg2.gain.setValueAtTime(0.085, t2);
+      sg2.gain.exponentialRampToValueAtTime(0.001, t2 + 0.014);
+      spring.connect(bp2);
+      bp2.connect(sg2);
+      sg2.connect(dry);
+      spring.start(t2, 0.005, 0.016);
+
+      const chirp = ctx.createOscillator();
+      const cg = ctx.createGain();
+      chirp.type = 'sine';
+      chirp.frequency.setValueAtTime(540 * jitter, t2);
+      chirp.frequency.exponentialRampToValueAtTime(790 * jitter, t2 + 0.022);
+      cg.gain.setValueAtTime(0.055, t2);
+      cg.gain.exponentialRampToValueAtTime(0.001, t2 + 0.026);
+      chirp.connect(cg);
+      cg.connect(dry);
+      chirp.start(t2);
+      chirp.stop(t2 + 0.03);
+    } else if (variant === 'tab') {
+      // Crisp glass-like precision selector pip
+      const pip = ctx.createOscillator();
+      const pg = ctx.createGain();
+      pip.type = 'sine';
+      pip.frequency.setValueAtTime(700 * jitter, now);
+      pip.frequency.exponentialRampToValueAtTime(1060 * jitter, now + 0.026);
+      pg.gain.setValueAtTime(0.052, now);
+      pg.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+      pip.connect(pg);
+      pg.connect(dry);
+      pip.start(now);
+      pip.stop(now + 0.036);
+    } else if (variant === 'back') {
+      // Soft descending detent tone
+      const backTone = ctx.createOscillator();
+      const btg = ctx.createGain();
+      backTone.type = 'sine';
+      backTone.frequency.setValueAtTime(460 * jitter, now);
+      backTone.frequency.exponentialRampToValueAtTime(215 * jitter, now + 0.044);
+      btg.gain.setValueAtTime(0.058, now);
+      btg.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
+      backTone.connect(btg);
+      btg.connect(dry);
+      backTone.start(now);
+      backTone.stop(now + 0.052);
+    } else {
+      // Subtle crisp crystalline overtone pop on general tap
+      const sheen = ctx.createOscillator();
+      const shg = ctx.createGain();
+      sheen.type = 'sine';
+      sheen.frequency.setValueAtTime(860 * jitter, now);
+      sheen.frequency.exponentialRampToValueAtTime(1140 * jitter, now + 0.018);
+      shg.gain.setValueAtTime(0.036, now);
+      shg.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
+      sheen.connect(shg);
+      shg.connect(dry);
+      sheen.start(now);
+      sheen.stop(now + 0.025);
+    }
   }
 
   playPlaceLauncher() {
+    this.lastUiSoundMs = performance.now();
     const g = this.ensureGraph();
     if (!g) return;
     const { ctx, dry } = g;
@@ -1194,6 +1330,7 @@ class TacticalSoundEngine {
   }
 
   playBlocked() {
+    this.lastUiSoundMs = performance.now();
     const g = this.ensureGraph();
     if (!g) return;
     const { ctx, dry } = g;

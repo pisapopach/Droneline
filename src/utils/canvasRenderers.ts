@@ -5026,10 +5026,10 @@ function ensureNightLightStamps() {
     const g = c.getContext('2d');
     if (g) {
       const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-      grad.addColorStop(0, 'rgba(255, 196, 86, 0.56)');
-      grad.addColorStop(0.32, 'rgba(245, 148, 38, 0.30)');
-      grad.addColorStop(0.66, 'rgba(205, 92, 18, 0.10)');
-      grad.addColorStop(1, 'rgba(140, 46, 6, 0)');
+      grad.addColorStop(0, 'rgba(255, 224, 146, 0.48)');
+      grad.addColorStop(0.32, 'rgba(244, 176, 68, 0.24)');
+      grad.addColorStop(0.68, 'rgba(205, 118, 28, 0.08)');
+      grad.addColorStop(1, 'rgba(140, 62, 10, 0)');
       g.fillStyle = grad;
       g.fillRect(0, 0, 128, 128);
     }
@@ -5042,10 +5042,10 @@ function ensureNightLightStamps() {
     const g = c.getContext('2d');
     if (g) {
       const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-      grad.addColorStop(0, 'rgba(255, 246, 206, 0.92)');
-      grad.addColorStop(0.28, 'rgba(255, 208, 102, 0.58)');
-      grad.addColorStop(0.62, 'rgba(238, 138, 18, 0.16)');
-      grad.addColorStop(1, 'rgba(210, 78, 10, 0)');
+      grad.addColorStop(0, 'rgba(255, 250, 224, 0.94)');
+      grad.addColorStop(0.28, 'rgba(255, 222, 138, 0.56)');
+      grad.addColorStop(0.64, 'rgba(232, 152, 42, 0.14)');
+      grad.addColorStop(1, 'rgba(195, 96, 16, 0)');
       g.fillStyle = grad;
       g.fillRect(0, 0, 64, 64);
     }
@@ -5058,9 +5058,9 @@ function ensureNightLightStamps() {
     const g = c.getContext('2d');
     if (g) {
       const grad = g.createRadialGradient(16, 16, 0, 16, 16, 16);
-      grad.addColorStop(0, 'rgba(255, 251, 232, 0.96)');
-      grad.addColorStop(0.35, 'rgba(255, 218, 122, 0.62)');
-      grad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      grad.addColorStop(0, 'rgba(255, 252, 238, 0.98)');
+      grad.addColorStop(0.38, 'rgba(255, 232, 160, 0.60)');
+      grad.addColorStop(1, 'rgba(240, 175, 58, 0)');
       g.fillStyle = grad;
       g.fillRect(0, 0, 32, 32);
     }
@@ -5072,13 +5072,13 @@ function ensureNightLightStamps() {
     c.height = 64;
     const g = c.getContext('2d');
     if (g) {
-      // Single pre-baked multi-stage sodium lamp sprite (soft amber halo + warm core + bright pinpoint)
+      // NASA Black Marble matched sodium/LED street lamp sprite (ivory-white core -> warm gold -> amber edge)
       const outer = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-      outer.addColorStop(0, 'rgba(255, 250, 224, 0.96)');
-      outer.addColorStop(0.14, 'rgba(255, 218, 122, 0.78)');
-      outer.addColorStop(0.32, 'rgba(245, 166, 56, 0.44)');
-      outer.addColorStop(0.62, 'rgba(215, 102, 22, 0.16)');
-      outer.addColorStop(1, 'rgba(140, 46, 6, 0)');
+      outer.addColorStop(0, 'rgba(255, 252, 236, 0.96)');
+      outer.addColorStop(0.16, 'rgba(255, 228, 152, 0.78)');
+      outer.addColorStop(0.36, 'rgba(242, 176, 66, 0.40)');
+      outer.addColorStop(0.66, 'rgba(212, 120, 28, 0.14)');
+      outer.addColorStop(1, 'rgba(140, 62, 10, 0)');
       g.fillStyle = outer;
       g.fillRect(0, 0, 64, 64);
     }
@@ -5099,6 +5099,12 @@ export function drawSatelliteCityLights(
   timeSec: number,
 ) {
   if (nightLightAlpha <= 0.015 || cities.length === 0) return;
+  // At regional zoom (<= 8.0), real NASA Black Marble handles major cities while subtle pinpoints accent smaller towns;
+  // above zoom 8.2, fade out centroid circles completely so real street-grid night lights stay razor-sharp with zero blur.
+  const fadeOutForRealStreets = Math.max(0, Math.min(1, (9.6 - zoomNow) / 1.4));
+  const detailBlend = Math.min(0.45, Math.max(0.16, (zoomNow - 6.8) / 2.6)) * fadeOutForRealStreets;
+  if (detailBlend <= 0.015) return;
+
   ensureNightLightStamps();
   const haloStamp = cachedNightHaloStamp;
   const coreStamp = cachedNightCoreStamp;
@@ -5106,11 +5112,9 @@ export function drawSatelliteCityLights(
   const lampStamp = cachedNightLampCombinedStamp;
   if (!haloStamp || !coreStamp || !hotStamp || !lampStamp) return;
 
-  // Brighter & sharper as the user zooms in so city streets and small towns stand out clearly
-  const closeZoomT = Math.max(0, Math.min(1, (zoomNow - 6.2) / 5.5));
-  const zoomClarityBoost = 1 + closeZoomT * 0.42;
-  const overviewScale = Math.max(0.68, Math.min(1.28, Math.pow(1.12, zoomNow - 5)));
-  const lampBasePx = 2.4 + closeZoomT * 1.45;
+  const closeZoomT = Math.max(0, Math.min(1, (zoomNow - 6.8) / 5.2));
+  const zoomClarityBoost = 0.85 + closeZoomT * 0.45;
+  const lampBasePx = 1.9 + closeZoomT * 1.25;
 
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
@@ -5120,12 +5124,12 @@ export function drawSatelliteCityLights(
 
     const minPx =
       city.tier === 3
-        ? 10.5 * overviewScale
+        ? 8.5
         : city.tier === 2
-          ? 6.2 * overviewScale
-          : 3.9 * overviewScale;
+          ? 5.0
+          : 3.0;
     const urbanPx = Math.max(minPx, city.radiusKm * pxPerKm);
-    const margin = Math.max(70, urbanPx * 1.55);
+    const margin = Math.max(55, urbanPx * 1.4);
 
     const pt = projectPt(city.lat, city.lng);
     if (pt.x < -margin || pt.x > viewW + margin || pt.y < -margin || pt.y > viewH + margin) {
@@ -5137,92 +5141,76 @@ export function drawSatelliteCityLights(
       Boolean(city.oblastNorm) &&
       blackoutOblasts.has(city.oblastNorm!);
 
-    const gridPowerMod = isBlackout ? 0.08 : 1.0;
-    const subtleTwinkle = 0.96 + 0.04 * Math.sin(timeSec * 1.15 + city.seed * 7.3);
-    const alpha = Math.min(1, nightLightAlpha * gridPowerMod * subtleTwinkle);
-    if (alpha <= 0.012) continue;
+    // Blackout oblasts go dark (suppress lights completely except tiny faint ember if close)
+    if (isBlackout) continue;
+
+    const subtleTwinkle = 0.97 + 0.03 * Math.sin(timeSec * 1.1 + city.seed * 7.3);
+    const alpha = Math.min(1, nightLightAlpha * detailBlend * subtleTwinkle);
+    if (alpha <= 0.015) continue;
 
     const { x, y } = pt;
 
-    if (isBlackout) {
-      const dimR = Math.min(9, urbanPx * 0.35);
-      ctx.globalAlpha = alpha * 0.6;
-      ctx.drawImage(coreStamp, x - dimR, y - dimR, dimR * 2, dimR * 2);
-      continue;
-    }
-
-    // 1. Soft atmospheric city skyglow across the built-up area
-    const skyglowR = urbanPx * (zoomNow >= 7.5 ? 1.2 : 1.45);
-    const baseHaloAlpha =
-      (city.tier === 3 ? 0.48 : city.tier === 2 ? 0.44 : 0.4) * (0.92 + closeZoomT * 0.14);
-    ctx.globalAlpha = Math.min(0.85, alpha * baseHaloAlpha * Math.min(1.18, city.weight));
-    ctx.drawImage(haloStamp, x - skyglowR, y - skyglowR, skyglowR * 2, skyglowR * 2);
-
-    // 2. Warm downtown center glow (capped in pixels so zooming never creates a giant blinding sun)
-    const centerGlowR = Math.min(22, Math.max(3.6, urbanPx * 0.42));
-    ctx.globalAlpha = Math.min(
-      0.92,
-      alpha * (city.tier === 3 ? 0.64 : city.tier === 2 ? 0.58 : 0.54) * zoomClarityBoost,
-    );
+    // 1. Subtle core highlight matching NASA Black Marble center intensity
+    const centerGlowR = Math.min(14, Math.max(2.6, urbanPx * 0.28));
+    ctx.globalAlpha = Math.min(0.68, alpha * (city.tier === 3 ? 0.48 : 0.36) * zoomClarityBoost);
     ctx.drawImage(coreStamp, x - centerGlowR, y - centerGlowR, centerGlowR * 2, centerGlowR * 2);
 
-    const centerDotR = Math.min(4.8, Math.max(1.8, lampBasePx * (city.tier === 3 ? 1.3 : 1.05)));
-    ctx.globalAlpha = Math.min(0.95, alpha * 0.82 * zoomClarityBoost);
+    const centerDotR = Math.min(3.4, Math.max(1.4, lampBasePx * (city.tier === 3 ? 1.15 : 0.9)));
+    ctx.globalAlpha = Math.min(0.78, alpha * 0.62 * zoomClarityBoost);
     ctx.drawImage(hotStamp, x - centerDotR, y - centerDotR, centerDotR * 2, centerDotR * 2);
 
-    // 3. District warm light pools when zooming in (illuminates quarters & blocks organically)
-    const closeFactor = Math.max(0, Math.min(1, (urbanPx - 10) / 170));
-    if (urbanPx >= 16) {
+    // 2. Organic clustered street-lamp micro-points when zooming in (matches NASA Black Marble look)
+    const closeFactor = Math.max(0, Math.min(1, (urbanPx - 10) / 160));
+    if (urbanPx >= 14) {
       const poolCount =
         city.tier === 3
-          ? Math.round(5 + closeFactor * 16)
+          ? Math.round(4 + closeFactor * 14)
           : city.tier === 2
-            ? Math.round(3 + closeFactor * 10)
-            : Math.round(2 + closeFactor * 6);
-      const poolR = Math.max(10, Math.min(34, urbanPx * 0.2));
+            ? Math.round(3 + closeFactor * 8)
+            : Math.round(2 + closeFactor * 5);
+      const poolR = Math.max(7, Math.min(22, urbanPx * 0.14));
       for (let p = 0; p < poolCount; p++) {
-        const frac = Math.sqrt((p + 0.5) / poolCount) * 0.92;
+        const frac = Math.sqrt((p + 0.5) / poolCount) * 0.88;
         const ang = p * 2.399963 + city.seed * 17.7;
         const warp =
-          0.74 +
+          0.72 +
           0.22 * Math.sin(ang * 2 + city.seed * 8.1) +
           0.12 * Math.cos(ang * 3 - city.seed * 5.4);
         const dist = urbanPx * frac * warp;
         const px = x + Math.cos(ang) * dist;
         const py = y + Math.sin(ang) * dist;
         if (px < -poolR || px > viewW + poolR || py < -poolR || py > viewH + poolR) continue;
-        ctx.globalAlpha = Math.min(0.58, alpha * 0.31 * (1 - frac * 0.35) * zoomClarityBoost);
+        ctx.globalAlpha = Math.min(0.42, alpha * 0.24 * (1 - frac * 0.35) * zoomClarityBoost);
         ctx.drawImage(haloStamp, px - poolR, py - poolR, poolR * 2, poolR * 2);
       }
     }
 
-    // 4. Organic urban block & avenue street lights (single combined lamp blit per node -> 3x fewer drawImage calls)
-    if (urbanPx >= 5 || city.tier >= 2) {
+    if (urbanPx >= 8) {
       const dotCount =
         city.tier === 3
-          ? Math.round(8 + closeFactor * 78)
+          ? Math.round(8 + closeFactor * 74)
           : city.tier === 2
-            ? Math.round(5 + closeFactor * 42)
-            : Math.round(4 + closeFactor * 22);
+            ? Math.round(5 + closeFactor * 40)
+            : Math.round(4 + closeFactor * 20);
 
       for (let d = 0; d < dotCount; d++) {
         const frac = Math.sqrt((d + 0.35) / dotCount);
         const ang = d * 2.399963 + city.seed * 23.1;
         const shapeWarp =
-          0.7 +
+          0.68 +
           0.26 * Math.sin(ang * 2 + city.seed * 9.3) +
           0.16 * Math.cos(ang * 5 - city.seed * 6.1);
-        const radialJit = 0.88 + 0.24 * Math.sin(d * 1.9 + city.seed * 13.7);
+        const radialJit = 0.86 + 0.26 * Math.sin(d * 1.9 + city.seed * 13.7);
         const dist = urbanPx * frac * shapeWarp * radialJit;
         const dx = x + Math.cos(ang) * dist;
         const dy = y + Math.sin(ang) * dist;
-        if (dx < -24 || dx > viewW + 24 || dy < -24 || dy > viewH + 24) continue;
+        if (dx < -18 || dx > viewW + 18 || dy < -18 || dy > viewH + 18) continue;
 
-        const falloff = 1 - frac * 0.38;
-        const lampSizeVar = 0.8 + (d % 4) * 0.16;
-        const lampR = Math.min(13, lampBasePx * (2.6 + (d % 3) * 0.7) * lampSizeVar);
+        const falloff = 1 - frac * 0.42;
+        const lampSizeVar = 0.75 + (d % 4) * 0.14;
+        const lampR = Math.min(9.5, lampBasePx * (2.1 + (d % 3) * 0.55) * lampSizeVar);
 
-        ctx.globalAlpha = Math.min(0.92, alpha * (0.7 + (d % 2) * 0.16) * falloff * zoomClarityBoost);
+        ctx.globalAlpha = Math.min(0.84, alpha * (0.64 + (d % 2) * 0.16) * falloff * zoomClarityBoost);
         ctx.drawImage(lampStamp, dx - lampR, dy - lampR, lampR * 2, lampR * 2);
       }
     }

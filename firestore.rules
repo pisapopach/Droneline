@@ -1,0 +1,87 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny safety net for all unmodeled collections and operations
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    // Matches LeaderboardEntry entity in firebase-blueprint.json
+    function isValidLeaderboardEntry(data, uid) {
+      return data.keys().hasAll(['uid', 'nickname', 'totalSeconds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'nickname', 'totalSeconds', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && data.nickname is string
+        && data.nickname.size() >= 1
+        && data.nickname.size() <= 24
+        && data.nickname.trim().size() >= 1
+        && data.nickname.matches('^[^\\n\\r\\t]+$')
+        && data.totalSeconds is int
+        && data.totalSeconds >= 0
+        && data.totalSeconds <= 315360000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /leaderboard/{uid} {
+      // Strictly PII-free public leaderboard documents: visible across all players
+      allow get: if isValidId(uid);
+      allow list: if request.query.limit <= 100;
+
+      allow create: if isOwner(uid)
+        && isValidId(uid)
+        && isValidLeaderboardEntry(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(uid)
+        && isValidId(uid)
+        && isValidLeaderboardEntry(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update display nickname only
+          (incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'updatedAt']))
+          ||
+          // Action 2: Sync accumulated playtime (monotonically non-decreasing, bounded per sync)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'totalSeconds', 'updatedAt'])
+            && incoming().totalSeconds >= existing().totalSeconds
+            && incoming().totalSeconds <= existing().totalSeconds + 86400
+          )
+        );
+
+      allow delete: if false;
+    }
+  }
+}

@@ -14,6 +14,7 @@ import {
   Layers,
   Map as MapIcon,
   Minus,
+  Moon,
   Navigation,
   Plane,
   Play,
@@ -28,6 +29,7 @@ import {
   Shield,
   ShieldAlert,
   SlidersHorizontal,
+  Sun,
   Swords,
   Trash2,
   Undo2,
@@ -137,6 +139,8 @@ interface MobileHudProps {
   onToggleRaions: () => void;
   showLabels: boolean;
   onToggleLabels: () => void;
+  nightEnabled: boolean;
+  onToggleNight: () => void;
   mapStyle: MapStyleId;
   onChangeMapStyle: (style: MapStyleId) => void;
   onReturnToMenu: () => void;
@@ -315,6 +319,8 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
     onToggleRaions,
     showLabels,
     onToggleLabels,
+    nightEnabled,
+    onToggleNight,
     mapStyle,
     onChangeMapStyle,
     onReturnToMenu,
@@ -795,20 +801,20 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
                 onClick={() => {
                   soundFx.playUiClick('toggle');
                   onToggleFrontline();
                 }}
-                className={`flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-lg border text-[11px] font-medium cursor-pointer ${
+                className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium cursor-pointer ${
                   showFrontline
                     ? 'border-red-500/60 bg-red-500/15 text-rose-200'
                     : 'border-slate-800 bg-[#0E1726] text-slate-300'
                 }`}
               >
-                <Swords className="h-3.5 w-3.5" />
+                <Swords className="h-3.5 w-3.5 shrink-0" />
                 <span>{t.frontBtn}</span>
               </button>
               <button
@@ -817,13 +823,13 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                   soundFx.playUiClick('toggle');
                   onToggleRaions();
                 }}
-                className={`flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-lg border text-[11px] font-medium cursor-pointer ${
+                className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium cursor-pointer ${
                   showRaions
                     ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
                     : 'border-slate-800 bg-[#0E1726] text-slate-300'
                 }`}
               >
-                <MapIcon className="h-3.5 w-3.5" />
+                <MapIcon className="h-3.5 w-3.5 shrink-0" />
                 <span>{t.regionsBtn}</span>
               </button>
               <button
@@ -832,14 +838,33 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                   soundFx.playUiClick('toggle');
                   onToggleLabels();
                 }}
-                className={`flex min-h-[40px] flex-col items-center justify-center gap-0.5 rounded-lg border text-[11px] font-medium cursor-pointer ${
+                className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium cursor-pointer ${
                   showLabels
                     ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
                     : 'border-slate-800 bg-[#0E1726] text-slate-300'
                 }`}
               >
-                <Layers className="h-3.5 w-3.5" />
+                <Layers className="h-3.5 w-3.5 shrink-0" />
                 <span>{t.labelsBtn}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playUiClick('toggle');
+                  onToggleNight();
+                }}
+                className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium cursor-pointer ${
+                  nightEnabled
+                    ? 'border-indigo-400/60 bg-indigo-500/20 text-indigo-100'
+                    : 'border-amber-500/50 bg-amber-500/10 text-amber-200'
+                }`}
+              >
+                {nightEnabled ? (
+                  <Moon className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                ) : (
+                  <Sun className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                )}
+                <span>{t.nightBtn}</span>
               </button>
             </div>
 
@@ -2910,6 +2935,28 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                             </button>
                           ))}
                         </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#080D16] p-3">
+                        <div>
+                          <div className="text-xs font-semibold text-slate-100">
+                            {t.nightModeLabel}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {t.nightModeSub}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={onToggleNight}
+                          className={`min-h-[40px] min-w-[64px] shrink-0 rounded-xl border px-3 text-xs font-bold cursor-pointer ${
+                            nightEnabled
+                              ? 'border-indigo-400 bg-indigo-500/25 text-indigo-100'
+                              : 'border-slate-700 bg-slate-800 text-slate-300'
+                          }`}
+                        >
+                          {nightEnabled ? t.onWord : t.offWord}
+                        </button>
                       </div>
 
                       <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#080D16] p-3">

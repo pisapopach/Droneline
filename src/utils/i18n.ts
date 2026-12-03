@@ -115,6 +115,15 @@ export interface UiText {
   youBadge: string;
   leadersEmpty: string;
   leadersHint: string;
+  googleSignInBtn: string;
+  googleSigningInBtn: string;
+  googleSignOutBtn: string;
+  googleAccountLinkedLabel: string;
+  googleAccountPrompt: string;
+  googleAccountRestoredNote: string;
+  nickSavedBadge: string;
+  authPopupCancelled: string;
+  authErrorGeneric: string;
   featurePvo: string;
   featureAir: string;
   featureManual: string;
@@ -171,6 +180,10 @@ export interface UiText {
   regionsBtn: string;
   regionsTitle: string;
   labelsBtn: string;
+  nightBtn: string;
+  nightTitle: string;
+  nightModeLabel: string;
+  nightModeSub: string;
   alertBtn: string;
   alertTitle: string;
   soundBtn: string;
@@ -419,8 +432,17 @@ const UI_TEXT: Record<AppLang, UiText> = {
     playerCol: 'Игрок',
     playtimeCol: 'Время в игре',
     youBadge: 'Вы',
-    leadersEmpty: 'Список пока пуст. Введите никнейм и запустите бой, чтобы время в игре записалось в таблицу.',
+    leadersEmpty: 'Список пока пуст. Войдите через Google, введите никнейм и запустите бой, чтобы время записалось в общую таблицу.',
     leadersHint: 'Время засчитывается автоматически во время игры в песочнице или против ИИ.',
+    googleSignInBtn: 'Войти через Google (почту)',
+    googleSigningInBtn: 'Вход...',
+    googleSignOutBtn: 'Выйти',
+    googleAccountLinkedLabel: 'Почта привязана',
+    googleAccountPrompt: 'Войдите через Google, чтобы другие игроки видели ваш ник и он сохранялся при заходе с этой же почты.',
+    googleAccountRestoredNote: 'Ваш никнейм и время в игре привязаны к этой почте и видны всем игрокам.',
+    nickSavedBadge: 'Сохранено',
+    authPopupCancelled: 'Вход через Google отменён.',
+    authErrorGeneric: 'Не удалось войти через Google. Разрешите всплывающие окна и попробуйте снова.',
     featurePvo: 'Системы ППО и РЛС',
     featureAir: 'Авиация и ракеты',
     featureManual: 'Ручное управление',
@@ -477,6 +499,10 @@ const UI_TEXT: Record<AppLang, UiText> = {
     regionsBtn: 'Регионы',
     regionsTitle: 'Районы и воздушные тревоги',
     labelsBtn: 'Названия',
+    nightBtn: 'Ночь',
+    nightTitle: 'Включить или отключить ночной цикл на карте',
+    nightModeLabel: 'Ночной режим карты',
+    nightModeSub: 'Спутниковая карта ночью (NASA) с 17:00 до 05:00',
     alertBtn: 'Тревога',
     alertTitle: 'Настройки сирен, тревог и языка',
     soundBtn: 'Звук',
@@ -723,8 +749,17 @@ const UI_TEXT: Record<AppLang, UiText> = {
     playerCol: 'Гравець',
     playtimeCol: 'Час у грі',
     youBadge: 'Ви',
-    leadersEmpty: 'Список поки порожній. Введіть нікнейм і запустіть бій, щоб час у грі записався в таблицю.',
+    leadersEmpty: 'Список поки порожній. Увійдіть через Google, введіть нікнейм і запустіть бій, щоб час записався в загальну таблицю.',
     leadersHint: 'Час зараховується автоматично під час гри в пісочниці або проти ШІ.',
+    googleSignInBtn: 'Увійти через Google (пошту)',
+    googleSigningInBtn: 'Вхід...',
+    googleSignOutBtn: 'Вийти',
+    googleAccountLinkedLabel: 'Пошту прив’язано',
+    googleAccountPrompt: 'Увійдіть через Google, щоб інші гравці бачили ваш нік і він зберігався при вході з тієї самої пошти.',
+    googleAccountRestoredNote: 'Ваш нікнейм і час у грі прив’язані до цієї пошти та видимі всім гравцям.',
+    nickSavedBadge: 'Збережено',
+    authPopupCancelled: 'Вхід через Google скасовано.',
+    authErrorGeneric: 'Не вдалося увійти через Google. Дозвольте спливаючі вікна й спробуйте ще раз.',
     featurePvo: 'Системи ППО та РЛС',
     featureAir: 'Авіація та ракети',
     featureManual: 'Ручне керування',
@@ -781,6 +816,10 @@ const UI_TEXT: Record<AppLang, UiText> = {
     regionsBtn: 'Регіони',
     regionsTitle: 'Райони та повітряні тривоги',
     labelsBtn: 'Назви',
+    nightBtn: 'Ніч',
+    nightTitle: 'Увімкнути або вимкнути нічний цикл на мапі',
+    nightModeLabel: 'Нічний режим мапи',
+    nightModeSub: 'Супутникова мапа вночі (NASA) з 17:00 до 05:00',
     alertBtn: 'Тривога',
     alertTitle: 'Налаштування сирен, тривог і мови',
     soundBtn: 'Звук',
@@ -1027,8 +1066,17 @@ const UI_TEXT: Record<AppLang, UiText> = {
     playerCol: 'Player',
     playtimeCol: 'Time Played',
     youBadge: 'You',
-    leadersEmpty: 'No players recorded yet. Enter a nickname and play to log your time in game.',
+    leadersEmpty: 'No players recorded yet. Sign in with Google, enter a nickname, and play to join the global table.',
     leadersHint: 'Playtime is recorded automatically while playing Sandbox or Vs AI.',
+    googleSignInBtn: 'Sign in with Google',
+    googleSigningInBtn: 'Signing in...',
+    googleSignOutBtn: 'Sign out',
+    googleAccountLinkedLabel: 'Email linked',
+    googleAccountPrompt: 'Sign in with Google so other players see your nickname and it stays synced to your email.',
+    googleAccountRestoredNote: 'Your nickname and playtime are linked to this email and visible to all players.',
+    nickSavedBadge: 'Saved',
+    authPopupCancelled: 'Google sign-in cancelled.',
+    authErrorGeneric: 'Could not sign in with Google. Allow popups and try again.',
     featurePvo: 'SAM & Radar Grid',
     featureAir: 'Aviation & Missiles',
     featureManual: 'Manual Control',
@@ -1085,6 +1133,10 @@ const UI_TEXT: Record<AppLang, UiText> = {
     regionsBtn: 'Regions',
     regionsTitle: 'Districts & air raid alerts',
     labelsBtn: 'Labels',
+    nightBtn: 'Night',
+    nightTitle: 'Enable or disable night cycle on map',
+    nightModeLabel: 'Night map cycle',
+    nightModeSub: 'NASA night satellite lights from 17:00 to 05:00',
     alertBtn: 'Alerts',
     alertTitle: 'Siren, alert radius & language settings',
     soundBtn: 'Audio',

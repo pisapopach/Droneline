@@ -76,6 +76,7 @@ import {
 import {
   prewarmTheaterOverviewTiles,
   SmoothCachedTileLayer,
+  transformDarkGrayToNightCityLights,
 } from '../utils/smoothTileLayer';
 import {
   deepstateOccupiedGeoJson,
@@ -450,6 +451,13 @@ export const MAP_STYLES: Array<{
   },
 ];
 
+// NASA Earth Observatory / GIBS VIIRS Black Marble real nighttime satellite imagery of Earth & Ukraine
+const NASA_BLACK_MARBLE_URL =
+  'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png';
+// ArcGIS World Dark Gray Base (maxNativeZoom 16, zero labels, CORS enabled) -> transformed on load into razor-sharp real street & urban night lights
+const ARCGIS_DARK_GRAY_URL =
+  'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+
 export interface SelectedFlightInfo {
   id: string;
   munitionId: MunitionId;
@@ -512,6 +520,7 @@ interface TacticalMapProps {
   showLabels: boolean;
   showRaions: boolean;
   showFrontline: boolean;
+  nightEnabled?: boolean;
   alertRadiusKm: number;
   alertHoldoverSec: number;
   clearSignal: number;
@@ -1741,6 +1750,7 @@ export const TacticalMap = memo(function TacticalMap({
   showLabels,
   showRaions,
   showFrontline,
+  nightEnabled = true,
   alertRadiusKm,
   alertHoldoverSec,
   clearSignal,
@@ -1831,6 +1841,14 @@ export const TacticalMap = memo(function TacticalMap({
   const dtekRepairAccumRef = useRef<Map<string, number>>(new Map());
   const dtekSyncAtRef = useRef<number>(0);
   const nightCityNodesRef = useRef<NightCityLightNode[] | null>(null);
+  const nightMarblePaneRef = useRef<HTMLElement | null>(null);
+  const nightMarbleLayerRef = useRef<SmoothCachedTileLayer | null>(null);
+  const lastNightMarbleStateRef = useRef<string>('');
+  const nightCityGridPaneRef = useRef<HTMLElement | null>(null);
+  const nightCityGridLayerRef = useRef<SmoothCachedTileLayer | null>(null);
+  const lastNightCityGridStateRef = useRef<string>('');
+  const nightEnabledRef = useRef(nightEnabled);
+  nightEnabledRef.current = nightEnabled;
   const lastMapFilterRef = useRef<string>('');
   const lastLabelOpacityRef = useRef<string>('');
   const pvoCooldownsRef = useRef<Record<string, number>>({});
@@ -1888,7 +1906,9 @@ export const TacticalMap = memo(function TacticalMap({
   const buildingsRef = useRef(buildings);
   buildingsRef.current = buildings;
   const powerGridStateRef = useRef<PowerGridState>(computePowerGridState(buildings));
-  const syncPowerGridVisualsRef = useRef<(announce: boolean) => void>(() => {});
+  const syncPowerGridVisualsRef = useRef<(announce: boolean, forceRestyle?: boolean) => void>(
+    () => {},
+  );
   const pendingRef = useRef(pendingPlacement);
   pendingRef.current = pendingPlacement;
   const selectedRef = useRef(selectedLauncherId);
@@ -2384,23 +2404,24 @@ export const TacticalMap = memo(function TacticalMap({
   }, [clearSignal]);
 
   useEffect(() => {
-    const syncPowerGrid = (announce: boolean) => {
+    const syncPowerGrid = (announce: boolean, forceRestyle = false) => {
       const nextGrid = computePowerGridState(buildingsRef.current);
       powerGridStateRef.current = nextGrid;
       const prevBlackouts = prevBlackoutOblastsRef.current;
       const newlyDark: string[] = [];
+      const blackoutFillOpacity = nightEnabledRef.current ? 0.82 : 0.62;
 
       for (const [obl, poly] of blackoutOblastPolyMapRef.current) {
         const isDark = nextGrid.blackoutOblasts.has(obl);
         const wasDark = prevBlackouts.has(obl);
         if (isDark && !wasDark) newlyDark.push(obl);
-        if (isDark !== wasDark) {
+        if (isDark !== wasDark || (forceRestyle && isDark)) {
           poly.setStyle(
             isDark
               ? {
                   fill: true,
                   fillColor: '#020612',
-                  fillOpacity: 0.64,
+                  fillOpacity: blackoutFillOpacity,
                   stroke: true,
                   color: '#475569',
                   weight: 1.35,
@@ -2426,6 +2447,10 @@ export const TacticalMap = memo(function TacticalMap({
     syncPowerGridVisualsRef.current = syncPowerGrid;
     syncPowerGrid(false);
   }, [buildings]);
+
+  useEffect(() => {
+    syncPowerGridVisualsRef.current(false, true);
+  }, [nightEnabled]);
 
   useEffect(() => {
     if (!restoreStatsTrigger) return;
@@ -3586,6 +3611,66 @@ export const TacticalMap = memo(function TacticalMap({
     if (showLabels) {
       labelsLayer.addTo(map);
     }
+
+    // Real NASA VIIRS Black Marble nighttime satellite overlay (blended in screen mode above base tiles)
+    const nightMarblePane = map.createPane('nightMarblePane');
+    nightMarblePane.style.zIndex = '205';
+    nightMarblePane.style.pointerEvents = 'none';
+    nightMarblePane.style.mixBlendMode = 'screen';
+    nightMarblePane.style.filter = 'brightness(0.94) contrast(1.48) saturate(1.12)';
+    nightMarblePane.style.display = 'none';
+    nightMarblePane.style.opacity = '0';
+    nightMarblePaneRef.current = nightMarblePane;
+    lastNightMarbleStateRef.current = 'off';
+
+    prewarmTheaterOverviewTiles('nasa-black-marble', NASA_BLACK_MARBLE_URL);
+    const nightMarbleLayer = new SmoothCachedTileLayer(
+      {
+        styleKey: 'nasa-black-marble',
+        url: NASA_BLACK_MARBLE_URL,
+        maxNativeZoom: 8,
+        maxZoom: 18,
+        minZoom: 3,
+        keepBuffer: 4,
+        updateWhenZooming: true,
+        updateWhenIdle: false,
+        transparent: true,
+        pane: 'nightMarblePane',
+      },
+      () => zoomAnimRef.current.active || touchPinchRef.current.active,
+    );
+    nightMarbleLayer.addTo(map);
+    nightMarbleLayerRef.current = nightMarbleLayer;
+
+    // Close-zoom razor-sharp real street, avenue & urban-quarter lights (z >= 8..18)
+    const nightCityGridPane = map.createPane('nightCityGridPane');
+    nightCityGridPane.style.zIndex = '206';
+    nightCityGridPane.style.pointerEvents = 'none';
+    nightCityGridPane.style.mixBlendMode = 'screen';
+    nightCityGridPane.style.display = 'none';
+    nightCityGridPane.style.opacity = '0';
+    nightCityGridPaneRef.current = nightCityGridPane;
+    lastNightCityGridStateRef.current = 'off';
+
+    const nightCityGridLayer = new SmoothCachedTileLayer(
+      {
+        styleKey: 'night-city-lights',
+        url: ARCGIS_DARK_GRAY_URL,
+        maxNativeZoom: 16,
+        maxZoom: 18,
+        minZoom: 8,
+        keepBuffer: 4,
+        updateWhenZooming: true,
+        updateWhenIdle: false,
+        transparent: true,
+        crossOrigin: true,
+        tileTransform: transformDarkGrayToNightCityLights,
+        pane: 'nightCityGridPane',
+      },
+      () => zoomAnimRef.current.active || touchPinchRef.current.active,
+    );
+    nightCityGridLayer.addTo(map);
+    nightCityGridLayerRef.current = nightCityGridLayer;
 
     // Dedicated panes so occupied territories, blackouts, raion alerts, and country borders layer cleanly
     const occupiedPane = map.createPane('occupiedPane');
@@ -8857,108 +8942,171 @@ export const TacticalMap = memo(function TacticalMap({
         flakGun: flakGunCount,
       });
 
-      // 1.5. Day -> Evening -> Night satellite atmosphere & glowing city lights
+      // 1.5. Day -> Evening -> Night satellite atmosphere, NASA Black Marble & crisp street-level city lights
       {
-        const atmo = computeDayNightAtmosphere(smoothSimMinutesRef.current);
-        const closeZoomLift = Math.max(0, Math.min(1, (zoomNow - 7) / 4));
         const tileContainer = baseTileLayerRef.current?.getContainer();
-        if (tileContainer) {
-          const isFullDay =
-            atmo.nightLevel < 0.005 && atmo.duskWarmth < 0.005 && atmo.dawnWarmth < 0.005;
-          const nightDarkAmt = 0.56 - closeZoomLift * 0.12;
-          const nextFilter = isFullDay
-            ? ''
-            : `brightness(${(1 - atmo.nightLevel * nightDarkAmt - atmo.duskWarmth * 0.14).toFixed(2)}) contrast(${(1 + atmo.nightLevel * 0.18 + atmo.duskWarmth * 0.08).toFixed(2)}) saturate(${(1 + atmo.duskWarmth * 0.28 - atmo.nightLevel * 0.26).toFixed(2)}) sepia(${(atmo.duskWarmth * 0.36 + atmo.dawnWarmth * 0.22).toFixed(2)}) hue-rotate(${(-atmo.nightLevel * 10).toFixed(1)}deg)`;
-          if (tileContainer.dataset.atmoFilter !== nextFilter) {
-            tileContainer.dataset.atmoFilter = nextFilter;
-            lastMapFilterRef.current = nextFilter;
-            tileContainer.style.filter = nextFilter;
-          }
-        }
         const labelsContainer = labelsLayerRef.current?.getContainer();
-        if (labelsContainer) {
-          const nextOp = (0.88 - atmo.nightLevel * 0.2).toFixed(2);
-          if (labelsContainer.dataset.atmoOpacity !== nextOp) {
-            labelsContainer.dataset.atmoOpacity = nextOp;
-            lastLabelOpacityRef.current = nextOp;
-            labelsContainer.style.opacity = nextOp;
-          }
-        }
+        const nightPane = nightMarblePaneRef.current;
+        const cityGridPane = nightCityGridPaneRef.current;
 
-        if (atmo.nightLevel > 0.01 || atmo.duskWarmth > 0.01) {
-          ctx.save();
-          if (atmo.nightLevel > 0.01) {
-            const veilAlpha = 0.16 - closeZoomLift * 0.06;
-            ctx.fillStyle = `rgba(3, 8, 20, ${(atmo.nightLevel * veilAlpha).toFixed(3)})`;
-            ctx.fillRect(0, 0, viewW, viewH);
+        if (!nightEnabledRef.current) {
+          if (tileContainer && tileContainer.dataset.atmoFilter !== '') {
+            tileContainer.dataset.atmoFilter = '';
+            lastMapFilterRef.current = '';
+            tileContainer.style.filter = '';
           }
-          if (atmo.duskWarmth > 0.01) {
-            ctx.fillStyle = `rgba(175, 76, 22, ${(atmo.duskWarmth * 0.09).toFixed(3)})`;
-            ctx.fillRect(0, 0, viewW, viewH);
+          if (labelsContainer && labelsContainer.dataset.atmoOpacity !== '0.88') {
+            labelsContainer.dataset.atmoOpacity = '0.88';
+            lastLabelOpacityRef.current = '0.88';
+            labelsContainer.style.opacity = '0.88';
           }
-          ctx.restore();
-        }
-
-        if (atmo.cityLightAlpha > 0.015) {
-          if (!nightCityNodesRef.current) {
-            const nodes: NightCityLightNode[] = [];
-            for (let i = 0; i < UKRAINE_SETTLEMENTS.length; i++) {
-              const s = UKRAINE_SETTLEMENTS[i];
-              const raion = getRaionAt(s.lat, s.lng);
-              const prof = getCityNightProfile(s.name, s.kind, s.isMajor);
-              nodes.push({
-                lat: s.lat,
-                lng: s.lng,
-                tier: prof.tier,
-                radiusKm: prof.radiusKm,
-                weight: prof.weight,
-                seed: ((i * 0.6180339887) % 1),
-                country: 'UA',
-                oblastNorm: raion ? normalizeUkraineOblastName(raion.oblast) : undefined,
-              });
+          if (nightPane && lastNightMarbleStateRef.current !== 'off') {
+            lastNightMarbleStateRef.current = 'off';
+            nightPane.style.display = 'none';
+            nightPane.style.opacity = '0';
+          }
+          if (cityGridPane && lastNightCityGridStateRef.current !== 'off') {
+            lastNightCityGridStateRef.current = 'off';
+            cityGridPane.style.display = 'none';
+            cityGridPane.style.opacity = '0';
+          }
+        } else {
+          const atmo = computeDayNightAtmosphere(smoothSimMinutesRef.current);
+          const closeZoomLift = Math.max(0, Math.min(1, (zoomNow - 7) / 4.5));
+          if (tileContainer) {
+            const isFullDay =
+              atmo.nightLevel < 0.005 && atmo.duskWarmth < 0.005 && atmo.dawnWarmth < 0.005;
+            // Slightly brighter satellite roofs/shoreline at close street zoom while staying pitch-dark at overview
+            const nightDarkAmt = 0.65 - closeZoomLift * 0.18;
+            const nextFilter = isFullDay
+              ? ''
+              : `brightness(${(1 - atmo.nightLevel * nightDarkAmt - atmo.duskWarmth * 0.14).toFixed(2)}) contrast(${(1 + atmo.nightLevel * 0.22 + atmo.duskWarmth * 0.08).toFixed(2)}) saturate(${(1 + atmo.duskWarmth * 0.28 - atmo.nightLevel * 0.28).toFixed(2)}) sepia(${(atmo.duskWarmth * 0.36 + atmo.dawnWarmth * 0.22).toFixed(2)}) hue-rotate(${(-atmo.nightLevel * 10).toFixed(1)}deg)`;
+            if (tileContainer.dataset.atmoFilter !== nextFilter) {
+              tileContainer.dataset.atmoFilter = nextFilter;
+              lastMapFilterRef.current = nextFilter;
+              tileContainer.style.filter = nextFilter;
             }
-            for (let i = 0; i < RUSSIA_SETTLEMENTS.length; i++) {
-              const s = RUSSIA_SETTLEMENTS[i];
-              const prof = getCityNightProfile(s.name, s.kind, s.isMajor);
-              nodes.push({
-                lat: s.lat,
-                lng: s.lng,
-                tier: prof.tier,
-                radiusKm: prof.radiusKm,
-                weight: prof.weight,
-                seed: (((i + 500) * 0.6180339887) % 1),
-                country: 'RU',
-              });
+          }
+          if (labelsContainer) {
+            const nextOp = (0.88 - atmo.nightLevel * 0.2).toFixed(2);
+            if (labelsContainer.dataset.atmoOpacity !== nextOp) {
+              labelsContainer.dataset.atmoOpacity = nextOp;
+              lastLabelOpacityRef.current = nextOp;
+              labelsContainer.style.opacity = nextOp;
             }
-            for (let i = 0; i < EXTRA_NEIGHBOR_NIGHT_CITIES.length; i++) {
-              const c = EXTRA_NEIGHBOR_NIGHT_CITIES[i];
-              nodes.push({
-                lat: c.lat,
-                lng: c.lng,
-                tier: c.tier,
-                radiusKm: c.tier === 3 ? 11 : 4.2,
-                weight: c.tier === 3 ? 1.35 : 1.05,
-                seed: (((i + 1200) * 0.6180339887) % 1),
-                country: 'OTHER',
-              });
-            }
-            nightCityNodesRef.current = nodes;
           }
 
-          const mapCenter = map.getCenter();
-          const nightPxPerKm = Math.max(0.05, getFastPixelRadiusKm(mapCenter.lat, 10) / 10);
-          drawSatelliteCityLights(
-            ctx,
-            projectPt,
-            viewW,
-            viewH,
-            zoomNow,
-            nightPxPerKm,
-            atmo.cityLightAlpha,
-            powerGridStateRef.current.blackoutOblasts,
-            nightCityNodesRef.current,
-            timeSec,
-          );
+          if (nightPane) {
+            // NASA Black Marble native resolution stops at z=8; smoothly fade it OUT before it becomes blurry
+            const marbleZoomFade = Math.max(0, Math.min(1, (10.2 - zoomNow) / 2.0));
+            const marbleAlpha =
+              atmo.cityLightAlpha > 0.015 ? atmo.cityLightAlpha * marbleZoomFade : 0;
+            const nextMarbleState = marbleAlpha > 0.01 ? marbleAlpha.toFixed(2) : 'off';
+            if (lastNightMarbleStateRef.current !== nextMarbleState) {
+              lastNightMarbleStateRef.current = nextMarbleState;
+              if (nextMarbleState === 'off') {
+                nightPane.style.display = 'none';
+                nightPane.style.opacity = '0';
+              } else {
+                nightPane.style.display = 'block';
+                nightPane.style.opacity = nextMarbleState;
+              }
+            }
+          }
+
+          if (cityGridPane) {
+            // Crisp real streets, avenues, intersections & urban quarters fade IN smoothly from z=8.0 -> 9.8
+            const cityGridZoomFade = Math.max(0, Math.min(1, (zoomNow - 8.0) / 1.8));
+            const cityGridAlpha =
+              atmo.cityLightAlpha > 0.015 ? Math.min(1, atmo.cityLightAlpha * cityGridZoomFade) : 0;
+            const nextCityGridState = cityGridAlpha > 0.01 ? cityGridAlpha.toFixed(2) : 'off';
+            if (lastNightCityGridStateRef.current !== nextCityGridState) {
+              lastNightCityGridStateRef.current = nextCityGridState;
+              if (nextCityGridState === 'off') {
+                cityGridPane.style.display = 'none';
+                cityGridPane.style.opacity = '0';
+              } else {
+                cityGridPane.style.display = 'block';
+                cityGridPane.style.opacity = nextCityGridState;
+              }
+            }
+          }
+
+          if (atmo.nightLevel > 0.01 || atmo.duskWarmth > 0.01) {
+            ctx.save();
+            if (atmo.nightLevel > 0.01) {
+              const veilAlpha = 0.15 - closeZoomLift * 0.05;
+              ctx.fillStyle = `rgba(3, 8, 20, ${(atmo.nightLevel * veilAlpha).toFixed(3)})`;
+              ctx.fillRect(0, 0, viewW, viewH);
+            }
+            if (atmo.duskWarmth > 0.01) {
+              ctx.fillStyle = `rgba(175, 76, 22, ${(atmo.duskWarmth * 0.09).toFixed(3)})`;
+              ctx.fillRect(0, 0, viewW, viewH);
+            }
+            ctx.restore();
+          }
+
+          if (atmo.cityLightAlpha > 0.015) {
+            if (!nightCityNodesRef.current) {
+              const nodes: NightCityLightNode[] = [];
+              for (let i = 0; i < UKRAINE_SETTLEMENTS.length; i++) {
+                const s = UKRAINE_SETTLEMENTS[i];
+                const raion = getRaionAt(s.lat, s.lng);
+                const prof = getCityNightProfile(s.name, s.kind, s.isMajor);
+                nodes.push({
+                  lat: s.lat,
+                  lng: s.lng,
+                  tier: prof.tier,
+                  radiusKm: prof.radiusKm,
+                  weight: prof.weight,
+                  seed: ((i * 0.6180339887) % 1),
+                  country: 'UA',
+                  oblastNorm: raion ? normalizeUkraineOblastName(raion.oblast) : undefined,
+                });
+              }
+              for (let i = 0; i < RUSSIA_SETTLEMENTS.length; i++) {
+                const s = RUSSIA_SETTLEMENTS[i];
+                const prof = getCityNightProfile(s.name, s.kind, s.isMajor);
+                nodes.push({
+                  lat: s.lat,
+                  lng: s.lng,
+                  tier: prof.tier,
+                  radiusKm: prof.radiusKm,
+                  weight: prof.weight,
+                  seed: (((i + 500) * 0.6180339887) % 1),
+                  country: 'RU',
+                });
+              }
+              for (let i = 0; i < EXTRA_NEIGHBOR_NIGHT_CITIES.length; i++) {
+                const c = EXTRA_NEIGHBOR_NIGHT_CITIES[i];
+                nodes.push({
+                  lat: c.lat,
+                  lng: c.lng,
+                  tier: c.tier,
+                  radiusKm: c.tier === 3 ? 11 : 4.2,
+                  weight: c.tier === 3 ? 1.35 : 1.05,
+                  seed: (((i + 1200) * 0.6180339887) % 1),
+                  country: 'OTHER',
+                });
+              }
+              nightCityNodesRef.current = nodes;
+            }
+
+            const mapCenter = map.getCenter();
+            const nightPxPerKm = Math.max(0.05, getFastPixelRadiusKm(mapCenter.lat, 10) / 10);
+            drawSatelliteCityLights(
+              ctx,
+              projectPt,
+              viewW,
+              viewH,
+              zoomNow,
+              nightPxPerKm,
+              atmo.cityLightAlpha,
+              powerGridStateRef.current.blackoutOblasts,
+              nightCityNodesRef.current,
+              timeSec,
+            );
+          }
         }
       }
 
@@ -11237,6 +11385,10 @@ export const TacticalMap = memo(function TacticalMap({
       map.remove();
       mapRef.current = null;
       baseTileLayerRef.current = null;
+      nightMarbleLayerRef.current = null;
+      nightMarblePaneRef.current = null;
+      nightCityGridLayerRef.current = null;
+      nightCityGridPaneRef.current = null;
       labelsLayerRef.current = null;
       russiaRegionsLayerRef.current = null;
     };

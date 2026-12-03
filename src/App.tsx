@@ -15,9 +15,12 @@ import {
   Dices,
   Eye,
   Layers,
+  LogOut,
+  Mail,
   Map as MapIcon,
   Menu,
   Minus,
+  Moon,
   Navigation,
   Plane,
   Play,
@@ -33,6 +36,7 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   Smartphone,
+  Sun,
   Swords,
   Timer,
   Trash2,
@@ -45,6 +49,12 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import type { User } from 'firebase/auth';
+import {
+  signInWithGoogleAccount,
+  signOutGoogleAccount,
+  subscribeToAuthState,
+} from './firebase';
 import menuHeroSkyImg from './assets/images/menu_hero_sky_1796205659159.jpg';
 import modeSandboxMapImg from './assets/images/mode_sandbox_map_1796206078257.jpg';
 import modeAiDefenseImg from './assets/images/mode_ai_defense_1796206080584.jpg';
@@ -156,6 +166,8 @@ import {
   type SandboxSaveData,
 } from './utils/sandboxStorage';
 import {
+  createGuestPlayerId,
+  fetchCloudPlayerProfile,
   fetchLeaderboardEntries,
   formatPlayDuration,
   generateRandomNickname,
@@ -163,6 +175,7 @@ import {
   loadLocalPlayerProfile,
   sanitizeNicknameInput,
   saveLocalPlayerProfile,
+  subscribeLeaderboardEntries,
   syncLeaderboardProfile,
   upsertLocalLeaderboardEntry,
   type LeaderboardEntry,
@@ -260,9 +273,18 @@ export default function App() {
   const [nicknameDraft, setNicknameDraft] = useState<string>(() => loadLocalPlayerProfile().nickname);
   const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>(() => loadCachedLeaderboard());
   const [leaderboardLoading, setLeaderboardLoading] = useState<boolean>(false);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const [authFeedback, setAuthFeedback] = useState<string | null>(null);
+  const [nickSavedFlash, setNickSavedFlash] = useState<boolean>(false);
   const pendingPlaySyncSecRef = useRef<number>(0);
   const playerProfileRef = useRef<LocalPlayerProfile>(playerProfile);
   playerProfileRef.current = playerProfile;
+  const nicknameDraftRef = useRef<string>(nicknameDraft);
+  nicknameDraftRef.current = nicknameDraft;
+  const authUserRef = useRef<User | null>(authUser);
+  authUserRef.current = authUser;
   const [sandboxExitPromptOpen, setSandboxExitPromptOpen] = useState<boolean>(false);
   const [restoreStatsTrigger, setRestoreStatsTrigger] = useState<{
     seq: number;
@@ -351,6 +373,25 @@ export default function App() {
   const [showLabels, setShowLabels] = useState<boolean>(true);
   const [showRaions, setShowRaions] = useState<boolean>(true);
   const [showFrontline, setShowFrontline] = useState<boolean>(true);
+  const [nightEnabled, setNightEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('airdef_night_enabled_v1');
+      return saved === null ? true : saved !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const toggleNightEnabled = useCallback(() => {
+    setNightEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('airdef_night_enabled_v1', next ? '1' : '0');
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
+  }, []);
   const [sirenEnabled, setSirenEnabled] = useState<boolean>(true);
   const [sirenVolume, setSirenVolume] = useState<number>(0.65);
   const [droneVolume, setDroneVolume] = useState<number>(0.75);
@@ -454,6 +495,19 @@ export default function App() {
     soundFx.setMissileVolume(missileVolume);
   }, [missileVolume]);
 
+  useEffect(() => {
+    const onButtonClick = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest('button:not(:disabled)')) {
+        soundFx.playUiClickAuto();
+      }
+    };
+    document.addEventListener('click', onButtonClick);
+    return () => document.removeEventListener('click', onButtonClick);
+  }, []);
+
   // Tick airfield production queues (aircraft 4.5s, missile batches 1.2s / single 0.5s concurrently)
   useEffect(() => {
     if (gameScreen !== 'playing') return;
@@ -527,13 +581,16 @@ export default function App() {
 
   const refreshLeaderboard = useCallback(async () => {
     setLeaderboardLoading(true);
-    const serverEntries = await fetchLeaderboardEntries();
-    const prof = playerProfileRef.current;
-    const merged = prof.nickname
-      ? upsertLocalLeaderboardEntry(serverEntries, prof)
-      : serverEntries;
-    setLeaderboardEntries(merged);
-    setLeaderboardLoading(false);
+    try {
+      const serverEntries = await fetchLeaderboardEntries();
+      const prof = playerProfileRef.current;
+      const merged = prof.nickname && !authUserRef.current
+        ? upsertLocalLeaderboardEntry(serverEntries, prof)
+        : serverEntries;
+      setLeaderboardEntries(merged);
+    } finally {
+      setLeaderboardLoading(false);
+    }
   }, []);
 
   const flushPlaytimeSync = useCallback(async (forceNickname?: string, extraSeconds = 0) => {
@@ -541,23 +598,32 @@ export default function App() {
     const activeNick = sanitizeNicknameInput(forceNickname ?? prof.nickname);
     if (!activeNick) return;
     const pending = pendingPlaySyncSecRef.current + extraSeconds;
-    pendingPlaySyncSecRef.current = 0;
+    const currentUser = authUserRef.current;
 
-    const synced = await syncLeaderboardProfile({
-      playerId: prof.playerId,
-      nickname: activeNick,
-      addSeconds: pending,
-    });
-    if (synced?.entries) {
-      const merged = upsertLocalLeaderboardEntry(synced.entries, {
-        ...prof,
-        nickname: activeNick,
-      });
-      setLeaderboardEntries(merged);
-    } else {
+    if (!currentUser) {
       setLeaderboardEntries((prev) =>
         upsertLocalLeaderboardEntry(prev, { ...prof, nickname: activeNick }),
       );
+      return;
+    }
+
+    pendingPlaySyncSecRef.current = 0;
+    const synced = await syncLeaderboardProfile({
+      uid: currentUser.uid,
+      nickname: activeNick,
+      addSeconds: pending,
+    });
+    if (synced) {
+      const updated: LocalPlayerProfile = {
+        playerId: currentUser.uid,
+        nickname: synced.nickname,
+        totalSeconds: Math.max(prof.totalSeconds, synced.totalSeconds),
+        boundUid: currentUser.uid,
+      };
+      playerProfileRef.current = updated;
+      setPlayerProfile(updated);
+      saveLocalPlayerProfile(updated);
+      setLeaderboardEntries((prev) => upsertLocalLeaderboardEntry(prev, updated));
     }
   }, []);
 
@@ -566,19 +632,31 @@ export default function App() {
       const cleaned = sanitizeNicknameInput(explicitNick ?? nicknameDraft);
       if (!cleaned) return;
       soundFx.playUiClick('confirm');
+      setAuthFeedback(null);
       const prevProf = playerProfileRef.current;
       const isFirstRegistration = !prevProf.nickname && prevProf.totalSeconds > 0;
+      const currentUser = authUserRef.current;
       const updatedProfile: LocalPlayerProfile = {
         ...prevProf,
+        playerId: currentUser?.uid ?? prevProf.playerId,
         nickname: cleaned,
+        boundUid: currentUser?.uid ?? prevProf.boundUid ?? null,
       };
       playerProfileRef.current = updatedProfile;
       setPlayerProfile(updatedProfile);
       setNicknameDraft(cleaned);
       saveLocalPlayerProfile(updatedProfile);
-      await flushPlaytimeSync(cleaned, isFirstRegistration ? Math.min(120, prevProf.totalSeconds) : 0);
+
+      if (currentUser) {
+        await flushPlaytimeSync(cleaned, isFirstRegistration ? Math.min(86400, prevProf.totalSeconds) : 0);
+        setNickSavedFlash(true);
+        window.setTimeout(() => setNickSavedFlash(false), 2200);
+      } else {
+        setLeaderboardEntries((prev) => upsertLocalLeaderboardEntry(prev, updatedProfile));
+        setAuthFeedback(t.googleAccountPrompt);
+      }
     },
-    [flushPlaytimeSync, nicknameDraft],
+    [flushPlaytimeSync, nicknameDraft, t.googleAccountPrompt],
   );
 
   const handleRandomNickname = useCallback(() => {
@@ -587,12 +665,148 @@ export default function App() {
     void handleSaveNickname(randomNick);
   }, [handleSaveNickname, lang]);
 
-  // Load leaderboard on menu mount and when opening Leaders view
-  useEffect(() => {
-    if (gameScreen === 'menu' && (menuStep === 'title' || menuStep === 'leaders')) {
-      void refreshLeaderboard();
+  const handleGoogleSignIn = useCallback(async () => {
+    soundFx.playUiClick('confirm');
+    setAuthBusy(true);
+    setAuthFeedback(null);
+    try {
+      await signInWithGoogleAccount();
+    } catch (error) {
+      const code =
+        error && typeof error === 'object' && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAuthFeedback(t.authPopupCancelled);
+      } else {
+        setAuthFeedback(t.authErrorGeneric);
+      }
+    } finally {
+      setAuthBusy(false);
     }
-  }, [gameScreen, menuStep, refreshLeaderboard]);
+  }, [t.authErrorGeneric, t.authPopupCancelled]);
+
+  const handleGoogleSignOut = useCallback(async () => {
+    soundFx.playUiClick('back');
+    setAuthBusy(true);
+    setAuthFeedback(null);
+    try {
+      if (pendingPlaySyncSecRef.current > 0 && playerProfileRef.current.nickname && authUserRef.current) {
+        await flushPlaytimeSync();
+      }
+      await signOutGoogleAccount();
+      const freshGuest: LocalPlayerProfile = {
+        playerId: createGuestPlayerId(),
+        nickname: '',
+        totalSeconds: 0,
+        boundUid: null,
+      };
+      pendingPlaySyncSecRef.current = 0;
+      playerProfileRef.current = freshGuest;
+      setPlayerProfile(freshGuest);
+      setNicknameDraft('');
+      saveLocalPlayerProfile(freshGuest);
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [flushPlaytimeSync]);
+
+  // Listen to Google Auth state and restore/bind the player's cloud nickname by email UID
+  useEffect(() => {
+    const unsubscribe = subscribeToAuthState((user) => {
+      setAuthUser(user);
+      authUserRef.current = user;
+      setAuthReady(true);
+
+      if (!user) return;
+
+      void (async () => {
+        const cloudProfile = await fetchCloudPlayerProfile(user.uid);
+        const prevLocal = playerProfileRef.current;
+        const isSameAccount = prevLocal.boundUid === user.uid;
+        const isUnboundGuest = !prevLocal.boundUid;
+
+        if (cloudProfile) {
+          const guestExtra = isUnboundGuest ? Math.min(86400, Math.max(0, prevLocal.totalSeconds)) : 0;
+          const offlineExtra = isSameAccount
+            ? Math.min(86400, Math.max(0, prevLocal.totalSeconds - cloudProfile.totalSeconds))
+            : 0;
+          const addDelta = guestExtra + offlineExtra;
+          const restored: LocalPlayerProfile = {
+            playerId: user.uid,
+            nickname: cloudProfile.nickname,
+            totalSeconds: cloudProfile.totalSeconds + addDelta,
+            boundUid: user.uid,
+          };
+          playerProfileRef.current = restored;
+          setPlayerProfile(restored);
+          setNicknameDraft(cloudProfile.nickname);
+          saveLocalPlayerProfile(restored);
+
+          if (addDelta > 0) {
+            const synced = await syncLeaderboardProfile({
+              uid: user.uid,
+              nickname: cloudProfile.nickname,
+              addSeconds: addDelta,
+            });
+            if (synced) {
+              const finalized: LocalPlayerProfile = {
+                ...restored,
+                totalSeconds: synced.totalSeconds,
+              };
+              playerProfileRef.current = finalized;
+              setPlayerProfile(finalized);
+              saveLocalPlayerProfile(finalized);
+            }
+          }
+          pendingPlaySyncSecRef.current = 0;
+        } else {
+          const candidateNick = sanitizeNicknameInput(
+            isUnboundGuest || isSameAccount ? prevLocal.nickname || nicknameDraftRef.current : '',
+          );
+          const candidateSeconds =
+            isUnboundGuest || isSameAccount ? Math.max(0, prevLocal.totalSeconds) : 0;
+          const boundProfile: LocalPlayerProfile = {
+            playerId: user.uid,
+            nickname: candidateNick,
+            totalSeconds: candidateSeconds,
+            boundUid: user.uid,
+          };
+          playerProfileRef.current = boundProfile;
+          setPlayerProfile(boundProfile);
+          setNicknameDraft(candidateNick);
+          saveLocalPlayerProfile(boundProfile);
+
+          if (candidateNick) {
+            await syncLeaderboardProfile({
+              uid: user.uid,
+              nickname: candidateNick,
+              addSeconds: candidateSeconds,
+            });
+            pendingPlaySyncSecRef.current = 0;
+          }
+        }
+      })();
+    });
+    return unsubscribe;
+  }, []);
+
+  // Load/subscribe global leaderboard on menu title and Leaders screen
+  useEffect(() => {
+    if (!authReady) return;
+    if (gameScreen !== 'menu' || (menuStep !== 'title' && menuStep !== 'leaders')) return;
+
+    if (authUser) {
+      setLeaderboardLoading(true);
+      const unsubscribe = subscribeLeaderboardEntries((entries) => {
+        setLeaderboardEntries(entries);
+        setLeaderboardLoading(false);
+      });
+      return unsubscribe;
+    }
+
+    void refreshLeaderboard();
+  }, [authReady, authUser, gameScreen, menuStep, refreshLeaderboard]);
 
   // Track real active time played in game and sync periodically
   useEffect(() => {
@@ -608,14 +822,14 @@ export default function App() {
       saveLocalPlayerProfile(nextProfile);
       pendingPlaySyncSecRef.current += 1;
 
-      if (pendingPlaySyncSecRef.current >= 10 && nextProfile.nickname) {
+      if (pendingPlaySyncSecRef.current >= 10 && nextProfile.nickname && authUserRef.current) {
         void flushPlaytimeSync();
       }
     }, 1000);
 
     return () => {
       window.clearInterval(id);
-      if (pendingPlaySyncSecRef.current > 0 && playerProfileRef.current.nickname) {
+      if (pendingPlaySyncSecRef.current > 0 && playerProfileRef.current.nickname && authUserRef.current) {
         void flushPlaytimeSync();
       }
     };
@@ -2746,8 +2960,9 @@ export default function App() {
   });
 
   if (gameScreen === 'menu') {
+    const activePlayerId = authUser?.uid ?? playerProfile.playerId;
     const myRankIndex = playerProfile.nickname
-      ? leaderboardEntries.findIndex((entry) => entry.playerId === playerProfile.playerId)
+      ? leaderboardEntries.findIndex((entry) => entry.playerId === activePlayerId)
       : -1;
 
     return (
@@ -3039,7 +3254,79 @@ export default function App() {
               </button>
             </div>
 
-            <div className="p-6 space-y-5">
+            <div className="p-6 space-y-4">
+              {/* Google Account Binding Bar (keeps exact nickname across sessions/devices for the same email) */}
+              <div className="rounded-xl border border-white/10 bg-[#151C28] p-4">
+                {authUser ? (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-400/25 bg-emerald-500/10 shrink-0">
+                        <Mail className="h-4 w-4 text-emerald-400" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xs font-semibold text-white truncate">
+                            {authUser.email}
+                          </span>
+                          <span className="text-[10px] font-mono-tabular font-semibold text-emerald-400 whitespace-nowrap shrink-0">
+                            · {t.googleAccountLinkedLabel}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-[#94A3B8]">
+                          {t.googleAccountRestoredNote}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={authBusy}
+                      onClick={() => void handleGoogleSignOut()}
+                      className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#1D2736] hover:bg-[#243043] disabled:opacity-50 px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <LogOut className="h-3.5 w-3.5 text-slate-300 shrink-0" />
+                      <span>{t.googleSignOutBtn}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <p className="text-xs leading-relaxed text-[#CBD5E1]">
+                      {t.googleAccountPrompt}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={authBusy || !authReady}
+                      onClick={() => void handleGoogleSignIn()}
+                      className="flex items-center justify-center gap-2 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-50 px-4 py-2.5 text-xs font-bold text-[#111410] transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+                    >
+                      <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+                        <path
+                          fill="#4285F4"
+                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.09.73-2.48 1.16-4.22 1.16-3.24 0-5.99-2.19-6.97-5.13H1.02v3.14C3.05 21.2 7.21 24 12 24Z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.03 14.02A7.2 7.2 0 0 1 4.65 12c0-.7.13-1.38.38-2.02V6.84H1.02A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.02 5.16l4.01-3.14Z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 4.75c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.05 2.8 1.02 6.84l4.01 3.14C6.01 6.94 8.76 4.75 12 4.75Z"
+                        />
+                      </svg>
+                      <span>{authBusy ? t.googleSigningInBtn : t.googleSignInBtn}</span>
+                    </button>
+                  </div>
+                )}
+                {authFeedback && (
+                  <p className="mt-2 text-[11px] text-[#FACC15]">
+                    {authFeedback}
+                  </p>
+                )}
+              </div>
+
               {/* Nickname Input & Random Nick Generator */}
               <form
                 onSubmit={(e) => {
@@ -3049,12 +3336,19 @@ export default function App() {
                 className="rounded-xl border border-white/10 bg-[#151C28] p-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                  <label
-                    htmlFor="leaderboard-nickname-input"
-                    className="text-xs font-semibold text-slate-200"
-                  >
-                    {t.nicknameLabel}
-                  </label>
+                  <div className="flex items-center gap-2">
+                    <label
+                      htmlFor="leaderboard-nickname-input"
+                      className="text-xs font-semibold text-slate-200"
+                    >
+                      {t.nicknameLabel}
+                    </label>
+                    {nickSavedFlash && (
+                      <span className="text-[11px] font-mono-tabular font-semibold text-emerald-400">
+                        ✓ {t.nickSavedBadge}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex items-center gap-1.5 text-xs text-[#94A3B8] font-mono-tabular">
                     <Clock className="h-3.5 w-3.5 text-[#EAB308] shrink-0" />
                     <span>{t.yourPlaytimeLabel}:</span>
@@ -3111,9 +3405,9 @@ export default function App() {
                     {t.leadersEmpty}
                   </div>
                 ) : (
-                  <div className="max-h-[300px] overflow-y-auto tac-scroll divide-y divide-white/5">
+                  <div className="max-h-[280px] overflow-y-auto tac-scroll divide-y divide-white/5">
                     {leaderboardEntries.map((entry, idx) => {
-                      const isMe = entry.playerId === playerProfile.playerId;
+                      const isMe = entry.playerId === activePlayerId;
                       const rankColor =
                         idx === 0
                           ? 'text-[#FACC15]'
@@ -3501,6 +3795,7 @@ export default function App() {
             showLabels={showLabels}
             showRaions={showRaions}
             showFrontline={showFrontline}
+            nightEnabled={nightEnabled}
             alertRadiusKm={alertRadiusKm}
             alertHoldoverSec={alertHoldoverSec}
             clearSignal={clearSignal}
@@ -3571,6 +3866,8 @@ export default function App() {
             onToggleRaions={() => setShowRaions((v) => !v)}
             showLabels={showLabels}
             onToggleLabels={() => setShowLabels((v) => !v)}
+            nightEnabled={nightEnabled}
+            onToggleNight={toggleNightEnabled}
             mapStyle={mapStyle}
             onChangeMapStyle={setMapStyle}
             onReturnToMenu={handleRequestReturnToMenu}
@@ -3884,6 +4181,28 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
+              soundFx.playUiClick('toggle');
+              toggleNightEnabled();
+            }}
+            title={t.nightTitle}
+            aria-label={t.nightTitle}
+            className={`flex h-8 items-center gap-1.5 rounded border px-2 xl:px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              nightEnabled
+                ? 'border-indigo-400/55 bg-indigo-500/15 text-indigo-200'
+                : 'border-amber-400/45 bg-amber-500/10 text-amber-200 hover:border-amber-400/70'
+            }`}
+          >
+            {nightEnabled ? (
+              <Moon className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+            ) : (
+              <Sun className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            )}
+            <span className="hidden 2xl:inline">{t.nightBtn}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               soundFx.playUiClick('tab');
               setSidebarOpen(true);
               setCatalogFilter((prev) => (prev === 'settings' ? (gameMode === 'ai' ? 'pvo' : 'all') : 'settings'));
@@ -4126,6 +4445,38 @@ export default function App() {
                       {stats.missileAlertRaions} {t.raionUnit}
                     </strong>
                   </div>
+                </div>
+
+                {/* Night Mode Toggle */}
+                <div className="border border-slate-800 rounded bg-[#080D16] p-3 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-100">
+                      {t.nightModeLabel}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {t.nightModeSub}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={nightEnabled}
+                    onClick={() => {
+                      soundFx.playUiClick('toggle');
+                      toggleNightEnabled();
+                    }}
+                    className={`relative inline-flex h-5 w-10 shrink-0 items-center rounded border transition-colors cursor-pointer ${
+                      nightEnabled
+                        ? 'border-indigo-400/70 bg-indigo-500/80'
+                        : 'border-slate-700 bg-slate-800'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-xs bg-white transition-transform ${
+                        nightEnabled ? 'translate-x-5' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
                 </div>
 
                 {/* Auto Siren Switch & Volume (without test buttons) */}
@@ -5638,6 +5989,7 @@ export default function App() {
             showLabels={showLabels}
             showRaions={showRaions}
             showFrontline={showFrontline}
+            nightEnabled={nightEnabled}
             alertRadiusKm={alertRadiusKm}
             alertHoldoverSec={alertHoldoverSec}
             clearSignal={clearSignal}

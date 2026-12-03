@@ -1,4 +1,30 @@
+import {
+  Timestamp,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { OperationType, db, handleFirestoreError } from '../firebase';
 import type { AppLang } from './i18n';
+
+export const LEADERBOARD_COLLECTION = 'leaderboard';
+export const LEADERBOARD_UID_MIN_LENGTH = 1;
+export const LEADERBOARD_UID_MAX_LENGTH = 128;
+export const LEADERBOARD_UID_PATTERN = /^[a-zA-Z0-9_\-]+$/;
+export const LEADERBOARD_NICKNAME_MIN_LENGTH = 1;
+export const LEADERBOARD_NICKNAME_MAX_LENGTH = 24;
+export const LEADERBOARD_NICKNAME_PATTERN = /^[^\n\r\t]+$/;
+export const LEADERBOARD_MAX_TOTAL_SECONDS = 315360000;
+export const LEADERBOARD_MAX_SYNC_DELTA_SECONDS = 86400;
 
 export interface LeaderboardEntry {
   playerId: string;
@@ -11,6 +37,7 @@ export interface LocalPlayerProfile {
   playerId: string;
   nickname: string;
   totalSeconds: number;
+  boundUid?: string | null;
 }
 
 const PROFILE_STORAGE_KEY = 'airdef_player_profile_v1';
@@ -46,7 +73,7 @@ const CALLSIGN_PREFIXES_EN = [
   'Valkyrie',
 ];
 
-function createPlayerId(): string {
+export function createGuestPlayerId(): string {
   const rand = Math.random().toString(36).slice(2, 10);
   const time = Date.now().toString(36);
   return `p_${time}_${rand}`;
@@ -60,39 +87,78 @@ export function generateRandomNickname(lang: AppLang = 'ru'): string {
 }
 
 export function sanitizeNicknameInput(raw: string): string {
-  return raw
+  const cleaned = raw
     .replace(/[\u0000-\u001F\u007F]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 24);
+    .slice(0, LEADERBOARD_NICKNAME_MAX_LENGTH);
+  if (cleaned.length < LEADERBOARD_NICKNAME_MIN_LENGTH) return '';
+  if (!LEADERBOARD_NICKNAME_PATTERN.test(cleaned)) return '';
+  return cleaned;
+}
+
+function isValidUid(uid: string): boolean {
+  return (
+    typeof uid === 'string' &&
+    uid.length >= LEADERBOARD_UID_MIN_LENGTH &&
+    uid.length <= LEADERBOARD_UID_MAX_LENGTH &&
+    LEADERBOARD_UID_PATTERN.test(uid)
+  );
+}
+
+function toEpochMs(value: unknown): number {
+  if (value instanceof Timestamp) return value.toMillis();
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (value && typeof value === 'object' && 'toMillis' in value && typeof (value as { toMillis: unknown }).toMillis === 'function') {
+    return (value as { toMillis: () => number }).toMillis();
+  }
+  return Date.now();
+}
+
+function parseLeaderboardDoc(data: Record<string, unknown>, docId: string): LeaderboardEntry | null {
+  const uid = typeof data.uid === 'string' && isValidUid(data.uid) ? data.uid : docId;
+  const nickname = typeof data.nickname === 'string' ? sanitizeNicknameInput(data.nickname) : '';
+  const totalSeconds =
+    typeof data.totalSeconds === 'number' && Number.isFinite(data.totalSeconds) && data.totalSeconds >= 0
+      ? Math.min(LEADERBOARD_MAX_TOTAL_SECONDS, Math.floor(data.totalSeconds))
+      : 0;
+  if (!isValidUid(uid) || !nickname) return null;
+  return {
+    playerId: uid,
+    nickname,
+    totalSeconds,
+    updatedAt: toEpochMs(data.updatedAt),
+  };
 }
 
 export function loadLocalPlayerProfile(): LocalPlayerProfile {
   if (typeof window === 'undefined') {
-    return { playerId: createPlayerId(), nickname: '', totalSeconds: 0 };
+    return { playerId: createGuestPlayerId(), nickname: '', totalSeconds: 0, boundUid: null };
   }
   try {
     const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocalPlayerProfile>;
       const playerId =
-        typeof parsed.playerId === 'string' && /^[a-zA-Z0-9_-]{4,64}$/.test(parsed.playerId)
+        typeof parsed.playerId === 'string' && isValidUid(parsed.playerId)
           ? parsed.playerId
-          : createPlayerId();
+          : createGuestPlayerId();
       const nickname = typeof parsed.nickname === 'string' ? sanitizeNicknameInput(parsed.nickname) : '';
       const totalSeconds =
         typeof parsed.totalSeconds === 'number' && Number.isFinite(parsed.totalSeconds) && parsed.totalSeconds >= 0
-          ? Math.floor(parsed.totalSeconds)
+          ? Math.min(LEADERBOARD_MAX_TOTAL_SECONDS, Math.floor(parsed.totalSeconds))
           : 0;
-      return { playerId, nickname, totalSeconds };
+      const boundUid = typeof parsed.boundUid === 'string' && isValidUid(parsed.boundUid) ? parsed.boundUid : null;
+      return { playerId, nickname, totalSeconds, boundUid };
     }
   } catch {
     // ignore storage errors
   }
   const fresh: LocalPlayerProfile = {
-    playerId: createPlayerId(),
+    playerId: createGuestPlayerId(),
     nickname: '',
     totalSeconds: 0,
+    boundUid: null,
   };
   saveLocalPlayerProfile(fresh);
   return fresh;
@@ -164,50 +230,143 @@ export function upsertLocalLeaderboardEntry(
   return sorted;
 }
 
+export async function fetchCloudPlayerProfile(uid: string): Promise<LeaderboardEntry | null> {
+  if (!isValidUid(uid)) return null;
+  const docPath = `${LEADERBOARD_COLLECTION}/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, LEADERBOARD_COLLECTION, uid));
+    if (!snap.exists()) return null;
+    return parseLeaderboardDoc(snap.data() as Record<string, unknown>, snap.id);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+}
+
 export async function fetchLeaderboardEntries(): Promise<LeaderboardEntry[]> {
   try {
-    const res = await fetch('/api/leaderboard', { cache: 'no-store' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as { entries?: LeaderboardEntry[] };
-    if (Array.isArray(data.entries)) {
-      saveCachedLeaderboard(data.entries);
-      return data.entries;
+    const q = query(
+      collection(db, LEADERBOARD_COLLECTION),
+      orderBy('totalSeconds', 'desc'),
+      limit(100),
+    );
+    const snap = await getDocs(q);
+    const entries: LeaderboardEntry[] = [];
+    for (const d of snap.docs) {
+      const parsed = parseLeaderboardDoc(d.data() as Record<string, unknown>, d.id);
+      if (parsed) entries.push(parsed);
     }
-  } catch {
-    // Fallback to cached local entries if offline or static hosting
+    saveCachedLeaderboard(entries);
+    return entries;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, LEADERBOARD_COLLECTION);
   }
-  return loadCachedLeaderboard();
+}
+
+export function subscribeLeaderboardEntries(
+  onUpdate: (entries: LeaderboardEntry[]) => void,
+): Unsubscribe {
+  const q = query(
+    collection(db, LEADERBOARD_COLLECTION),
+    orderBy('totalSeconds', 'desc'),
+    limit(100),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const entries: LeaderboardEntry[] = [];
+      for (const d of snap.docs) {
+        const parsed = parseLeaderboardDoc(d.data() as Record<string, unknown>, d.id);
+        if (parsed) entries.push(parsed);
+      }
+      saveCachedLeaderboard(entries);
+      onUpdate(entries);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, LEADERBOARD_COLLECTION);
+    },
+  );
 }
 
 export async function syncLeaderboardProfile(params: {
-  playerId: string;
+  uid: string;
   nickname: string;
   addSeconds: number;
-}): Promise<{ entry?: LeaderboardEntry; entries?: LeaderboardEntry[] } | null> {
+}): Promise<LeaderboardEntry | null> {
+  if (!isValidUid(params.uid)) return null;
   const cleanNick = sanitizeNicknameInput(params.nickname);
   if (!cleanNick) return null;
+
+  const docPath = `${LEADERBOARD_COLLECTION}/${params.uid}`;
+  const docRef = doc(db, LEADERBOARD_COLLECTION, params.uid);
+  const delta = Math.max(0, Math.min(LEADERBOARD_MAX_SYNC_DELTA_SECONDS, Math.floor(params.addSeconds)));
+
+  let existingSnap;
   try {
-    const res = await fetch('/api/leaderboard/sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        playerId: params.playerId,
-        nickname: cleanNick,
-        addSeconds: Math.max(0, Math.floor(params.addSeconds)),
-      }),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as {
-      entry?: LeaderboardEntry;
-      entries?: LeaderboardEntry[];
-    };
-    if (Array.isArray(data.entries)) {
-      saveCachedLeaderboard(data.entries);
-    }
-    return data;
-  } catch {
-    return null;
+    existingSnap = await getDoc(docRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
   }
+
+  if (!existingSnap.exists()) {
+    const initialSeconds = Math.min(LEADERBOARD_MAX_TOTAL_SECONDS, delta);
+    try {
+      await setDoc(docRef, {
+        uid: params.uid,
+        nickname: cleanNick,
+        totalSeconds: initialSeconds,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, docPath);
+    }
+    return {
+      playerId: params.uid,
+      nickname: cleanNick,
+      totalSeconds: initialSeconds,
+      updatedAt: Date.now(),
+    };
+  }
+
+  const rawData = existingSnap.data() as Record<string, unknown>;
+  const currentTotal =
+    typeof rawData.totalSeconds === 'number' && Number.isFinite(rawData.totalSeconds) && rawData.totalSeconds >= 0
+      ? Math.min(LEADERBOARD_MAX_TOTAL_SECONDS, Math.floor(rawData.totalSeconds))
+      : 0;
+
+  if (delta > 0) {
+    const nextTotal = Math.min(LEADERBOARD_MAX_TOTAL_SECONDS, currentTotal + delta);
+    try {
+      await updateDoc(docRef, {
+        nickname: cleanNick,
+        totalSeconds: nextTotal,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+    }
+    return {
+      playerId: params.uid,
+      nickname: cleanNick,
+      totalSeconds: nextTotal,
+      updatedAt: Date.now(),
+    };
+  }
+
+  try {
+    await updateDoc(docRef, {
+      nickname: cleanNick,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, docPath);
+  }
+  return {
+    playerId: params.uid,
+    nickname: cleanNick,
+    totalSeconds: currentTotal,
+    updatedAt: Date.now(),
+  };
 }
 
 export function formatPlayDuration(totalSeconds: number, lang: AppLang = 'ru'): string {

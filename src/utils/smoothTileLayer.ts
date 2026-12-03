@@ -6,21 +6,313 @@ export interface SmoothTileOptions extends L.GridLayerOptions {
   subdomains?: string[];
   maxNativeZoom: number;
   transparent?: boolean;
+  crossOrigin?: boolean;
+  tileTransform?: (
+    img: HTMLImageElement,
+    z: number,
+    x: number,
+    y: number,
+  ) => HTMLCanvasElement | null;
 }
 
-const MAX_CACHE_ENTRIES = 1600;
-const imageCache = new Map<string, HTMLImageElement>();
-const inFlightLoads = new Map<string, Promise<HTMLImageElement | null>>();
+type CachedTile = HTMLImageElement | HTMLCanvasElement;
+
+const MAX_CACHE_ENTRIES = 1800;
+const imageCache = new Map<string, CachedTile>();
+const inFlightLoads = new Map<string, Promise<CachedTile | null>>();
+
+function isTileReady(entry: CachedTile | undefined): entry is CachedTile {
+  if (!entry) return false;
+  if (entry instanceof HTMLImageElement) {
+    return entry.complete && entry.naturalWidth > 0;
+  }
+  return entry.width > 0 && entry.height > 0;
+}
+
+function getTileDims(entry: CachedTile): { w: number; h: number } {
+  if (entry instanceof HTMLImageElement) {
+    return { w: entry.naturalWidth, h: entry.naturalHeight };
+  }
+  return { w: entry.width, h: entry.height };
+}
+
+// Reusable synchronous buffers for zero-GC tile street-light transformation (256x256)
+const TILE_PX = 256;
+const TILE_CELLS = TILE_PX * TILE_PX;
+let scratchCanvas: HTMLCanvasElement | null = null;
+let scratchCtx: CanvasRenderingContext2D | null = null;
+const bufLuma = new Uint8Array(TILE_CELLS);
+const bufStreet = new Uint8Array(TILE_CELLS);
+const bufHSum = new Uint16Array(TILE_CELLS);
+const bufDensity = new Uint16Array(TILE_CELLS);
+const bufR = new Uint8Array(TILE_CELLS);
+const bufG = new Uint8Array(TILE_CELLS);
+const bufB = new Uint8Array(TILE_CELLS);
+const bufA = new Float32Array(TILE_CELLS);
+
+/**
+ * Converts a high-resolution ArcGIS World_Dark_Gray_Base tile into a crisp,
+ * zero-blur nighttime city street-lights & illuminated urban-quarter overlay.
+ * Executed once per newly loaded tile (< 1ms), then cached forever.
+ */
+export function transformDarkGrayToNightCityLights(
+  img: HTMLImageElement,
+  z: number,
+  tx: number,
+  ty: number,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!scratchCanvas) {
+    scratchCanvas = document.createElement('canvas');
+    scratchCanvas.width = TILE_PX;
+    scratchCanvas.height = TILE_PX;
+    scratchCtx = scratchCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (!scratchCtx) return null;
+
+  try {
+    scratchCtx.clearRect(0, 0, TILE_PX, TILE_PX);
+    scratchCtx.drawImage(img, 0, 0, TILE_PX, TILE_PX);
+    const srcData = scratchCtx.getImageData(0, 0, TILE_PX, TILE_PX).data;
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = TILE_PX;
+    outCanvas.height = TILE_PX;
+    const outCtx = outCanvas.getContext('2d');
+    if (!outCtx) return null;
+    const outImg = outCtx.createImageData(TILE_PX, TILE_PX);
+    const out = outImg.data;
+
+    const tileSeed = ((tx * 83492791) ^ (ty * 2971215073) ^ (z * 49979687)) >>> 0;
+
+    if (z <= 11) {
+      // Regional/city-scale view (z=8..11): urban polygons are ~77..82, roads >=83, rural fields <=74, sea ~35
+      for (let p = 0; p < TILE_CELLS; p++) {
+        const q = p << 2;
+        const v = (srcData[q] * 77 + srcData[q + 1] * 150 + srcData[q + 2] * 29) >> 8;
+        if (v < 77) continue;
+
+        const x = p & 255;
+        const y = p >> 8;
+        const h = ((x * 73856093) ^ (y * 19349663) ^ tileSeed) >>> 0;
+
+        if (v >= 92) {
+          out[q] = 255;
+          out[q + 1] = 247;
+          out[q + 2] = 216;
+          out[q + 3] = 240;
+        } else if (v >= 83) {
+          if ((h % 5) < 2) {
+            out[q] = 255;
+            out[q + 1] = 236;
+            out[q + 2] = 176;
+            out[q + 3] = 225;
+          } else {
+            out[q] = 242;
+            out[q + 1] = 184;
+            out[q + 2] = 78;
+            out[q + 3] = 115;
+          }
+        } else {
+          // Dense urban footprint points inside city borders (keeps rural countryside dark)
+          const mod = z <= 9 ? 7 : 10;
+          if ((h % mod) === 0) {
+            if (((h >>> 8) & 7) === 0) {
+              out[q] = 246;
+              out[q + 1] = 250;
+              out[q + 2] = 255;
+            } else {
+              out[q] = 255;
+              out[q + 1] = 228;
+              out[q + 2] = 152;
+            }
+            out[q + 3] = 155 + ((h >>> 12) & 63);
+          } else if (v >= 78) {
+            out[q] = 212;
+            out[q + 1] = 148;
+            out[q + 2] = 56;
+            out[q + 3] = 24;
+          }
+        }
+      }
+      outCtx.putImageData(outImg, 0, 0);
+      return outCanvas;
+    }
+
+    // Close-up city street & block view (z >= 12)
+    bufStreet.fill(0);
+    bufA.fill(0);
+    for (let p = 0; p < TILE_CELLS; p++) {
+      const q = p << 2;
+      const v = (srcData[q] * 77 + srcData[q + 1] * 150 + srcData[q + 2] * 29) >> 8;
+      bufLuma[p] = v;
+      if (v >= 85) bufStreet[p] = 1;
+    }
+
+    // Fast separable 19x19 (radius 9) street-density filter: identifies dense urban blocks vs open countryside
+    const R = 9;
+    for (let y = 0; y < TILE_PX; y++) {
+      const row = y * TILE_PX;
+      let s = 0;
+      for (let x = 0; x <= R; x++) s += bufStreet[row + x];
+      for (let x = 0; x < TILE_PX; x++) {
+        bufHSum[row + x] = s;
+        const addX = x + R + 1;
+        const remX = x - R;
+        if (addX < TILE_PX) s += bufStreet[row + addX];
+        if (remX >= 0) s -= bufStreet[row + remX];
+      }
+    }
+    for (let x = 0; x < TILE_PX; x++) {
+      let s = 0;
+      for (let y = 0; y <= R; y++) s += bufHSum[y * TILE_PX + x];
+      for (let y = 0; y < TILE_PX; y++) {
+        bufDensity[y * TILE_PX + x] = s;
+        const addY = y + R + 1;
+        const remY = y - R;
+        if (addY < TILE_PX) s += bufHSum[addY * TILE_PX + x];
+        if (remY >= 0) s -= bufHSum[remY * TILE_PX + x];
+      }
+    }
+
+    const urbanChance = z <= 12 ? 15 : 18;
+    for (let p = 0; p < TILE_CELLS; p++) {
+      const v = bufLuma[p];
+      if (v < 74) continue;
+
+      const x = p & 255;
+      const y = p >> 8;
+      const h = ((x * 73856093) ^ (y * 19349663) ^ tileSeed) >>> 0;
+
+      if (v >= 97) {
+        // Main city avenues, boulevards & major intersections
+        const t = Math.min(1, (v - 97) / 28);
+        bufA[p] = 0.78 + t * 0.22;
+        if ((h & 7) === 0) {
+          bufR[p] = 255;
+          bufG[p] = 254;
+          bufB[p] = 244;
+        } else {
+          bufR[p] = 255;
+          bufG[p] = 240;
+          bufB[p] = 192;
+        }
+      } else if (v >= 85) {
+        // Secondary & residential streets: crisp bead chains of streetlights + warm sodium strip
+        const t = (v - 85) / 12;
+        if ((h % 6) < 2) {
+          bufA[p] = 0.62 + t * 0.36;
+          bufR[p] = 255;
+          bufG[p] = 238;
+          bufB[p] = 180;
+        } else if ((h % 13) === 0) {
+          bufA[p] = 0.5 + t * 0.35;
+          bufR[p] = 246;
+          bufG[p] = 251;
+          bufB[p] = 255;
+        } else {
+          bufA[p] = 0.2 + t * 0.22;
+          bufR[p] = 240;
+          bufG[p] = 180;
+          bufB[p] = 74;
+        }
+      } else if (v >= 79 && z >= 13) {
+        // Real urban building footprints at z >= 13
+        if ((h % 11) === 0) {
+          bufA[p] = 0.58;
+          bufR[p] = 255;
+          bufG[p] = 228;
+          bufB[p] = 148;
+        } else if ((h % 29) === 1) {
+          bufA[p] = 0.44;
+          bufR[p] = 245;
+          bufG[p] = 249;
+          bufB[p] = 255;
+        }
+      } else if (bufDensity[p] >= 18) {
+        // Dense residential quarters between streets (parks v <= 73 & rural fields stay dark)
+        if ((h % urbanChance) === 0) {
+          const urbanStrength = Math.min(1, (bufDensity[p] - 18) / 48);
+          bufA[p] = (0.34 + urbanStrength * 0.42) * ((((h >>> 8) & 15) / 15) * 0.55 + 0.45);
+          if (((h >>> 12) & 7) === 0) {
+            bufR[p] = 246;
+            bufG[p] = 250;
+            bufB[p] = 255;
+          } else {
+            bufR[p] = 255;
+            bufG[p] = 224;
+            bufB[p] = 142;
+          }
+        }
+      }
+    }
+
+    // Crisp 1px cardinal cross halo ONLY around main bright avenues (v >= 100)
+    for (let y = 1; y < TILE_PX - 1; y++) {
+      const row = y * TILE_PX;
+      for (let x = 1; x < TILE_PX - 1; x++) {
+        const p = row + x;
+        const lv = bufLuma[p];
+        if (lv >= 100) {
+          const boost = Math.min(0.26, ((lv - 99) / 25) * 0.24);
+          const n0 = p - 1;
+          const n1 = p + 1;
+          const n2 = p - TILE_PX;
+          const n3 = p + TILE_PX;
+          if (bufA[n0] < boost) {
+            bufA[n0] = boost;
+            bufR[n0] = 255;
+            bufG[n0] = 226;
+            bufB[n0] = 150;
+          }
+          if (bufA[n1] < boost) {
+            bufA[n1] = boost;
+            bufR[n1] = 255;
+            bufG[n1] = 226;
+            bufB[n1] = 150;
+          }
+          if (bufA[n2] < boost) {
+            bufA[n2] = boost;
+            bufR[n2] = 255;
+            bufG[n2] = 226;
+            bufB[n2] = 150;
+          }
+          if (bufA[n3] < boost) {
+            bufA[n3] = boost;
+            bufR[n3] = 255;
+            bufG[n3] = 226;
+            bufB[n3] = 150;
+          }
+        }
+      }
+    }
+
+    for (let p = 0; p < TILE_CELLS; p++) {
+      const a = bufA[p];
+      if (a <= 0.005) continue;
+      const q = p << 2;
+      out[q] = bufR[p];
+      out[q + 1] = bufG[p];
+      out[q + 2] = bufB[p];
+      out[q + 3] = Math.min(255, Math.round(a * 255));
+    }
+
+    outCtx.putImageData(outImg, 0, 0);
+    return outCanvas;
+  } catch {
+    return null;
+  }
+}
 
 function makeCacheKey(styleKey: string, z: number, x: number, y: number): string {
   return `${styleKey}:${z}:${x}:${y}`;
 }
 
-function setCachedImage(key: string, z: number, img: HTMLImageElement) {
+function setCachedTile(key: string, z: number, tile: CachedTile) {
   if (imageCache.has(key)) {
     imageCache.delete(key);
   }
-  imageCache.set(key, img);
+  imageCache.set(key, tile);
 
   if (imageCache.size > MAX_CACHE_ENTRIES) {
     // Evict oldest high-zoom tiles first; always preserve low-zoom overview tiles (z <= 6)
@@ -65,24 +357,30 @@ function loadTileImage(
   z: number,
   x: number,
   y: number,
-): Promise<HTMLImageElement | null> {
+  crossOrigin?: boolean,
+  tileTransform?: SmoothTileOptions['tileTransform'],
+): Promise<CachedTile | null> {
   const key = makeCacheKey(styleKey, z, x, y);
   const existing = imageCache.get(key);
-  if (existing && existing.complete && existing.naturalWidth > 0) {
+  if (isTileReady(existing)) {
     return Promise.resolve(existing);
   }
   const pending = inFlightLoads.get(key);
   if (pending) return pending;
 
   const url = resolveTileUrl(template, subdomains, z, x, y);
-  const promise = new Promise<HTMLImageElement | null>((resolve) => {
+  const promise = new Promise<CachedTile | null>((resolve) => {
     const img = new Image();
     img.decoding = 'async';
+    if (crossOrigin) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => {
       inFlightLoads.delete(key);
       if (img.naturalWidth > 0) {
-        setCachedImage(key, z, img);
-        resolve(img);
+        const finalTile: CachedTile = (tileTransform ? tileTransform(img, z, x, y) : null) ?? img;
+        setCachedTile(key, z, finalTile);
+        resolve(finalTile);
       } else {
         resolve(null);
       }
@@ -150,11 +448,12 @@ function paintFallbackFromCache(
     const ay = Math.floor(y / scale);
     const key = makeCacheKey(styleKey, az, ax, ay);
     const ancestor = imageCache.get(key);
-    if (ancestor && ancestor.complete && ancestor.naturalWidth > 0) {
+    if (isTileReady(ancestor)) {
+      const dims = getTileDims(ancestor);
       const ox = x - ax * scale;
       const oy = y - ay * scale;
-      const sw = ancestor.naturalWidth / scale;
-      const sh = ancestor.naturalHeight / scale;
+      const sw = dims.w / scale;
+      const sh = dims.h / scale;
       ctx.drawImage(
         ancestor,
         ox * sw,
@@ -178,9 +477,9 @@ function paintFallbackFromCache(
     for (let dy = 0; dy < 2; dy++) {
       const cx = x * 2 + dx;
       const cy = y * 2 + dy;
-      const childImg = imageCache.get(makeCacheKey(styleKey, childZ, cx, cy));
-      if (childImg && childImg.complete && childImg.naturalWidth > 0) {
-        ctx.drawImage(childImg, dx * half, dy * half, half, half);
+      const childTile = imageCache.get(makeCacheKey(styleKey, childZ, cx, cy));
+      if (isTileReady(childTile)) {
+        ctx.drawImage(childTile, dx * half, dy * half, half, half);
         drewAnything = true;
       }
     }
@@ -257,24 +556,32 @@ export class SmoothCachedTileLayer extends L.GridLayer {
       return canvas;
     }
 
-    const { styleKey, url, subdomains, transparent = false } = this.tileOpts;
+    const {
+      styleKey,
+      url,
+      subdomains,
+      transparent = false,
+      crossOrigin,
+      tileTransform,
+    } = this.tileOpts;
     const exactKey = makeCacheKey(styleKey, reqZ, normX, reqY);
-    const exactImg = imageCache.get(exactKey);
+    const exactTile = imageCache.get(exactKey);
 
-    const drawSubTile = (img: HTMLImageElement) => {
+    const drawSubTile = (tileSrc: CachedTile) => {
       if (scaleDiff === 0) {
-        ctx.drawImage(img, 0, 0, size.x, size.y);
+        ctx.drawImage(tileSrc, 0, 0, size.x, size.y);
       } else {
+        const dims = getTileDims(tileSrc);
         const ox = coords.x - reqX * divisor;
         const oy = coords.y - reqY * divisor;
-        const sw = img.naturalWidth / divisor;
-        const sh = img.naturalHeight / divisor;
-        ctx.drawImage(img, ox * sw, oy * sh, sw, sh, 0, 0, size.x, size.y);
+        const sw = dims.w / divisor;
+        const sh = dims.h / divisor;
+        ctx.drawImage(tileSrc, ox * sw, oy * sh, sw, sh, 0, 0, size.x, size.y);
       }
     };
 
-    if (exactImg && exactImg.complete && exactImg.naturalWidth > 0) {
-      drawSubTile(exactImg);
+    if (isTileReady(exactTile)) {
+      drawSubTile(exactTile);
       queueMicrotask(() => done(undefined, canvas));
       return canvas;
     }
@@ -282,12 +589,21 @@ export class SmoothCachedTileLayer extends L.GridLayer {
     // Synchronous ancestor/child paint -> 0ms non-black tile immediately on screen
     paintFallbackFromCache(ctx, styleKey, reqZ, normX, reqY, size.x, transparent);
 
-    loadTileImage(styleKey, url, subdomains, reqZ, normX, reqY).then((img) => {
-      if (img && canvas.isConnected) {
+    loadTileImage(
+      styleKey,
+      url,
+      subdomains,
+      reqZ,
+      normX,
+      reqY,
+      crossOrigin,
+      tileTransform,
+    ).then((tileSrc) => {
+      if (tileSrc && canvas.isConnected) {
         if (transparent) {
           ctx.clearRect(0, 0, size.x, size.y);
         }
-        drawSubTile(img);
+        drawSubTile(tileSrc);
       }
       done(undefined, canvas);
     });
