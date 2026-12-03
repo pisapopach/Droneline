@@ -36,13 +36,45 @@ export interface LeaderboardEntry {
 
 export interface LocalPlayerProfile {
   playerId: string;
+  publicId?: string | null;
   nickname: string;
   totalSeconds: number;
   boundUid?: string | null;
+  linkedEmailLabel?: string | null;
 }
 
 const PROFILE_STORAGE_KEY = 'airdef_player_profile_v1';
+const PROFILE_COOKIE_KEY = 'airdef_prof_v1';
 const LOCAL_ENTRIES_STORAGE_KEY = 'airdef_leaderboard_cache_v1';
+
+function readProfileCookie(): string | null {
+  if (typeof document === 'undefined' || !document.cookie) return null;
+  try {
+    const parts = document.cookie.split(';');
+    for (const part of parts) {
+      const idx = part.indexOf('=');
+      if (idx < 0) continue;
+      const key = part.slice(0, idx).trim();
+      if (key === PROFILE_COOKIE_KEY) {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      }
+    }
+  } catch {
+    // ignore cookie errors
+  }
+  return null;
+}
+
+function writeProfileCookie(rawJson: string): void {
+  if (typeof document === 'undefined') return;
+  try {
+    const encoded = encodeURIComponent(rawJson);
+    if (encoded.length > 3500) return;
+    document.cookie = `${PROFILE_COOKIE_KEY}=${encoded}; path=/; max-age=31536000; SameSite=Lax`;
+  } catch {
+    // ignore cookie errors
+  }
+}
 
 const CALLSIGN_PREFIXES_RU = [
   'Сокол',
@@ -98,6 +130,35 @@ export function sanitizeNicknameInput(raw: string): string {
   return cleaned;
 }
 
+export function isValidEmailInput(raw: string): boolean {
+  const normalized = raw.trim().toLowerCase();
+  if (normalized.length < 5 || normalized.length > 160) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalized);
+}
+
+export async function deriveEmailAccountKey(rawEmail: string): Promise<string | null> {
+  const normalized = rawEmail.trim().toLowerCase();
+  if (!isValidEmailInput(normalized)) return null;
+  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+    const encoded = new TextEncoder().encode(`airdef_email_v1:${normalized}`);
+    const digest = await window.crypto.subtle.digest('SHA-256', encoded);
+    const hex = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')
+      .slice(0, 32);
+    return `em_${hex}`;
+  }
+  // Fallback deterministic hash for non-HTTPS local contexts without subtle crypto
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ch = normalized.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+  }
+  return `em_${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
 function isValidUid(uid: string): boolean {
   return (
     typeof uid === 'string' &&
@@ -110,7 +171,12 @@ function isValidUid(uid: string): boolean {
 function toEpochMs(value: unknown): number {
   if (value instanceof Timestamp) return value.toMillis();
   if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (value && typeof value === 'object' && 'toMillis' in value && typeof (value as { toMillis: unknown }).toMillis === 'function') {
+  if (
+    value &&
+    typeof value === 'object' &&
+    'toMillis' in value &&
+    typeof (value as { toMillis: unknown }).toMillis === 'function'
+  ) {
     return (value as { toMillis: () => number }).toMillis();
   }
   return Date.now();
@@ -132,34 +198,94 @@ function parseLeaderboardDoc(data: Record<string, unknown>, docId: string): Lead
   };
 }
 
+function parseServerEntry(raw: unknown): LeaderboardEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Partial<LeaderboardEntry>;
+  const playerId = typeof rec.playerId === 'string' && isValidUid(rec.playerId) ? rec.playerId : '';
+  const nickname = typeof rec.nickname === 'string' ? sanitizeNicknameInput(rec.nickname) : '';
+  const totalSeconds =
+    typeof rec.totalSeconds === 'number' && Number.isFinite(rec.totalSeconds) && rec.totalSeconds >= 0
+      ? Math.min(LEADERBOARD_MAX_TOTAL_SECONDS, Math.floor(rec.totalSeconds))
+      : 0;
+  const updatedAt =
+    typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) && rec.updatedAt > 0
+      ? Math.floor(rec.updatedAt)
+      : Date.now();
+  if (!playerId || !nickname) return null;
+  return { playerId, nickname, totalSeconds, updatedAt };
+}
+
+export function mergeLeaderboardLists(...lists: LeaderboardEntry[][]): LeaderboardEntry[] {
+  const map = new Map<string, LeaderboardEntry>();
+  for (const list of lists) {
+    for (const item of list) {
+      if (!item.playerId || !item.nickname) continue;
+      const existing = map.get(item.playerId);
+      if (!existing) {
+        map.set(item.playerId, item);
+      } else {
+        map.set(item.playerId, {
+          playerId: item.playerId,
+          nickname: item.updatedAt >= existing.updatedAt ? item.nickname : existing.nickname,
+          totalSeconds: Math.max(existing.totalSeconds, item.totalSeconds),
+          updatedAt: Math.max(existing.updatedAt, item.updatedAt),
+        });
+      }
+    }
+  }
+  return Array.from(map.values())
+    .sort((a, b) => {
+      if (b.totalSeconds !== a.totalSeconds) return b.totalSeconds - a.totalSeconds;
+      return b.updatedAt - a.updatedAt;
+    })
+    .slice(0, 100);
+}
+
 export function loadLocalPlayerProfile(): LocalPlayerProfile {
   if (typeof window === 'undefined') {
-    return { playerId: createGuestPlayerId(), nickname: '', totalSeconds: 0, boundUid: null };
+    return {
+      playerId: createGuestPlayerId(),
+      publicId: null,
+      nickname: '',
+      totalSeconds: 0,
+      boundUid: null,
+      linkedEmailLabel: null,
+    };
   }
   try {
-    const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
+    const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY) || readProfileCookie();
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocalPlayerProfile>;
       const playerId =
         typeof parsed.playerId === 'string' && isValidUid(parsed.playerId)
           ? parsed.playerId
           : createGuestPlayerId();
+      const publicId =
+        typeof parsed.publicId === 'string' && isValidUid(parsed.publicId) ? parsed.publicId : null;
       const nickname = typeof parsed.nickname === 'string' ? sanitizeNicknameInput(parsed.nickname) : '';
       const totalSeconds =
         typeof parsed.totalSeconds === 'number' && Number.isFinite(parsed.totalSeconds) && parsed.totalSeconds >= 0
           ? Math.min(LEADERBOARD_MAX_TOTAL_SECONDS, Math.floor(parsed.totalSeconds))
           : 0;
       const boundUid = typeof parsed.boundUid === 'string' && isValidUid(parsed.boundUid) ? parsed.boundUid : null;
-      return { playerId, nickname, totalSeconds, boundUid };
+      const linkedEmailLabel =
+        typeof parsed.linkedEmailLabel === 'string' && isValidEmailInput(parsed.linkedEmailLabel)
+          ? parsed.linkedEmailLabel.trim().toLowerCase()
+          : null;
+      const hydrated = { playerId, publicId, nickname, totalSeconds, boundUid, linkedEmailLabel };
+      saveLocalPlayerProfile(hydrated);
+      return hydrated;
     }
   } catch {
     // ignore storage errors
   }
   const fresh: LocalPlayerProfile = {
     playerId: createGuestPlayerId(),
+    publicId: null,
     nickname: '',
     totalSeconds: 0,
     boundUid: null,
+    linkedEmailLabel: null,
   };
   saveLocalPlayerProfile(fresh);
   return fresh;
@@ -168,7 +294,9 @@ export function loadLocalPlayerProfile(): LocalPlayerProfile {
 export function saveLocalPlayerProfile(profile: LocalPlayerProfile): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+    const rawJson = JSON.stringify(profile);
+    window.localStorage.setItem(PROFILE_STORAGE_KEY, rawJson);
+    writeProfileCookie(rawJson);
   } catch {
     // ignore storage errors
   }
@@ -182,15 +310,8 @@ export function loadCachedLeaderboard(): LeaderboardEntry[] {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .filter((item): item is LeaderboardEntry => {
-        return (
-          Boolean(item) &&
-          typeof item === 'object' &&
-          typeof (item as LeaderboardEntry).playerId === 'string' &&
-          typeof (item as LeaderboardEntry).nickname === 'string' &&
-          typeof (item as LeaderboardEntry).totalSeconds === 'number'
-        );
-      })
+      .map(parseServerEntry)
+      .filter((item): item is LeaderboardEntry => item !== null)
       .sort((a, b) => b.totalSeconds - a.totalSeconds);
   } catch {
     return [];
@@ -211,14 +332,15 @@ export function upsertLocalLeaderboardEntry(
   profile: LocalPlayerProfile,
 ): LeaderboardEntry[] {
   if (!profile.nickname) return entries;
+  const entryId = profile.publicId || profile.playerId;
   const now = Date.now();
   const map = new Map<string, LeaderboardEntry>();
   for (const e of entries) {
     map.set(e.playerId, e);
   }
-  const existing = map.get(profile.playerId);
-  map.set(profile.playerId, {
-    playerId: profile.playerId,
+  const existing = map.get(entryId);
+  map.set(entryId, {
+    playerId: entryId,
     nickname: profile.nickname,
     totalSeconds: Math.max(existing?.totalSeconds ?? 0, profile.totalSeconds),
     updatedAt: now,
@@ -238,6 +360,90 @@ export function removeLocalLeaderboardEntry(
   const next = entries.filter((e) => e.playerId !== playerId);
   saveCachedLeaderboard(next);
   return next;
+}
+
+export async function fetchServerLeaderboardEntries(): Promise<LeaderboardEntry[]> {
+  try {
+    const res = await fetch('/api/leaderboard', { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { entries?: unknown };
+    if (!Array.isArray(data.entries)) return [];
+    return data.entries
+      .map(parseServerEntry)
+      .filter((item): item is LeaderboardEntry => item !== null);
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchServerProfile(accountKey: string): Promise<LeaderboardEntry | null> {
+  if (!isValidUid(accountKey)) return null;
+  try {
+    const res = await fetch(`/api/leaderboard/profile/${encodeURIComponent(accountKey)}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { found?: boolean; entry?: unknown };
+    if (!data.found || !data.entry) return null;
+    return parseServerEntry(data.entry);
+  } catch {
+    return null;
+  }
+}
+
+export async function syncServerLeaderboardProfile(params: {
+  accountKey: string;
+  nickname: string;
+  addSeconds: number;
+  initialSeconds?: number;
+}): Promise<{ entry: LeaderboardEntry; entries: LeaderboardEntry[] } | null> {
+  if (!isValidUid(params.accountKey)) return null;
+  const cleanNick = sanitizeNicknameInput(params.nickname);
+  if (!cleanNick) return null;
+  try {
+    const res = await fetch('/api/leaderboard/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        playerId: params.accountKey,
+        nickname: cleanNick,
+        addSeconds: Math.max(0, Math.min(LEADERBOARD_MAX_SYNC_DELTA_SECONDS, Math.floor(params.addSeconds))),
+        initialSeconds: Math.max(
+          0,
+          Math.min(LEADERBOARD_MAX_SYNC_DELTA_SECONDS, Math.floor(params.initialSeconds ?? 0)),
+        ),
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { entry?: unknown; entries?: unknown };
+    const entry = parseServerEntry(data.entry);
+    if (!entry) return null;
+    const entries = Array.isArray(data.entries)
+      ? data.entries
+          .map(parseServerEntry)
+          .filter((item): item is LeaderboardEntry => item !== null)
+      : [];
+    return { entry, entries };
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteServerLeaderboardProfile(accountKey: string): Promise<LeaderboardEntry[] | null> {
+  if (!isValidUid(accountKey)) return null;
+  try {
+    const res = await fetch(`/api/leaderboard/profile/${encodeURIComponent(accountKey)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { entries?: unknown };
+    if (!Array.isArray(data.entries)) return null;
+    return data.entries
+      .map(parseServerEntry)
+      .filter((item): item is LeaderboardEntry => item !== null);
+  } catch {
+    return null;
+  }
 }
 
 export async function deleteCloudLeaderboardProfile(uid: string): Promise<void> {
@@ -262,7 +468,7 @@ export async function fetchCloudPlayerProfile(uid: string): Promise<LeaderboardE
   }
 }
 
-export async function fetchLeaderboardEntries(): Promise<LeaderboardEntry[]> {
+export async function fetchFirestoreLeaderboardEntries(): Promise<LeaderboardEntry[]> {
   try {
     const q = query(
       collection(db, LEADERBOARD_COLLECTION),
@@ -275,11 +481,24 @@ export async function fetchLeaderboardEntries(): Promise<LeaderboardEntry[]> {
       const parsed = parseLeaderboardDoc(d.data() as Record<string, unknown>, d.id);
       if (parsed) entries.push(parsed);
     }
-    saveCachedLeaderboard(entries);
     return entries;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, LEADERBOARD_COLLECTION);
   }
+}
+
+export async function fetchLeaderboardEntries(): Promise<LeaderboardEntry[]> {
+  const [firestoreResult, serverResult] = await Promise.allSettled([
+    fetchFirestoreLeaderboardEntries(),
+    fetchServerLeaderboardEntries(),
+  ]);
+  const firestoreEntries = firestoreResult.status === 'fulfilled' ? firestoreResult.value : [];
+  const serverEntries = serverResult.status === 'fulfilled' ? serverResult.value : [];
+  const merged = mergeLeaderboardLists(firestoreEntries, serverEntries);
+  if (merged.length > 0) {
+    saveCachedLeaderboard(merged);
+  }
+  return merged;
 }
 
 export function subscribeLeaderboardEntries(
@@ -293,13 +512,16 @@ export function subscribeLeaderboardEntries(
   return onSnapshot(
     q,
     (snap) => {
-      const entries: LeaderboardEntry[] = [];
+      const firestoreEntries: LeaderboardEntry[] = [];
       for (const d of snap.docs) {
         const parsed = parseLeaderboardDoc(d.data() as Record<string, unknown>, d.id);
-        if (parsed) entries.push(parsed);
+        if (parsed) firestoreEntries.push(parsed);
       }
-      saveCachedLeaderboard(entries);
-      onUpdate(entries);
+      void fetchServerLeaderboardEntries().then((serverEntries) => {
+        const merged = mergeLeaderboardLists(firestoreEntries, serverEntries);
+        saveCachedLeaderboard(merged);
+        onUpdate(merged);
+      });
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, LEADERBOARD_COLLECTION);

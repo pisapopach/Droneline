@@ -54,6 +54,7 @@ import type { User } from 'firebase/auth';
 import {
   FIREBASE_AUTH_SETTINGS_URL,
   prewarmGoogleAuth,
+  promptGoogleOneTap,
   signInWithGoogleAccount,
   signOutGoogleAccount,
   subscribeToAuthState,
@@ -171,17 +172,23 @@ import {
 import {
   createGuestPlayerId,
   deleteCloudLeaderboardProfile,
+  deleteServerLeaderboardProfile,
+  deriveEmailAccountKey,
   fetchCloudPlayerProfile,
   fetchLeaderboardEntries,
+  fetchServerProfile,
   formatPlayDuration,
   generateRandomNickname,
+  isValidEmailInput,
   loadCachedLeaderboard,
   loadLocalPlayerProfile,
+  mergeLeaderboardLists,
   removeLocalLeaderboardEntry,
   sanitizeNicknameInput,
   saveLocalPlayerProfile,
   subscribeLeaderboardEntries,
   syncLeaderboardProfile,
+  syncServerLeaderboardProfile,
   upsertLocalLeaderboardEntry,
   type LeaderboardEntry,
   type LocalPlayerProfile,
@@ -276,6 +283,9 @@ export default function App() {
   const [savedSandbox, setSavedSandbox] = useState<SandboxSaveData | null>(() => loadSandboxState());
   const [playerProfile, setPlayerProfile] = useState<LocalPlayerProfile>(() => loadLocalPlayerProfile());
   const [nicknameDraft, setNicknameDraft] = useState<string>(() => loadLocalPlayerProfile().nickname);
+  const [emailDraft, setEmailDraft] = useState<string>(() => loadLocalPlayerProfile().linkedEmailLabel ?? '');
+  const [emailBusy, setEmailBusy] = useState<boolean>(false);
+  const [emailStatusMsg, setEmailStatusMsg] = useState<{ text: string; tone: 'ok' | 'warn' } | null>(null);
   const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>(() => loadCachedLeaderboard());
   const [leaderboardLoading, setLeaderboardLoading] = useState<boolean>(false);
   const [authReady, setAuthReady] = useState<boolean>(false);
@@ -590,11 +600,11 @@ export default function App() {
   const refreshLeaderboard = useCallback(async () => {
     setLeaderboardLoading(true);
     try {
-      const serverEntries = await fetchLeaderboardEntries();
+      const mergedRemote = await fetchLeaderboardEntries();
       const prof = playerProfileRef.current;
-      const merged = prof.nickname && !authUserRef.current
-        ? upsertLocalLeaderboardEntry(serverEntries, prof)
-        : serverEntries;
+      const merged = prof.nickname && !prof.publicId && !authUserRef.current
+        ? upsertLocalLeaderboardEntry(mergedRemote, prof)
+        : mergedRemote;
       setLeaderboardEntries(merged);
     } finally {
       setLeaderboardLoading(false);
@@ -606,33 +616,56 @@ export default function App() {
     const activeNick = sanitizeNicknameInput(forceNickname ?? prof.nickname);
     if (!activeNick) return;
     const pending = pendingPlaySyncSecRef.current + extraSeconds;
+    pendingPlaySyncSecRef.current = 0;
     const currentUser = authUserRef.current;
 
-    if (!currentUser) {
-      setLeaderboardEntries((prev) =>
-        upsertLocalLeaderboardEntry(prev, { ...prof, nickname: activeNick }),
-      );
+    if (currentUser) {
+      const syncedCloud = await syncLeaderboardProfile({
+        uid: currentUser.uid,
+        nickname: activeNick,
+        addSeconds: pending,
+      });
+      const nextProfile: LocalPlayerProfile = {
+        ...prof,
+        playerId: currentUser.uid,
+        publicId: null,
+        nickname: syncedCloud?.nickname ?? activeNick,
+        totalSeconds: Math.max(prof.totalSeconds, syncedCloud?.totalSeconds ?? prof.totalSeconds),
+        boundUid: currentUser.uid,
+        linkedEmailLabel: currentUser.email ?? prof.linkedEmailLabel ?? null,
+      };
+      playerProfileRef.current = nextProfile;
+      setPlayerProfile(nextProfile);
+      saveLocalPlayerProfile(nextProfile);
+      setLeaderboardEntries((prev) => upsertLocalLeaderboardEntry(prev, nextProfile));
       return;
     }
 
-    pendingPlaySyncSecRef.current = 0;
-    const synced = await syncLeaderboardProfile({
-      uid: currentUser.uid,
+    const serverRes = await syncServerLeaderboardProfile({
+      accountKey: prof.playerId,
       nickname: activeNick,
       addSeconds: pending,
+      initialSeconds: prof.totalSeconds,
     });
-    if (synced) {
-      const updated: LocalPlayerProfile = {
-        playerId: currentUser.uid,
-        nickname: synced.nickname,
-        totalSeconds: Math.max(prof.totalSeconds, synced.totalSeconds),
-        boundUid: currentUser.uid,
-      };
-      playerProfileRef.current = updated;
-      setPlayerProfile(updated);
-      saveLocalPlayerProfile(updated);
-      setLeaderboardEntries((prev) => upsertLocalLeaderboardEntry(prev, updated));
-    }
+
+    const nextProfile: LocalPlayerProfile = {
+      ...prof,
+      playerId: prof.playerId,
+      publicId: serverRes?.entry.playerId ?? prof.publicId ?? null,
+      nickname: serverRes?.entry.nickname ?? activeNick,
+      totalSeconds: Math.max(prof.totalSeconds, serverRes?.entry.totalSeconds ?? prof.totalSeconds),
+      boundUid: null,
+    };
+
+    playerProfileRef.current = nextProfile;
+    setPlayerProfile(nextProfile);
+    saveLocalPlayerProfile(nextProfile);
+    setLeaderboardEntries((prev) =>
+      upsertLocalLeaderboardEntry(
+        serverRes ? mergeLeaderboardLists(prev, serverRes.entries) : prev,
+        nextProfile,
+      ),
+    );
   }, []);
 
   const handleSaveNickname = useCallback(
@@ -641,9 +674,9 @@ export default function App() {
       if (!cleaned) return;
       soundFx.playUiClick('confirm');
       setAuthFeedback(null);
+      setEmailStatusMsg(null);
       setNickDeletedFlash(false);
       const prevProf = playerProfileRef.current;
-      const isFirstRegistration = !prevProf.nickname && prevProf.totalSeconds > 0;
       const currentUser = authUserRef.current;
       const updatedProfile: LocalPlayerProfile = {
         ...prevProf,
@@ -655,31 +688,146 @@ export default function App() {
       setPlayerProfile(updatedProfile);
       setNicknameDraft(cleaned);
       saveLocalPlayerProfile(updatedProfile);
+      setLeaderboardEntries((prev) => upsertLocalLeaderboardEntry(prev, updatedProfile));
 
-      if (currentUser) {
-        await flushPlaytimeSync(cleaned, isFirstRegistration ? Math.min(86400, prevProf.totalSeconds) : 0);
-        setNickSavedFlash(true);
-        window.setTimeout(() => setNickSavedFlash(false), 2200);
-      } else {
-        setLeaderboardEntries((prev) => upsertLocalLeaderboardEntry(prev, updatedProfile));
-        setAuthFeedback(t.googleAccountPrompt);
-      }
+      await flushPlaytimeSync(cleaned, 0);
+      setNickSavedFlash(true);
+      window.setTimeout(() => setNickSavedFlash(false), 2400);
     },
-    [flushPlaytimeSync, nicknameDraft, t.googleAccountPrompt],
+    [flushPlaytimeSync, nicknameDraft],
   );
+
+  const handleLinkOrRestoreEmail = useCallback(async () => {
+    const normalized = emailDraft.trim().toLowerCase();
+    if (!isValidEmailInput(normalized)) {
+      soundFx.playUiClick('back');
+      setEmailStatusMsg({ text: t.emailInvalidMsg, tone: 'warn' });
+      return;
+    }
+    soundFx.playUiClick('confirm');
+    setEmailBusy(true);
+    setEmailStatusMsg(null);
+    setAuthFeedback(null);
+    try {
+      const emailKey = await deriveEmailAccountKey(normalized);
+      if (!emailKey) {
+        setEmailStatusMsg({ text: t.emailInvalidMsg, tone: 'warn' });
+        return;
+      }
+
+      const prevProf = playerProfileRef.current;
+      const existingServer = await fetchServerProfile(emailKey);
+
+      if (existingServer) {
+        const mergedTotal = Math.max(existingServer.totalSeconds, prevProf.totalSeconds);
+        const restoredProfile: LocalPlayerProfile = {
+          playerId: emailKey,
+          publicId: existingServer.playerId,
+          nickname: existingServer.nickname,
+          totalSeconds: mergedTotal,
+          boundUid: prevProf.boundUid ?? null,
+          linkedEmailLabel: normalized,
+        };
+        if (prevProf.playerId !== emailKey) {
+          void deleteServerLeaderboardProfile(prevProf.playerId);
+          setLeaderboardEntries((prev) =>
+            removeLocalLeaderboardEntry(
+              prev,
+              prevProf.publicId || prevProf.playerId,
+            ),
+          );
+        }
+        if (mergedTotal > existingServer.totalSeconds) {
+          await syncServerLeaderboardProfile({
+            accountKey: emailKey,
+            nickname: existingServer.nickname,
+            addSeconds: mergedTotal - existingServer.totalSeconds,
+            initialSeconds: existingServer.totalSeconds,
+          });
+        }
+        playerProfileRef.current = restoredProfile;
+        setPlayerProfile(restoredProfile);
+        setNicknameDraft(existingServer.nickname);
+        setEmailDraft(normalized);
+        saveLocalPlayerProfile(restoredProfile);
+        setLeaderboardEntries((prev) => upsertLocalLeaderboardEntry(prev, restoredProfile));
+        setEmailStatusMsg({ text: t.emailRestoredBadge, tone: 'ok' });
+        return;
+      }
+
+      // First time linking this email: migrate current local profile onto this email key
+      const currentNick = sanitizeNicknameInput(prevProf.nickname || nicknameDraftRef.current);
+      if (prevProf.playerId !== emailKey) {
+        void deleteServerLeaderboardProfile(prevProf.playerId);
+        setLeaderboardEntries((prev) =>
+          removeLocalLeaderboardEntry(prev, prevProf.publicId || prevProf.playerId),
+        );
+      }
+
+      let publicId: string | null = null;
+      if (currentNick) {
+        const synced = await syncServerLeaderboardProfile({
+          accountKey: emailKey,
+          nickname: currentNick,
+          addSeconds: 0,
+          initialSeconds: prevProf.totalSeconds,
+        });
+        if (synced) {
+          publicId = synced.entry.playerId;
+          setLeaderboardEntries((prev) => mergeLeaderboardLists(prev, synced.entries));
+        }
+      }
+
+      const boundProfile: LocalPlayerProfile = {
+        playerId: emailKey,
+        publicId,
+        nickname: currentNick,
+        totalSeconds: prevProf.totalSeconds,
+        boundUid: prevProf.boundUid ?? null,
+        linkedEmailLabel: normalized,
+      };
+      playerProfileRef.current = boundProfile;
+      setPlayerProfile(boundProfile);
+      if (currentNick) setNicknameDraft(currentNick);
+      setEmailDraft(normalized);
+      saveLocalPlayerProfile(boundProfile);
+      setEmailStatusMsg({ text: t.emailLinkedNote, tone: 'ok' });
+    } finally {
+      setEmailBusy(false);
+    }
+  }, [emailDraft, t.emailInvalidMsg, t.emailLinkedNote, t.emailRestoredBadge]);
+
+  const handleUnlinkEmail = useCallback(() => {
+    soundFx.playUiClick('back');
+    setEmailStatusMsg(null);
+    const prevProf = playerProfileRef.current;
+    const nextProf: LocalPlayerProfile = {
+      ...prevProf,
+      playerId: createGuestPlayerId(),
+      publicId: null,
+      linkedEmailLabel: null,
+    };
+    playerProfileRef.current = nextProf;
+    setPlayerProfile(nextProf);
+    setEmailDraft('');
+    saveLocalPlayerProfile(nextProf);
+  }, []);
 
   const handleDeleteNickname = useCallback(async () => {
     const prevProf = playerProfileRef.current;
     if (!prevProf.nickname && !nicknameDraftRef.current.trim()) return;
     soundFx.playUiClick('back');
     setAuthFeedback(null);
+    setEmailStatusMsg(null);
     setNickSavedFlash(false);
     const currentUser = authUserRef.current;
     const nextProfile: LocalPlayerProfile = {
       playerId: currentUser?.uid ?? prevProf.playerId,
+      publicId: null,
       nickname: '',
       totalSeconds: 0,
       boundUid: currentUser?.uid ?? prevProf.boundUid ?? null,
+      linkedEmailLabel: prevProf.linkedEmailLabel ?? null,
     };
     pendingPlaySyncSecRef.current = 0;
     playerProfileRef.current = nextProfile;
@@ -688,13 +836,20 @@ export default function App() {
     saveLocalPlayerProfile(nextProfile);
     setLeaderboardEntries((prev) => {
       let updated = removeLocalLeaderboardEntry(prev, prevProf.playerId);
+      if (prevProf.publicId) {
+        updated = removeLocalLeaderboardEntry(updated, prevProf.publicId);
+      }
       if (currentUser?.uid && currentUser.uid !== prevProf.playerId) {
         updated = removeLocalLeaderboardEntry(updated, currentUser.uid);
       }
       return updated;
     });
     try {
+      await deleteServerLeaderboardProfile(prevProf.playerId);
       if (currentUser) {
+        if (currentUser.uid !== prevProf.playerId) {
+          await deleteServerLeaderboardProfile(currentUser.uid);
+        }
         await deleteCloudLeaderboardProfile(currentUser.uid);
       }
       setNickDeletedFlash(true);
@@ -768,23 +923,27 @@ export default function App() {
       await signOutGoogleAccount();
       const freshGuest: LocalPlayerProfile = {
         playerId: createGuestPlayerId(),
+        publicId: null,
         nickname: '',
         totalSeconds: 0,
         boundUid: null,
+        linkedEmailLabel: null,
       };
       pendingPlaySyncSecRef.current = 0;
       playerProfileRef.current = freshGuest;
       setPlayerProfile(freshGuest);
       setNicknameDraft('');
+      setEmailDraft('');
       saveLocalPlayerProfile(freshGuest);
     } finally {
       setAuthBusy(false);
     }
   }, [flushPlaytimeSync]);
 
-  // Listen to Google Auth state and restore/bind the player's cloud nickname by email UID
+  // Listen to Google Auth state and restore/bind the player's cloud nickname by Chrome Google account UID
   useEffect(() => {
     const fallbackTimer = window.setTimeout(() => setAuthReady(true), 1000);
+    let oneTapAttempted = false;
     const unsubscribe = subscribeToAuthState(
       (user) => {
         window.clearTimeout(fallbackTimer);
@@ -792,13 +951,27 @@ export default function App() {
         authUserRef.current = user;
         setAuthReady(true);
 
-        if (!user) return;
+        if (!user) {
+          if (!oneTapAttempted) {
+            oneTapAttempted = true;
+            void promptGoogleOneTap();
+          }
+          return;
+        }
 
         void (async () => {
           const cloudProfile = await fetchCloudPlayerProfile(user.uid);
           const prevLocal = playerProfileRef.current;
           const isSameAccount = prevLocal.boundUid === user.uid;
           const isUnboundGuest = !prevLocal.boundUid;
+
+          // Clean up any prior guest server row so this Google account has a single canonical Firestore entry
+          if (prevLocal.playerId && prevLocal.playerId !== user.uid && isUnboundGuest && !prevLocal.linkedEmailLabel) {
+            void deleteServerLeaderboardProfile(prevLocal.playerId);
+            setLeaderboardEntries((prev) =>
+              removeLocalLeaderboardEntry(prev, prevLocal.publicId || prevLocal.playerId),
+            );
+          }
 
           if (cloudProfile) {
             const guestExtra = isUnboundGuest ? Math.min(86400, Math.max(0, prevLocal.totalSeconds)) : 0;
@@ -808,13 +981,16 @@ export default function App() {
             const addDelta = guestExtra + offlineExtra;
             const restored: LocalPlayerProfile = {
               playerId: user.uid,
+              publicId: null,
               nickname: cloudProfile.nickname,
               totalSeconds: cloudProfile.totalSeconds + addDelta,
               boundUid: user.uid,
+              linkedEmailLabel: user.email ?? prevLocal.linkedEmailLabel ?? null,
             };
             playerProfileRef.current = restored;
             setPlayerProfile(restored);
             setNicknameDraft(cloudProfile.nickname);
+            if (user.email) setEmailDraft(user.email);
             saveLocalPlayerProfile(restored);
 
             if (addDelta > 0) {
@@ -842,13 +1018,16 @@ export default function App() {
               isUnboundGuest || isSameAccount ? Math.max(0, prevLocal.totalSeconds) : 0;
             const boundProfile: LocalPlayerProfile = {
               playerId: user.uid,
+              publicId: null,
               nickname: candidateNick,
               totalSeconds: candidateSeconds,
               boundUid: user.uid,
+              linkedEmailLabel: user.email ?? prevLocal.linkedEmailLabel ?? null,
             };
             playerProfileRef.current = boundProfile;
             setPlayerProfile(boundProfile);
             setNicknameDraft(candidateNick);
+            if (user.email) setEmailDraft(user.email);
             saveLocalPlayerProfile(boundProfile);
 
             if (candidateNick) {
@@ -878,9 +1057,19 @@ export default function App() {
   useEffect(() => {
     if (gameScreen === 'menu' && menuStep === 'leaders') {
       prewarmGoogleAuth();
+      if (!authUser) {
+        void promptGoogleOneTap();
+      }
     }
     if (!authReady) return;
     if (gameScreen !== 'menu' || (menuStep !== 'title' && menuStep !== 'leaders')) return;
+
+    const pollId =
+      menuStep === 'leaders'
+        ? window.setInterval(() => {
+            void refreshLeaderboard();
+          }, 8000)
+        : null;
 
     if (authUser) {
       setLeaderboardLoading(true);
@@ -888,10 +1077,16 @@ export default function App() {
         setLeaderboardEntries(entries);
         setLeaderboardLoading(false);
       });
-      return unsubscribe;
+      return () => {
+        if (pollId !== null) window.clearInterval(pollId);
+        unsubscribe();
+      };
     }
 
     void refreshLeaderboard();
+    return () => {
+      if (pollId !== null) window.clearInterval(pollId);
+    };
   }, [authReady, authUser, gameScreen, menuStep, refreshLeaderboard]);
 
   // Track real active time played in game and sync periodically
@@ -908,14 +1103,14 @@ export default function App() {
       saveLocalPlayerProfile(nextProfile);
       pendingPlaySyncSecRef.current += 1;
 
-      if (pendingPlaySyncSecRef.current >= 10 && nextProfile.nickname && authUserRef.current) {
+      if (pendingPlaySyncSecRef.current >= 10 && nextProfile.nickname) {
         void flushPlaytimeSync();
       }
     }, 1000);
 
     return () => {
       window.clearInterval(id);
-      if (pendingPlaySyncSecRef.current > 0 && playerProfileRef.current.nickname && authUserRef.current) {
+      if (pendingPlaySyncSecRef.current > 0 && playerProfileRef.current.nickname) {
         void flushPlaytimeSync();
       }
     };
@@ -3048,7 +3243,11 @@ export default function App() {
   if (gameScreen === 'menu') {
     const activePlayerId = authUser?.uid ?? playerProfile.playerId;
     const myRankIndex = playerProfile.nickname
-      ? leaderboardEntries.findIndex((entry) => entry.playerId === activePlayerId)
+      ? leaderboardEntries.findIndex(
+          (entry) =>
+            entry.playerId === activePlayerId ||
+            (Boolean(playerProfile.publicId) && entry.playerId === playerProfile.publicId),
+        )
       : -1;
 
     return (
@@ -3341,123 +3540,7 @@ export default function App() {
             </div>
 
             <div className="p-6 space-y-4">
-              {/* Google Account Binding Bar (keeps exact nickname across sessions/devices for the same email) */}
-              <div className="rounded-xl border border-white/10 bg-[#151C28] p-4">
-                {authUser ? (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-400/25 bg-emerald-500/10 shrink-0">
-                        <Mail className="h-4 w-4 text-emerald-400" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-xs font-semibold text-white truncate">
-                            {authUser.email}
-                          </span>
-                          <span className="text-[10px] font-mono-tabular font-semibold text-emerald-400 whitespace-nowrap shrink-0">
-                            · {t.googleAccountLinkedLabel}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 text-[11px] text-[#94A3B8]">
-                          {t.googleAccountRestoredNote}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={authBusy}
-                      onClick={() => void handleGoogleSignOut()}
-                      className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#1D2736] hover:bg-[#243043] disabled:opacity-50 px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <LogOut className="h-3.5 w-3.5 text-slate-300 shrink-0" />
-                      <span>{t.googleSignOutBtn}</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <p className="text-xs leading-relaxed text-[#CBD5E1]">
-                      {t.googleAccountPrompt}
-                    </p>
-                    <button
-                      type="button"
-                      disabled={authBusy}
-                      onClick={() => void handleGoogleSignIn()}
-                      className="flex items-center justify-center gap-2 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-50 px-4 py-2.5 text-xs font-bold text-[#111410] transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
-                    >
-                      <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
-                        <path
-                          fill="#4285F4"
-                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.09.73-2.48 1.16-4.22 1.16-3.24 0-5.99-2.19-6.97-5.13H1.02v3.14C3.05 21.2 7.21 24 12 24Z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M5.03 14.02A7.2 7.2 0 0 1 4.65 12c0-.7.13-1.38.38-2.02V6.84H1.02A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.02 5.16l4.01-3.14Z"
-                        />
-                        <path
-                          fill="#EA4335"
-                          d="M12 4.75c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.05 2.8 1.02 6.84l4.01 3.14C6.01 6.94 8.76 4.75 12 4.75Z"
-                        />
-                      </svg>
-                      <span>{authBusy ? t.googleSigningInBtn : t.googleSignInBtn}</span>
-                    </button>
-                  </div>
-                )}
-                {authFeedback && (
-                  <p className="mt-2 text-[11px] text-[#FACC15]">
-                    {authFeedback}
-                  </p>
-                )}
-                {authUnauthorizedHost && !authUser && (
-                  <div className="mt-2.5 rounded-lg border border-amber-400/25 bg-[#0D131D] p-3 space-y-2">
-                    <p className="text-[11px] leading-relaxed text-[#CBD5E1]">
-                      {t.authUnauthorizedSteps}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <code className="flex-1 min-w-0 truncate rounded-md border border-white/10 bg-[#151C28] px-2.5 py-1.5 font-mono-tabular text-[11px] text-[#FACC15] select-all">
-                        {authUnauthorizedHost}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyUnauthorizedDomain()}
-                        className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1D2736] hover:bg-[#243043] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        {domainCopiedFlash ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5 text-slate-300" />
-                        )}
-                        <span>{domainCopiedFlash ? t.authDomainCopiedBadge : t.authCopyDomainBtn}</span>
-                      </button>
-                      <a
-                        href={FIREBASE_AUTH_SETTINGS_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center gap-1 rounded-md border border-sky-400/30 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <span>{t.authOpenFirebaseSettingsBtn}</span>
-                        <ArrowUpRight className="h-3.5 w-3.5" />
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFx.playUiClick('tap');
-                          window.location.reload();
-                        }}
-                        className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1D2736] hover:bg-[#243043] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                        <span>{t.authRefreshAfterDomainBtn}</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Nickname Input & Random Nick Generator */}
+              {/* Nickname Input & Random Nick Generator — Primary Instant Shared Card */}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -3538,6 +3621,190 @@ export default function App() {
                 </p>
               </form>
 
+              {/* Optional Email Restore / Google Binding Bar (no login required to share nicknames) */}
+              <div className="rounded-xl border border-white/10 bg-[#151C28]/75 p-4 space-y-2.5">
+                {authUser ? (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-400/25 bg-emerald-500/10 shrink-0">
+                        <Mail className="h-4 w-4 text-emerald-400" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xs font-semibold text-white truncate">
+                            {authUser.email}
+                          </span>
+                          <span className="text-[10px] font-mono-tabular font-semibold text-emerald-400 whitespace-nowrap shrink-0">
+                            · {t.googleAccountLinkedLabel}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-[#94A3B8]">
+                          {t.googleAccountRestoredNote}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={authBusy}
+                      onClick={() => void handleGoogleSignOut()}
+                      className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#1D2736] hover:bg-[#243043] disabled:opacity-50 px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <LogOut className="h-3.5 w-3.5 text-slate-300 shrink-0" />
+                      <span>{t.googleSignOutBtn}</span>
+                    </button>
+                  </div>
+                ) : playerProfile.linkedEmailLabel ? (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-400/25 bg-emerald-500/10 shrink-0">
+                        <Mail className="h-4 w-4 text-emerald-400" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xs font-semibold text-white truncate">
+                            {playerProfile.linkedEmailLabel}
+                          </span>
+                          <span className="text-[10px] font-mono-tabular font-semibold text-emerald-400 whitespace-nowrap shrink-0">
+                            · {t.googleAccountLinkedLabel}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-[#94A3B8]">
+                          {t.emailLinkedNote}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleUnlinkEmail}
+                      className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#1D2736] hover:bg-[#243043] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <LogOut className="h-3.5 w-3.5 text-slate-300 shrink-0" />
+                      <span>{t.emailUnlinkBtn}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-[#94A3B8]">
+                        {t.emailLinkLabel}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={authBusy}
+                        onClick={() => void handleGoogleSignIn()}
+                        className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#1D2736] hover:bg-[#243043] disabled:opacity-50 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+                          <path
+                            fill="#4285F4"
+                            d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.09.73-2.48 1.16-4.22 1.16-3.24 0-5.99-2.19-6.97-5.13H1.02v3.14C3.05 21.2 7.21 24 12 24Z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M5.03 14.02A7.2 7.2 0 0 1 4.65 12c0-.7.13-1.38.38-2.02V6.84H1.02A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.02 5.16l4.01-3.14Z"
+                          />
+                          <path
+                            fill="#EA4335"
+                            d="M12 4.75c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.05 2.8 1.02 6.84l4.01 3.14C6.01 6.94 8.76 4.75 12 4.75Z"
+                          />
+                        </svg>
+                        <span>{authBusy ? t.googleSigningInBtn : t.googleSignInBtn}</span>
+                      </button>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="email"
+                        maxLength={160}
+                        value={emailDraft}
+                        onChange={(e) => {
+                          setEmailDraft(e.target.value);
+                          if (emailStatusMsg) setEmailStatusMsg(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleLinkOrRestoreEmail();
+                          }
+                        }}
+                        placeholder={t.emailLinkPlaceholder}
+                        className="flex-1 min-w-0 rounded-lg border border-white/10 bg-[#0D131D] px-3 py-2 text-xs text-white placeholder:text-[#64748B] focus:border-[#EAB308]/50 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={emailBusy || !emailDraft.trim()}
+                        onClick={() => void handleLinkOrRestoreEmail()}
+                        className="flex items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-[#1D2736] hover:bg-[#243043] disabled:opacity-45 px-3.5 py-2 text-xs font-semibold text-slate-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Mail className="h-3.5 w-3.5 text-[#EAB308] shrink-0" />
+                        <span>{t.emailLinkBtn}</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+                {emailStatusMsg && (
+                  <p
+                    className={`text-[11px] ${
+                      emailStatusMsg.tone === 'ok' ? 'text-emerald-400' : 'text-[#FACC15]'
+                    }`}
+                  >
+                    {emailStatusMsg.text}
+                  </p>
+                )}
+                {authFeedback && (
+                  <p className="text-[11px] text-[#FACC15]">
+                    {authFeedback}
+                  </p>
+                )}
+                {authUnauthorizedHost && !authUser && (
+                  <div className="rounded-lg border border-amber-400/25 bg-[#0D131D] p-3 space-y-2">
+                    <p className="text-[11px] leading-relaxed text-[#CBD5E1]">
+                      {t.authUnauthorizedSteps}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <code className="flex-1 min-w-0 truncate rounded-md border border-white/10 bg-[#151C28] px-2.5 py-1.5 font-mono-tabular text-[11px] text-[#FACC15] select-all">
+                        {authUnauthorizedHost}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyUnauthorizedDomain()}
+                        className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1D2736] hover:bg-[#243043] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        {domainCopiedFlash ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5 text-slate-300" />
+                        )}
+                        <span>{domainCopiedFlash ? t.authDomainCopiedBadge : t.authCopyDomainBtn}</span>
+                      </button>
+                      <a
+                        href={FIREBASE_AUTH_SETTINGS_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-1 rounded-md border border-sky-400/30 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <span>{t.authOpenFirebaseSettingsBtn}</span>
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFx.playUiClick('tap');
+                          window.location.reload();
+                        }}
+                        className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1D2736] hover:bg-[#243043] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        <span>{t.authRefreshAfterDomainBtn}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {/* Leaderboard Table */}
               <div className="rounded-xl border border-white/10 bg-[#151C28] overflow-hidden">
                 <div className="grid grid-cols-[48px_1fr_auto] items-center gap-3 border-b border-white/10 bg-[#101620] px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
@@ -3553,7 +3820,9 @@ export default function App() {
                 ) : (
                   <div className="max-h-[280px] overflow-y-auto tac-scroll divide-y divide-white/5">
                     {leaderboardEntries.map((entry, idx) => {
-                      const isMe = entry.playerId === activePlayerId;
+                      const isMe =
+                        entry.playerId === activePlayerId ||
+                        (Boolean(playerProfile.publicId) && entry.playerId === playerProfile.publicId);
                       const rankColor =
                         idx === 0
                           ? 'text-[#FACC15]'
