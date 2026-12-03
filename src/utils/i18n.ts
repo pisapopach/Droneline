@@ -122,7 +122,11 @@ export interface UiText {
   googleAccountPrompt: string;
   googleAccountRestoredNote: string;
   nickSavedBadge: string;
+  deleteNickBtn: string;
+  nickDeletedBadge: string;
   authPopupCancelled: string;
+  authPopupBlocked: string;
+  authUnauthorizedDomain: string;
   authErrorGeneric: string;
   featurePvo: string;
   featureAir: string;
@@ -441,7 +445,11 @@ const UI_TEXT: Record<AppLang, UiText> = {
     googleAccountPrompt: 'Войдите через Google, чтобы другие игроки видели ваш ник и он сохранялся при заходе с этой же почты.',
     googleAccountRestoredNote: 'Ваш никнейм и время в игре привязаны к этой почте и видны всем игрокам.',
     nickSavedBadge: 'Сохранено',
+    deleteNickBtn: 'Удалить ник',
+    nickDeletedBadge: 'Ник удалён',
     authPopupCancelled: 'Вход через Google отменён.',
+    authPopupBlocked: 'Браузер заблокировал всплывающее окно входа. Разрешите всплывающие окна или откройте игру в отдельной вкладке.',
+    authUnauthorizedDomain: 'Домен не добавлен в авторизованные домены Firebase Auth для входа Google.',
     authErrorGeneric: 'Не удалось войти через Google. Разрешите всплывающие окна и попробуйте снова.',
     featurePvo: 'Системы ППО и РЛС',
     featureAir: 'Авиация и ракеты',
@@ -758,7 +766,11 @@ const UI_TEXT: Record<AppLang, UiText> = {
     googleAccountPrompt: 'Увійдіть через Google, щоб інші гравці бачили ваш нік і він зберігався при вході з тієї самої пошти.',
     googleAccountRestoredNote: 'Ваш нікнейм і час у грі прив’язані до цієї пошти та видимі всім гравцям.',
     nickSavedBadge: 'Збережено',
+    deleteNickBtn: 'Видалити нік',
+    nickDeletedBadge: 'Нік видалено',
     authPopupCancelled: 'Вхід через Google скасовано.',
+    authPopupBlocked: 'Браузер заблокував спливаюче вікно входу. Дозвольте спливаючі вікна або відкрийте гру в окремій вкладці.',
+    authUnauthorizedDomain: 'Домен не додано до авторизованих доменів Firebase Auth для входу Google.',
     authErrorGeneric: 'Не вдалося увійти через Google. Дозвольте спливаючі вікна й спробуйте ще раз.',
     featurePvo: 'Системи ППО та РЛС',
     featureAir: 'Авіація та ракети',
@@ -1075,7 +1087,11 @@ const UI_TEXT: Record<AppLang, UiText> = {
     googleAccountPrompt: 'Sign in with Google so other players see your nickname and it stays synced to your email.',
     googleAccountRestoredNote: 'Your nickname and playtime are linked to this email and visible to all players.',
     nickSavedBadge: 'Saved',
+    deleteNickBtn: 'Delete Nick',
+    nickDeletedBadge: 'Nickname deleted',
     authPopupCancelled: 'Google sign-in cancelled.',
+    authPopupBlocked: 'Your browser blocked the Google sign-in popup. Allow popups or open the app in a separate tab.',
+    authUnauthorizedDomain: 'This domain is not authorized in Firebase Auth for Google Sign-In.',
     authErrorGeneric: 'Could not sign in with Google. Allow popups and try again.',
     featurePvo: 'SAM & Radar Grid',
     featureAir: 'Aviation & Missiles',

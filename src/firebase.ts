@@ -1,10 +1,18 @@
 import { initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
   getAuth,
+  getRedirectResult,
+  inMemoryPersistence,
+  indexedDBLocalPersistence,
+  initializeAuth,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
+  type Auth,
   type User,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
@@ -12,10 +20,35 @@ import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+
+function createResilientAuth(): Auth {
+  try {
+    return initializeAuth(app, {
+      persistence: [
+        indexedDBLocalPersistence,
+        browserLocalPersistence,
+        browserSessionPersistence,
+        inMemoryPersistence,
+      ],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
+export const auth = createResilientAuth();
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Pre-warm Firebase Auth's gapi/handler iframe early so signInWithPopup executes window.open synchronously inside click gesture
+export function prewarmGoogleAuth(): void {
+  if (typeof window === 'undefined') return;
+  void getRedirectResult(auth, browserPopupRedirectResolver).catch(() => null);
+}
+
+prewarmGoogleAuth();
 
 export enum OperationType {
   CREATE = 'create',
@@ -82,7 +115,7 @@ async function testConnection(): Promise<void> {
 void testConnection();
 
 export async function signInWithGoogleAccount(): Promise<User> {
-  const credential = await signInWithPopup(auth, googleProvider);
+  const credential = await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
   return credential.user;
 }
 
@@ -90,6 +123,9 @@ export async function signOutGoogleAccount(): Promise<void> {
   await signOut(auth);
 }
 
-export function subscribeToAuthState(callback: (user: User | null) => void): () => void {
-  return onAuthStateChanged(auth, callback);
+export function subscribeToAuthState(
+  callback: (user: User | null) => void,
+  onError?: (error: Error) => void,
+): () => void {
+  return onAuthStateChanged(auth, callback, onError);
 }

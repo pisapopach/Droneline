@@ -1,6 +1,7 @@
 import {
   Timestamp,
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -228,6 +229,25 @@ export function upsertLocalLeaderboardEntry(
   });
   saveCachedLeaderboard(sorted);
   return sorted;
+}
+
+export function removeLocalLeaderboardEntry(
+  entries: LeaderboardEntry[],
+  playerId: string,
+): LeaderboardEntry[] {
+  const next = entries.filter((e) => e.playerId !== playerId);
+  saveCachedLeaderboard(next);
+  return next;
+}
+
+export async function deleteCloudLeaderboardProfile(uid: string): Promise<void> {
+  if (!isValidUid(uid)) return;
+  const docPath = `${LEADERBOARD_COLLECTION}/${uid}`;
+  try {
+    await deleteDoc(doc(db, LEADERBOARD_COLLECTION, uid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
 }
 
 export async function fetchCloudPlayerProfile(uid: string): Promise<LeaderboardEntry | null> {

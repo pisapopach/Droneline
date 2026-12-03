@@ -51,6 +51,7 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
+  prewarmGoogleAuth,
   signInWithGoogleAccount,
   signOutGoogleAccount,
   subscribeToAuthState,
@@ -167,12 +168,14 @@ import {
 } from './utils/sandboxStorage';
 import {
   createGuestPlayerId,
+  deleteCloudLeaderboardProfile,
   fetchCloudPlayerProfile,
   fetchLeaderboardEntries,
   formatPlayDuration,
   generateRandomNickname,
   loadCachedLeaderboard,
   loadLocalPlayerProfile,
+  removeLocalLeaderboardEntry,
   sanitizeNicknameInput,
   saveLocalPlayerProfile,
   subscribeLeaderboardEntries,
@@ -278,6 +281,7 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [authFeedback, setAuthFeedback] = useState<string | null>(null);
   const [nickSavedFlash, setNickSavedFlash] = useState<boolean>(false);
+  const [nickDeletedFlash, setNickDeletedFlash] = useState<boolean>(false);
   const pendingPlaySyncSecRef = useRef<number>(0);
   const playerProfileRef = useRef<LocalPlayerProfile>(playerProfile);
   playerProfileRef.current = playerProfile;
@@ -633,6 +637,7 @@ export default function App() {
       if (!cleaned) return;
       soundFx.playUiClick('confirm');
       setAuthFeedback(null);
+      setNickDeletedFlash(false);
       const prevProf = playerProfileRef.current;
       const isFirstRegistration = !prevProf.nickname && prevProf.totalSeconds > 0;
       const currentUser = authUserRef.current;
@@ -659,6 +664,43 @@ export default function App() {
     [flushPlaytimeSync, nicknameDraft, t.googleAccountPrompt],
   );
 
+  const handleDeleteNickname = useCallback(async () => {
+    const prevProf = playerProfileRef.current;
+    if (!prevProf.nickname && !nicknameDraftRef.current.trim()) return;
+    soundFx.playUiClick('back');
+    setAuthFeedback(null);
+    setNickSavedFlash(false);
+    const currentUser = authUserRef.current;
+    const nextProfile: LocalPlayerProfile = {
+      playerId: currentUser?.uid ?? prevProf.playerId,
+      nickname: '',
+      totalSeconds: 0,
+      boundUid: currentUser?.uid ?? prevProf.boundUid ?? null,
+    };
+    pendingPlaySyncSecRef.current = 0;
+    playerProfileRef.current = nextProfile;
+    setPlayerProfile(nextProfile);
+    setNicknameDraft('');
+    saveLocalPlayerProfile(nextProfile);
+    setLeaderboardEntries((prev) => {
+      let updated = removeLocalLeaderboardEntry(prev, prevProf.playerId);
+      if (currentUser?.uid && currentUser.uid !== prevProf.playerId) {
+        updated = removeLocalLeaderboardEntry(updated, currentUser.uid);
+      }
+      return updated;
+    });
+    try {
+      if (currentUser) {
+        await deleteCloudLeaderboardProfile(currentUser.uid);
+      }
+      setNickDeletedFlash(true);
+      window.setTimeout(() => setNickDeletedFlash(false), 2200);
+    } catch (error) {
+      console.error('Failed to delete nickname from leaderboard:', error);
+      setAuthFeedback(t.authErrorGeneric);
+    }
+  }, [t.authErrorGeneric]);
+
   const handleRandomNickname = useCallback(() => {
     const randomNick = generateRandomNickname(lang);
     setNicknameDraft(randomNick);
@@ -666,25 +708,32 @@ export default function App() {
   }, [handleSaveNickname, lang]);
 
   const handleGoogleSignIn = useCallback(async () => {
+    // Invoke popup synchronously on click gesture before any sound/state side-effects
+    const signInPromise = signInWithGoogleAccount();
     soundFx.playUiClick('confirm');
     setAuthBusy(true);
     setAuthFeedback(null);
     try {
-      await signInWithGoogleAccount();
+      await signInPromise;
     } catch (error) {
       const code =
         error && typeof error === 'object' && 'code' in error
           ? String((error as { code?: unknown }).code)
           : '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      if (code === 'auth/popup-blocked') {
+        setAuthFeedback(t.authPopupBlocked);
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthFeedback(t.authUnauthorizedDomain);
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setAuthFeedback(t.authPopupCancelled);
       } else {
-        setAuthFeedback(t.authErrorGeneric);
+        console.error('Google sign-in failed:', error);
+        setAuthFeedback(code ? `${t.authErrorGeneric} (${code})` : t.authErrorGeneric);
       }
     } finally {
       setAuthBusy(false);
     }
-  }, [t.authErrorGeneric, t.authPopupCancelled]);
+  }, [t.authErrorGeneric, t.authPopupBlocked, t.authPopupCancelled, t.authUnauthorizedDomain]);
 
   const handleGoogleSignOut = useCallback(async () => {
     soundFx.playUiClick('back');
@@ -713,86 +762,101 @@ export default function App() {
 
   // Listen to Google Auth state and restore/bind the player's cloud nickname by email UID
   useEffect(() => {
-    const unsubscribe = subscribeToAuthState((user) => {
-      setAuthUser(user);
-      authUserRef.current = user;
-      setAuthReady(true);
+    const fallbackTimer = window.setTimeout(() => setAuthReady(true), 1000);
+    const unsubscribe = subscribeToAuthState(
+      (user) => {
+        window.clearTimeout(fallbackTimer);
+        setAuthUser(user);
+        authUserRef.current = user;
+        setAuthReady(true);
 
-      if (!user) return;
+        if (!user) return;
 
-      void (async () => {
-        const cloudProfile = await fetchCloudPlayerProfile(user.uid);
-        const prevLocal = playerProfileRef.current;
-        const isSameAccount = prevLocal.boundUid === user.uid;
-        const isUnboundGuest = !prevLocal.boundUid;
+        void (async () => {
+          const cloudProfile = await fetchCloudPlayerProfile(user.uid);
+          const prevLocal = playerProfileRef.current;
+          const isSameAccount = prevLocal.boundUid === user.uid;
+          const isUnboundGuest = !prevLocal.boundUid;
 
-        if (cloudProfile) {
-          const guestExtra = isUnboundGuest ? Math.min(86400, Math.max(0, prevLocal.totalSeconds)) : 0;
-          const offlineExtra = isSameAccount
-            ? Math.min(86400, Math.max(0, prevLocal.totalSeconds - cloudProfile.totalSeconds))
-            : 0;
-          const addDelta = guestExtra + offlineExtra;
-          const restored: LocalPlayerProfile = {
-            playerId: user.uid,
-            nickname: cloudProfile.nickname,
-            totalSeconds: cloudProfile.totalSeconds + addDelta,
-            boundUid: user.uid,
-          };
-          playerProfileRef.current = restored;
-          setPlayerProfile(restored);
-          setNicknameDraft(cloudProfile.nickname);
-          saveLocalPlayerProfile(restored);
-
-          if (addDelta > 0) {
-            const synced = await syncLeaderboardProfile({
-              uid: user.uid,
+          if (cloudProfile) {
+            const guestExtra = isUnboundGuest ? Math.min(86400, Math.max(0, prevLocal.totalSeconds)) : 0;
+            const offlineExtra = isSameAccount
+              ? Math.min(86400, Math.max(0, prevLocal.totalSeconds - cloudProfile.totalSeconds))
+              : 0;
+            const addDelta = guestExtra + offlineExtra;
+            const restored: LocalPlayerProfile = {
+              playerId: user.uid,
               nickname: cloudProfile.nickname,
-              addSeconds: addDelta,
-            });
-            if (synced) {
-              const finalized: LocalPlayerProfile = {
-                ...restored,
-                totalSeconds: synced.totalSeconds,
-              };
-              playerProfileRef.current = finalized;
-              setPlayerProfile(finalized);
-              saveLocalPlayerProfile(finalized);
+              totalSeconds: cloudProfile.totalSeconds + addDelta,
+              boundUid: user.uid,
+            };
+            playerProfileRef.current = restored;
+            setPlayerProfile(restored);
+            setNicknameDraft(cloudProfile.nickname);
+            saveLocalPlayerProfile(restored);
+
+            if (addDelta > 0) {
+              const synced = await syncLeaderboardProfile({
+                uid: user.uid,
+                nickname: cloudProfile.nickname,
+                addSeconds: addDelta,
+              });
+              if (synced) {
+                const finalized: LocalPlayerProfile = {
+                  ...restored,
+                  totalSeconds: synced.totalSeconds,
+                };
+                playerProfileRef.current = finalized;
+                setPlayerProfile(finalized);
+                saveLocalPlayerProfile(finalized);
+              }
+            }
+            pendingPlaySyncSecRef.current = 0;
+          } else {
+            const candidateNick = sanitizeNicknameInput(
+              isUnboundGuest || isSameAccount ? prevLocal.nickname || nicknameDraftRef.current : '',
+            );
+            const candidateSeconds =
+              isUnboundGuest || isSameAccount ? Math.max(0, prevLocal.totalSeconds) : 0;
+            const boundProfile: LocalPlayerProfile = {
+              playerId: user.uid,
+              nickname: candidateNick,
+              totalSeconds: candidateSeconds,
+              boundUid: user.uid,
+            };
+            playerProfileRef.current = boundProfile;
+            setPlayerProfile(boundProfile);
+            setNicknameDraft(candidateNick);
+            saveLocalPlayerProfile(boundProfile);
+
+            if (candidateNick) {
+              await syncLeaderboardProfile({
+                uid: user.uid,
+                nickname: candidateNick,
+                addSeconds: candidateSeconds,
+              });
+              pendingPlaySyncSecRef.current = 0;
             }
           }
-          pendingPlaySyncSecRef.current = 0;
-        } else {
-          const candidateNick = sanitizeNicknameInput(
-            isUnboundGuest || isSameAccount ? prevLocal.nickname || nicknameDraftRef.current : '',
-          );
-          const candidateSeconds =
-            isUnboundGuest || isSameAccount ? Math.max(0, prevLocal.totalSeconds) : 0;
-          const boundProfile: LocalPlayerProfile = {
-            playerId: user.uid,
-            nickname: candidateNick,
-            totalSeconds: candidateSeconds,
-            boundUid: user.uid,
-          };
-          playerProfileRef.current = boundProfile;
-          setPlayerProfile(boundProfile);
-          setNicknameDraft(candidateNick);
-          saveLocalPlayerProfile(boundProfile);
-
-          if (candidateNick) {
-            await syncLeaderboardProfile({
-              uid: user.uid,
-              nickname: candidateNick,
-              addSeconds: candidateSeconds,
-            });
-            pendingPlaySyncSecRef.current = 0;
-          }
-        }
-      })();
-    });
-    return unsubscribe;
+        })();
+      },
+      (error) => {
+        console.error('Firebase Auth state error:', error);
+        window.clearTimeout(fallbackTimer);
+        setAuthReady(true);
+      },
+    );
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      unsubscribe();
+    };
   }, []);
 
   // Load/subscribe global leaderboard on menu title and Leaders screen
   useEffect(() => {
+    if (gameScreen === 'menu' && menuStep === 'leaders') {
+      prewarmGoogleAuth();
+    }
     if (!authReady) return;
     if (gameScreen !== 'menu' || (menuStep !== 'title' && menuStep !== 'leaders')) return;
 
@@ -3294,7 +3358,7 @@ export default function App() {
                     </p>
                     <button
                       type="button"
-                      disabled={authBusy || !authReady}
+                      disabled={authBusy}
                       onClick={() => void handleGoogleSignIn()}
                       className="flex items-center justify-center gap-2 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-50 px-4 py-2.5 text-xs font-bold text-[#111410] transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
                     >
@@ -3348,6 +3412,11 @@ export default function App() {
                         ✓ {t.nickSavedBadge}
                       </span>
                     )}
+                    {nickDeletedFlash && (
+                      <span className="text-[11px] font-mono-tabular font-semibold text-rose-400">
+                        ✓ {t.nickDeletedBadge}
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5 text-xs text-[#94A3B8] font-mono-tabular">
                     <Clock className="h-3.5 w-3.5 text-[#EAB308] shrink-0" />
@@ -3368,7 +3437,7 @@ export default function App() {
                     placeholder={t.nicknamePlaceholder}
                     className="flex-1 min-w-0 rounded-xl border border-white/10 bg-[#0D131D] px-3.5 py-2.5 text-sm text-white placeholder:text-[#64748B] focus:border-[#EAB308]/60 focus:outline-none"
                   />
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={handleRandomNickname}
@@ -3385,6 +3454,17 @@ export default function App() {
                       <Check className="h-4 w-4 shrink-0" />
                       <span>{t.saveNickBtn}</span>
                     </button>
+                    {playerProfile.nickname && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteNickname()}
+                        title={t.deleteNickBtn}
+                        className="flex items-center justify-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 px-3.5 py-2.5 text-xs font-semibold text-rose-300 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Trash2 className="h-4 w-4 shrink-0" />
+                        <span>{t.deleteNickBtn}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
                 <p className="mt-2 text-[11px] text-[#7D8A99]">
@@ -3436,9 +3516,22 @@ export default function App() {
                               </span>
                             )}
                           </div>
-                          <span className="font-mono-tabular text-xs sm:text-sm font-semibold text-slate-200 text-right whitespace-nowrap shrink-0">
-                            {formatPlayDuration(entry.totalSeconds, lang)}
-                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-mono-tabular text-xs sm:text-sm font-semibold text-slate-200 text-right whitespace-nowrap shrink-0">
+                              {formatPlayDuration(entry.totalSeconds, lang)}
+                            </span>
+                            {isMe && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteNickname()}
+                                aria-label={t.deleteNickBtn}
+                                title={t.deleteNickBtn}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/25 text-rose-300 transition-colors cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                       );
                     })}
