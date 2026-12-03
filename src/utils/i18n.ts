@@ -127,6 +127,11 @@ export interface UiText {
   authPopupCancelled: string;
   authPopupBlocked: string;
   authUnauthorizedDomain: string;
+  authUnauthorizedSteps: string;
+  authCopyDomainBtn: string;
+  authDomainCopiedBadge: string;
+  authOpenFirebaseSettingsBtn: string;
+  authRefreshAfterDomainBtn: string;
   authErrorGeneric: string;
   featurePvo: string;
   featureAir: string;
@@ -449,7 +454,12 @@ const UI_TEXT: Record<AppLang, UiText> = {
     nickDeletedBadge: 'Ник удалён',
     authPopupCancelled: 'Вход через Google отменён.',
     authPopupBlocked: 'Браузер заблокировал всплывающее окно входа. Разрешите всплывающие окна или откройте игру в отдельной вкладке.',
-    authUnauthorizedDomain: 'Домен не добавлен в авторизованные домены Firebase Auth для входа Google.',
+    authUnauthorizedDomain: 'Текущий домен сайта ещё не добавлен в авторизованные домены Firebase Auth для входа Google.',
+    authUnauthorizedSteps: 'Скопируйте домен ниже, добавьте его в Firebase Console → Authentication → Settings → Authorized domains и обновите страницу:',
+    authCopyDomainBtn: 'Копировать',
+    authDomainCopiedBadge: 'Скопировано',
+    authOpenFirebaseSettingsBtn: 'Открыть Firebase Console',
+    authRefreshAfterDomainBtn: 'Обновить',
     authErrorGeneric: 'Не удалось войти через Google. Разрешите всплывающие окна и попробуйте снова.',
     featurePvo: 'Системы ППО и РЛС',
     featureAir: 'Авиация и ракеты',
@@ -770,7 +780,12 @@ const UI_TEXT: Record<AppLang, UiText> = {
     nickDeletedBadge: 'Нік видалено',
     authPopupCancelled: 'Вхід через Google скасовано.',
     authPopupBlocked: 'Браузер заблокував спливаюче вікно входу. Дозвольте спливаючі вікна або відкрийте гру в окремій вкладці.',
-    authUnauthorizedDomain: 'Домен не додано до авторизованих доменів Firebase Auth для входу Google.',
+    authUnauthorizedDomain: 'Поточний домен сайту ще не додано до авторизованих доменів Firebase Auth для входу Google.',
+    authUnauthorizedSteps: 'Скопіюйте домен нижче, додайте його у Firebase Console → Authentication → Settings → Authorized domains та оновіть сторінку:',
+    authCopyDomainBtn: 'Копіювати',
+    authDomainCopiedBadge: 'Скопійовано',
+    authOpenFirebaseSettingsBtn: 'Відкрити Firebase Console',
+    authRefreshAfterDomainBtn: 'Оновити',
     authErrorGeneric: 'Не вдалося увійти через Google. Дозвольте спливаючі вікна й спробуйте ще раз.',
     featurePvo: 'Системи ППО та РЛС',
     featureAir: 'Авіація та ракети',
@@ -1091,7 +1106,12 @@ const UI_TEXT: Record<AppLang, UiText> = {
     nickDeletedBadge: 'Nickname deleted',
     authPopupCancelled: 'Google sign-in cancelled.',
     authPopupBlocked: 'Your browser blocked the Google sign-in popup. Allow popups or open the app in a separate tab.',
-    authUnauthorizedDomain: 'This domain is not authorized in Firebase Auth for Google Sign-In.',
+    authUnauthorizedDomain: 'This site domain is not yet listed in Firebase Auth Authorized Domains for Google Sign-In.',
+    authUnauthorizedSteps: 'Copy the domain below, add it in Firebase Console → Authentication → Settings → Authorized domains, then refresh:',
+    authCopyDomainBtn: 'Copy',
+    authDomainCopiedBadge: 'Copied',
+    authOpenFirebaseSettingsBtn: 'Open Firebase Console',
+    authRefreshAfterDomainBtn: 'Refresh',
     authErrorGeneric: 'Could not sign in with Google. Allow popups and try again.',
     featurePvo: 'SAM & Radar Grid',
     featureAir: 'Aviation & Missiles',

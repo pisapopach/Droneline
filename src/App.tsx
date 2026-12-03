@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Clock,
   Coins,
+  Copy,
   Crosshair,
   Dices,
   Eye,
@@ -51,6 +52,7 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
+  FIREBASE_AUTH_SETTINGS_URL,
   prewarmGoogleAuth,
   signInWithGoogleAccount,
   signOutGoogleAccount,
@@ -280,6 +282,8 @@ export default function App() {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [authFeedback, setAuthFeedback] = useState<string | null>(null);
+  const [authUnauthorizedHost, setAuthUnauthorizedHost] = useState<string | null>(null);
+  const [domainCopiedFlash, setDomainCopiedFlash] = useState<boolean>(false);
   const [nickSavedFlash, setNickSavedFlash] = useState<boolean>(false);
   const [nickDeletedFlash, setNickDeletedFlash] = useState<boolean>(false);
   const pendingPlaySyncSecRef = useRef<number>(0);
@@ -707,12 +711,25 @@ export default function App() {
     void handleSaveNickname(randomNick);
   }, [handleSaveNickname, lang]);
 
+  const handleCopyUnauthorizedDomain = useCallback(async () => {
+    if (!authUnauthorizedHost || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    soundFx.playUiClick('tap');
+    try {
+      await navigator.clipboard.writeText(authUnauthorizedHost);
+      setDomainCopiedFlash(true);
+      window.setTimeout(() => setDomainCopiedFlash(false), 2000);
+    } catch {
+      // Clipboard blocked in restricted context
+    }
+  }, [authUnauthorizedHost]);
+
   const handleGoogleSignIn = useCallback(async () => {
     // Invoke popup synchronously on click gesture before any sound/state side-effects
     const signInPromise = signInWithGoogleAccount();
     soundFx.playUiClick('confirm');
     setAuthBusy(true);
     setAuthFeedback(null);
+    setAuthUnauthorizedHost(null);
     try {
       await signInPromise;
     } catch (error) {
@@ -723,6 +740,11 @@ export default function App() {
       if (code === 'auth/popup-blocked') {
         setAuthFeedback(t.authPopupBlocked);
       } else if (code === 'auth/unauthorized-domain') {
+        const currentHost =
+          typeof window !== 'undefined' && window.location.hostname
+            ? window.location.hostname
+            : 'unknown-host';
+        setAuthUnauthorizedHost(currentHost);
         setAuthFeedback(t.authUnauthorizedDomain);
       } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setAuthFeedback(t.authPopupCancelled);
@@ -3388,6 +3410,50 @@ export default function App() {
                   <p className="mt-2 text-[11px] text-[#FACC15]">
                     {authFeedback}
                   </p>
+                )}
+                {authUnauthorizedHost && !authUser && (
+                  <div className="mt-2.5 rounded-lg border border-amber-400/25 bg-[#0D131D] p-3 space-y-2">
+                    <p className="text-[11px] leading-relaxed text-[#CBD5E1]">
+                      {t.authUnauthorizedSteps}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <code className="flex-1 min-w-0 truncate rounded-md border border-white/10 bg-[#151C28] px-2.5 py-1.5 font-mono-tabular text-[11px] text-[#FACC15] select-all">
+                        {authUnauthorizedHost}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyUnauthorizedDomain()}
+                        className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1D2736] hover:bg-[#243043] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        {domainCopiedFlash ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5 text-slate-300" />
+                        )}
+                        <span>{domainCopiedFlash ? t.authDomainCopiedBadge : t.authCopyDomainBtn}</span>
+                      </button>
+                      <a
+                        href={FIREBASE_AUTH_SETTINGS_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-1 rounded-md border border-sky-400/30 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <span>{t.authOpenFirebaseSettingsBtn}</span>
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFx.playUiClick('tap');
+                          window.location.reload();
+                        }}
+                        className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1D2736] hover:bg-[#243043] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        <span>{t.authRefreshAfterDomainBtn}</span>
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
 
