@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 
@@ -37,9 +38,29 @@ interface SyncBody {
   addSeconds?: unknown;
 }
 
+function resolveWritableDataDir(): string {
+  const candidates = [
+    path.resolve(process.cwd(), '.data'),
+    path.join(os.tmpdir(), 'airdef-data'),
+  ];
+  for (const dir of candidates) {
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const probe = path.join(dir, `.write_probe_${process.pid}`);
+      fs.writeFileSync(probe, 'ok', 'utf8');
+      fs.unlinkSync(probe);
+      return dir;
+    } catch {
+      // Try next candidate
+    }
+  }
+  return candidates[0];
+}
+
 const PORT = Number(process.env.PORT) || 3000;
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+const DATA_DIR = resolveWritableDataDir();
 const DATA_FILE = path.join(DATA_DIR, 'leaderboard.json');
+const SESSION_SECRET_FILE = path.join(DATA_DIR, '.session_secret');
 const MAX_ENTRIES = 500;
 const MAX_TOTAL_SECONDS = 315360000;
 const MAX_INCREMENT_PER_SYNC = 86400;
@@ -50,10 +71,31 @@ const PASSWORD_MAX_LENGTH = 64;
 const LOGIN_RATE_WINDOW_MS = 60_000;
 const LOGIN_MAX_ATTEMPTS = 15;
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
-    ? process.env.SESSION_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex');
+function loadOrCreateSessionSecret(): string {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16) {
+    return process.env.SESSION_SECRET.trim();
+  }
+  try {
+    if (fs.existsSync(SESSION_SECRET_FILE)) {
+      const saved = fs.readFileSync(SESSION_SECRET_FILE, 'utf8').trim();
+      if (saved.length >= 32) {
+        return saved;
+      }
+    }
+  } catch {
+    // Fall back to generating a new secret
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(SESSION_SECRET_FILE, generated, { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    // Non-fatal if disk is read-only
+  }
+  return generated;
+}
+
+const SESSION_SECRET = loadOrCreateSessionSecret();
 
 const playerStore = new Map<string, StoredLeaderboardRecord>();
 const loginFailuresByIp = new Map<string, { count: number; resetAt: number }>();
@@ -195,33 +237,99 @@ function isTrustedMutatingOrigin(req: Request): boolean {
   if (xRequestedWith !== 'airdef-client') {
     return false;
   }
+
+  const secFetchSite = (req.get('sec-fetch-site') || '').trim().toLowerCase();
+  if (secFetchSite === 'cross-site') {
+    return false;
+  }
+
   const originHeader = req.get('origin');
   if (!originHeader) {
     return true;
   }
+
   try {
-    const originHost = new URL(originHeader).host.toLowerCase();
-    const forwardedHostRaw = req.get('x-forwarded-host') || req.get('host') || '';
-    const expectedHost = forwardedHostRaw.split(',')[0].trim().toLowerCase();
-    if (!expectedHost) return false;
-    return originHost === expectedHost;
+    const originUrl = new URL(originHeader);
+    const originHost = originUrl.host.toLowerCase();
+    const originHostname = originUrl.hostname.toLowerCase();
+
+    const hostCandidates = [
+      req.get('x-forwarded-host'),
+      req.get('x-original-host'),
+      req.get('host'),
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .flatMap((v) => v.split(','))
+      .map((v) => v.trim().toLowerCase())
+      .filter(Boolean);
+
+    const refererHeader = req.get('referer');
+    if (refererHeader) {
+      try {
+        hostCandidates.push(new URL(refererHeader).host.toLowerCase());
+      } catch {
+        // Ignore malformed referer header
+      }
+    }
+
+    if (hostCandidates.includes(originHost)) {
+      return true;
+    }
+
+    // Reverse proxies (e.g. Cloud Run / AI Studio) often rewrite Host to localhost:3000 or an
+    // internal service host while browser Origin stays the public HTTPS app host.
+    // Same-origin fetches have Sec-Fetch-Site: same-origin, and cross-site XHR with custom
+    // X-Requested-With headers are already blocked by CORS (no Access-Control-Allow-Origin).
+    if (secFetchSite === 'same-origin' || secFetchSite === 'same-site') {
+      return true;
+    }
+
+    const isProxiedInternalHost = hostCandidates.some(
+      (h) =>
+        /^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/.test(h) ||
+        h.endsWith('.internal') ||
+        h.endsWith('.a.run.app') ||
+        h.endsWith('.run.app'),
+    );
+    if (
+      isProxiedInternalHost &&
+      (originUrl.protocol === 'https:' || originHostname === 'localhost' || originHostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+
+    return false;
   } catch {
     return false;
   }
 }
 
-function setSessionCookie(res: Response, token: string): void {
+function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const proto = req.get('x-forwarded-proto');
+  if (proto && proto.split(',')[0].trim().toLowerCase() === 'https') return true;
+  const origin = req.get('origin');
+  return typeof origin === 'string' && origin.startsWith('https://');
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
   const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
+  const cookieAttrs = isHttpsRequest(req)
+    ? 'HttpOnly; Secure; SameSite=None; Partitioned'
+    : 'HttpOnly; SameSite=Lax';
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAgeSec}; HttpOnly; Secure; SameSite=None; Partitioned`,
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAgeSec}; ${cookieAttrs}`,
   );
 }
 
-function clearSessionCookie(res: Response): void {
+function clearSessionCookie(req: Request, res: Response): void {
+  const cookieAttrs = isHttpsRequest(req)
+    ? 'HttpOnly; Secure; SameSite=None; Partitioned'
+    : 'HttpOnly; SameSite=Lax';
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`,
+    `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; ${cookieAttrs}`,
   );
 }
 
@@ -386,6 +494,7 @@ async function startServer(): Promise<void> {
   loadLeaderboardFromDisk();
 
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '16kb' }));
 
   app.get('/api/leaderboard', (_req, res) => {
@@ -454,7 +563,7 @@ async function startServer(): Promise<void> {
 
     schedulePersistLeaderboard();
     const sessionToken = signSessionToken(record);
-    setSessionCookie(res, sessionToken);
+    setSessionCookie(req, res, sessionToken);
     res.status(201).json({
       entry: toPublicEntry(record),
       entries: getSortedPublicEntries(100),
@@ -501,7 +610,7 @@ async function startServer(): Promise<void> {
     clearLoginFailures(req);
     existing.lastSyncAt = Date.now();
     const sessionToken = signSessionToken(existing);
-    setSessionCookie(res, sessionToken);
+    setSessionCookie(req, res, sessionToken);
     res.json({
       entry: toPublicEntry(existing),
       entries: getSortedPublicEntries(100),
@@ -514,7 +623,7 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'FORBIDDEN_ORIGIN' });
       return;
     }
-    clearSessionCookie(res);
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 
@@ -562,29 +671,50 @@ async function startServer(): Promise<void> {
     if (deleted) {
       schedulePersistLeaderboard();
     }
-    clearSessionCookie(res);
+    clearSessionCookie(req, res);
     res.json({
       deleted,
       entries: getSortedPublicEntries(100),
     });
   });
 
+  app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'INVALID_REQUEST' });
+      return;
+    }
+    res.status(500).json({ error: 'SERVER_ERROR' });
+  });
+
   const isProd =
     process.env.NODE_ENV === 'production' ||
-    process.env.npm_lifecycle_event === 'start';
+    process.env.npm_lifecycle_event === 'start' ||
+    Boolean(process.env.K_SERVICE);
 
-  if (isProd) {
-    const distDir = path.resolve(process.cwd(), 'dist');
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const serveProdStatic = () => {
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
+  };
+
+  if (isProd) {
+    serveProdStatic();
   } else {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
+    try {
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } catch (viteErr) {
+      if (fs.existsSync(path.join(distDir, 'index.html'))) {
+        serveProdStatic();
+      } else {
+        throw viteErr;
+      }
+    }
   }
 
   app.listen(PORT, '0.0.0.0', () => {
