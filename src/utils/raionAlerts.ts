@@ -1,6 +1,7 @@
 import type { Feature, FeatureCollection, MultiPolygon, Polygon, Position } from 'geojson';
 import { MUNITION_BY_ID, type MunitionId } from '../data/munitions';
 import rawRaionsData from '../data/ukraineRaions.json';
+import rawControlledRaionsData from '../data/ukraineControlledRaions.json';
 import rawOblastsData from '../data/ukraineOblasts.json';
 import rawRussiaRegionsData from '../data/russiaRegions.json';
 import { haversineDistanceKm } from './geoBoundaries';
@@ -34,6 +35,11 @@ interface IndexedRaion {
 }
 
 export const ukraineRaionsGeoJson = rawRaionsData as unknown as FeatureCollection<
+  Polygon | MultiPolygon,
+  RaionProperties
+>;
+
+export const ukraineControlledRaionsGeoJson = rawControlledRaionsData as unknown as FeatureCollection<
   Polygon | MultiPolygon,
   RaionProperties
 >;
@@ -133,7 +139,12 @@ function buildIndexedRaions(fc: FeatureCollection<Polygon | MultiPolygon, RaionP
 }
 
 const indexedRaions = buildIndexedRaions(ukraineRaionsGeoJson);
+const indexedControlledRaions = buildIndexedRaions(ukraineControlledRaionsGeoJson);
 const indexedRussiaRegions = buildIndexedRaions(russiaRegionsGeoJson);
+
+export const CONTROLLED_UA_RAION_IDS: ReadonlySet<string> = new Set(
+  indexedControlledRaions.map((r) => r.meta.id),
+);
 
 const ORDLO_DONETSK_RAION_IDS = new Set([
   'ua_r_50', // Донецький район
@@ -383,12 +394,12 @@ export function computeRaionThreatLevels(
     const isUaStrike = flt.faction
       ? flt.faction === 'UA'
       : spec.faction === 'UA' || spec.allowedTerritory === 'UA';
-    const targetRegions = isUaStrike ? indexedRussiaRegions : indexedRaions;
+    const targetRegions = isUaStrike ? indexedRussiaRegions : indexedControlledRaions;
     const level = getMunitionThreatLevel(flt.munitionId, flt.isCarrierAircraft);
 
-    // Any aircraft departing from a Russian airfield places ALL of Ukraine on red missile alert
+    // Any aircraft departing from a Russian airfield places controlled Ukraine on red missile alert
     if (flt.isCarrierAircraft && !isUaStrike) {
-      for (const region of indexedRaions) {
+      for (const region of indexedControlledRaions) {
         result.set(region.meta.id, 'missile');
       }
       continue;
@@ -406,10 +417,10 @@ export function computeRaionThreatLevels(
       continue;
     }
 
-    // Ballistic missile launch from RF/occupied ground triggers alert across Ukraine up to Zhytomyr oblast
+    // Ballistic missile launch from RF/occupied ground triggers alert across controlled Ukraine up to Zhytomyr oblast
     // (excluding Western Ukraine oblasts unless trajectory enters them)
     if (!isUaStrike && spec.profile === 'ballistic') {
-      for (const region of indexedRaions) {
+      for (const region of indexedControlledRaions) {
         if (!WESTERN_UA_EXCLUDED_OBLASTS.has(region.meta.oblast)) {
           result.set(region.meta.id, 'missile');
         }
@@ -490,4 +501,236 @@ export function computeRaionThreatLevels(
   }
 
   return result;
+}
+
+export interface AlertBoundaryArc {
+  idA: string;
+  idB: string | null;
+  lines: Array<Array<[number, number]>>;
+}
+
+interface RawArcSeg {
+  a: [number, number];
+  b: [number, number];
+  ka: string;
+  kb: string;
+  idA: string;
+  idB: string | null;
+}
+
+function buildStitchedBoundaryArcs(
+  fc: FeatureCollection<Polygon | MultiPolygon, RaionProperties>,
+  indexedList: IndexedRaion[],
+): AlertBoundaryArc[] {
+  const segMap = new Map<string, RawArcSeg>();
+  const ptKey = (pt: Position) => `${Math.round(pt[0] * 1e5)},${Math.round(pt[1] * 1e5)}`;
+
+  for (const feat of fc.features) {
+    const id = feat.properties.id;
+    const polys =
+      feat.geometry.type === 'Polygon' ? [feat.geometry.coordinates] : feat.geometry.coordinates;
+    for (const rings of polys) {
+      for (const ring of rings) {
+        for (let i = 0; i < ring.length - 1; i++) {
+          const a = ring[i];
+          const b = ring[i + 1];
+          const ka = ptKey(a);
+          const kb = ptKey(b);
+          if (ka === kb) continue;
+          const ek = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+          const existing = segMap.get(ek);
+          if (!existing) {
+            segMap.set(ek, {
+              a: [a[1], a[0]],
+              b: [b[1], b[0]],
+              ka,
+              kb,
+              idA: id,
+              idB: null,
+            });
+          } else if (existing.idA !== id && existing.idB === null) {
+            existing.idB = id;
+          }
+        }
+      }
+    }
+  }
+
+  // Repair tiny topological seam gaps/overlaps between adjacent raions where exact vertices miss 1e-5 quantization
+  const byId = new Map<string, IndexedRaion>();
+  for (const r of indexedList) byId.set(r.meta.id, r);
+  const PROBE_OFFSETS_DEG = [0.002, 0.006, 0.014, 0.022];
+
+  for (const seg of segMap.values()) {
+    if (seg.idB !== null) continue;
+    const ownR = byId.get(seg.idA);
+    if (!ownR) continue;
+    const dLat = seg.b[0] - seg.a[0];
+    const dLng = seg.b[1] - seg.a[1];
+    const len = Math.hypot(dLat, dLng);
+    if (len < 1e-7) continue;
+    const nLat = -dLng / len;
+    const nLng = dLat / len;
+    const midLat = (seg.a[0] + seg.b[0]) * 0.5;
+    const midLng = (seg.a[1] + seg.b[1]) * 0.5;
+
+    const plusOwn = pointInRaion(midLat + nLat * 0.0015, midLng + nLng * 0.0015, ownR);
+    const minusOwn = pointInRaion(midLat - nLat * 0.0015, midLng - nLng * 0.0015, ownR);
+    const dir = plusOwn && !minusOwn ? -1 : !plusOwn && minusOwn ? 1 : 0;
+    const dirs = dir !== 0 ? [dir] : [1, -1];
+
+    let foundNeighbor: string | null = null;
+    for (const d of dirs) {
+      for (const off of PROBE_OFFSETS_DEG) {
+        const pLat = midLat + nLat * off * d;
+        const pLng = midLng + nLng * off * d;
+        for (const r of indexedList) {
+          if (r.meta.id === seg.idA) continue;
+          if (pointInRaion(pLat, pLng, r)) {
+            foundNeighbor = r.meta.id;
+            break;
+          }
+        }
+        if (foundNeighbor) break;
+      }
+      if (foundNeighbor) break;
+    }
+    if (foundNeighbor) {
+      seg.idB = foundNeighbor;
+    }
+  }
+
+  const byPair = new Map<string, RawArcSeg[]>();
+  for (const seg of segMap.values()) {
+    const pKey = seg.idB
+      ? seg.idA < seg.idB
+        ? `${seg.idA}|${seg.idB}`
+        : `${seg.idB}|${seg.idA}`
+      : `${seg.idA}|_`;
+    let list = byPair.get(pKey);
+    if (!list) {
+      list = [];
+      byPair.set(pKey, list);
+    }
+    list.push(seg);
+  }
+
+  const arcs: AlertBoundaryArc[] = [];
+  for (const [pKey, segs] of byPair) {
+    const sepIdx = pKey.indexOf('|');
+    const idA = pKey.slice(0, sepIdx);
+    const idBRaw = pKey.slice(sepIdx + 1);
+    const idB = idBRaw === '_' ? null : idBRaw;
+
+    const adj = new Map<
+      string,
+      Array<{ idx: number; endKey: string; toPt: [number, number] }>
+    >();
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
+      let listA = adj.get(s.ka);
+      if (!listA) {
+        listA = [];
+        adj.set(s.ka, listA);
+      }
+      listA.push({ idx: i, endKey: s.kb, toPt: s.b });
+
+      let listB = adj.get(s.kb);
+      if (!listB) {
+        listB = [];
+        adj.set(s.kb, listB);
+      }
+      listB.push({ idx: i, endKey: s.ka, toPt: s.a });
+    }
+
+    const used = new Uint8Array(segs.length);
+    const lines: Array<Array<[number, number]>> = [];
+    for (let i = 0; i < segs.length; i++) {
+      if (used[i]) continue;
+      used[i] = 1;
+      const line: Array<[number, number]> = [segs[i].a, segs[i].b];
+
+      let curKey = segs[i].kb;
+      while (true) {
+        const nexts = adj.get(curKey);
+        let moved = false;
+        if (nexts) {
+          for (let j = 0; j < nexts.length; j++) {
+            const n = nexts[j];
+            if (!used[n.idx]) {
+              used[n.idx] = 1;
+              line.push(n.toPt);
+              curKey = n.endKey;
+              moved = true;
+              break;
+            }
+          }
+        }
+        if (!moved) break;
+      }
+
+      curKey = segs[i].ka;
+      const prefix: Array<[number, number]> = [];
+      while (true) {
+        const nexts = adj.get(curKey);
+        let moved = false;
+        if (nexts) {
+          for (let j = 0; j < nexts.length; j++) {
+            const n = nexts[j];
+            if (!used[n.idx]) {
+              used[n.idx] = 1;
+              prefix.push(n.toPt);
+              curKey = n.endKey;
+              moved = true;
+              break;
+            }
+          }
+        }
+        if (!moved) break;
+      }
+
+      const finishedLine = prefix.length > 0 ? [...prefix.reverse(), ...line] : line;
+      if (idB === null && finishedLine.length >= 3) {
+        const first = finishedLine[0];
+        const last = finishedLine[finishedLine.length - 1];
+        const isClosedLoop =
+          Math.abs(first[0] - last[0]) < 0.002 && Math.abs(first[1] - last[1]) < 0.002;
+        if (isClosedLoop) {
+          let minLat = Infinity;
+          let maxLat = -Infinity;
+          let minLng = Infinity;
+          let maxLng = -Infinity;
+          for (let k = 0; k < finishedLine.length; k++) {
+            const pt = finishedLine[k];
+            if (pt[0] < minLat) minLat = pt[0];
+            if (pt[0] > maxLat) maxLat = pt[0];
+            if (pt[1] < minLng) minLng = pt[1];
+            if (pt[1] > maxLng) maxLng = pt[1];
+          }
+          if (maxLat - minLat < 0.055 && maxLng - minLng < 0.055) {
+            continue;
+          }
+        }
+      }
+      lines.push(finishedLine);
+    }
+
+    if (lines.length > 0) {
+      arcs.push({ idA, idB, lines });
+    }
+  }
+
+  return arcs;
+}
+
+let cachedAlertBoundaryArcs: AlertBoundaryArc[] | null = null;
+
+export function getAlertBoundaryArcs(): AlertBoundaryArc[] {
+  if (!cachedAlertBoundaryArcs) {
+    cachedAlertBoundaryArcs = [
+      ...buildStitchedBoundaryArcs(ukraineControlledRaionsGeoJson, indexedControlledRaions),
+      ...buildStitchedBoundaryArcs(russiaRegionsGeoJson, indexedRussiaRegions),
+    ];
+  }
+  return cachedAlertBoundaryArcs;
 }

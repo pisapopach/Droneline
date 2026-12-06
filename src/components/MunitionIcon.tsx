@@ -4,6 +4,7 @@ import {
   getAircraftSpriteDataUrl,
   getBuildingSpriteDataUrl,
   getLauncherSpriteDataUrl,
+  getMunitionSpriteDataUrl,
   getPvoSpriteDataUrl,
   getShipSpriteDataUrl,
 } from '../utils/realisticSprites';
@@ -11,6 +12,21 @@ import {
 interface MunitionIconProps {
   id: MunitionId;
   className?: string;
+}
+
+export function FlyingMunitionIcon({ id, className = 'w-12 h-8' }: MunitionIconProps) {
+  const src = getMunitionSpriteDataUrl(id);
+  if (!src) return null;
+  return (
+    <img
+      src={src}
+      alt=""
+      aria-hidden="true"
+      draggable={false}
+      referrerPolicy="no-referrer"
+      className={`${className} object-contain select-none pointer-events-none`}
+    />
+  );
 }
 
 export function MunitionIcon({ id, className = 'w-14 h-10' }: MunitionIconProps) {

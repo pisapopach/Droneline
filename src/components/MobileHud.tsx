@@ -9,9 +9,14 @@ import {
   ChevronRight,
   Clock,
   Coins,
+  Compass,
   Crosshair,
   Eye,
+  Gift,
+  Joystick,
   Layers,
+  Layers2,
+  Lock,
   Map as MapIcon,
   Minus,
   Moon,
@@ -42,7 +47,9 @@ import {
   AirDefenseIcon,
   AirfieldIcon,
   BuildingIcon,
+  FlyingMunitionIcon,
   MunitionIcon,
+  RussianAircraftIcon,
   ShipIcon,
 } from './MunitionIcon';
 import type {
@@ -160,6 +167,8 @@ interface MobileHudProps {
   buildings: PlacedBuilding[];
 
   pendingPlacement: PendingPlacement | null;
+  geran5Unlocked: boolean;
+  onOpenHolidayTree: () => void;
   onCancelPending: () => void;
   onSelectStrikeCatalog: (id: MunitionId) => void;
   onSelectPvoCatalog: (id: AirDefenseId) => void;
@@ -170,6 +179,17 @@ interface MobileHudProps {
   onDeployPresetAirbase: (preset: RussianAirbasePreset) => void;
 
   selectedLauncher: PlacedLauncher | null;
+  selectedLaunchers: PlacedLauncher[];
+  selectedLauncherIds: string[];
+  maxSelectedLauncherAmmo: number;
+  totalSelectedLauncherAmmo: number;
+  anySelectedCanFlyLow: boolean;
+  isMobileMultiSelect: boolean;
+  onToggleMobileMultiSelect: () => void;
+  onSelectLaunchers: (ids: string[]) => void;
+  onToggleSelectLauncher: (id: string) => void;
+  aiEvadePvo: boolean;
+  onAiEvadePvoClick: () => void;
   selectedSpec: (typeof MUNITIONS)[number] | null;
   onSelectLauncher: (id: string | null) => void;
   onRemoveLauncher: (id: string) => void;
@@ -291,6 +311,16 @@ function findLastPost(posts: TelegramPost[], oblast: string): TelegramPost | und
   return undefined;
 }
 
+function formatEtaSec(sec: number, lang: AppLang): string {
+  const s = Math.max(0, Math.round(sec));
+  const secUnit = lang === 'en' ? 's' : 'с';
+  const minUnit = lang === 'uk' ? 'хв' : lang === 'en' ? 'm' : 'м';
+  if (s < 60) return `${s} ${secUnit}`;
+  const mins = Math.floor(s / 60);
+  const remS = s % 60;
+  return `${mins}${minUnit} ${remS}${secUnit}`;
+}
+
 export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
   const {
     lang,
@@ -337,6 +367,8 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
     airDefenses,
     buildings,
     pendingPlacement,
+    geran5Unlocked,
+    onOpenHolidayTree,
     onCancelPending,
     onSelectStrikeCatalog,
     onSelectPvoCatalog,
@@ -346,6 +378,17 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
     onStartManualUaAirfieldPlacement,
     onDeployPresetAirbase,
     selectedLauncher,
+    selectedLaunchers,
+    selectedLauncherIds,
+    maxSelectedLauncherAmmo,
+    totalSelectedLauncherAmmo,
+    anySelectedCanFlyLow,
+    isMobileMultiSelect,
+    onToggleMobileMultiSelect,
+    onSelectLaunchers,
+    onToggleSelectLauncher,
+    aiEvadePvo,
+    onAiEvadePvoClick,
     selectedSpec,
     onSelectLauncher,
     onRemoveLauncher,
@@ -440,6 +483,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
   const [layersPopoverOpen, setLayersPopoverOpen] = useState<boolean>(false);
   const [airfieldPresetsExpanded, setAirfieldPresetsExpanded] = useState<boolean>(false);
   const [uaAirfieldPresetsExpanded, setUaAirfieldPresetsExpanded] = useState<boolean>(false);
+  const [flightJoystickOpen, setFlightJoystickOpen] = useState<boolean>(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const t = getUiText(lang);
@@ -468,6 +512,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
   useEffect(() => {
     if (!selectedFlight) {
       onMobileSteerChange(0);
+      setFlightJoystickOpen(false);
     }
   }, [selectedFlight, onMobileSteerChange]);
 
@@ -540,14 +585,22 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
   const totalAlerts = stats.droneAlertRaions + stats.missileAlertRaions;
   const playerBuildings = buildings.filter((b) => !b.isAi);
   const alivePlayerBuildings = playerBuildings.filter((b) => b.hp > 0);
-  const aiEnemyBuildings = buildings.filter((b) => Boolean(b.isAi));
+  const aiEnemyBuildings = buildings.filter(
+    (b) => Boolean(b.isAi) && (gameMode !== 'ai' || Boolean(b.isRevealed)),
+  );
   const aliveAiEnemyBuildings = aiEnemyBuildings.filter((b) => b.hp > 0);
   const playerAirDefenses = airDefenses.filter((p) => !p.isAi);
   const alivePlayerAirDefenses = playerAirDefenses.filter((p) => p.hp > 0);
-  const aiEnemyPvo = airDefenses.filter((p) => Boolean(p.isAi));
+  const aiEnemyPvo = airDefenses.filter(
+    (p) => Boolean(p.isAi) && (gameMode !== 'ai' || (Boolean(p.isRevealed) && !p.decoyPopped)),
+  );
   const aliveAiEnemyPvo = aiEnemyPvo.filter((p) => p.hp > 0);
-  const aiAirfields = airfields.filter((af) => af.isAi);
-  const aiLaunchers = launchers.filter((l) => l.isAi);
+  const aiAirfields = airfields.filter(
+    (af) => af.isAi && (gameMode !== 'ai' || Boolean(af.isRevealed)),
+  );
+  const aiLaunchers = launchers.filter(
+    (l) => l.isAi && (gameMode !== 'ai' || Boolean(l.isRevealed)),
+  );
   const playerUnitsCount =
     playerAirfields.length +
     playerLaunchers.length +
@@ -695,7 +748,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
   return (
     <>
       {/* 1. Compact Mobile Top Bar (44px) */}
-      <header className="fixed top-0 left-0 right-0 z-30 flex h-11 items-center justify-between gap-1.5 border-b border-slate-800 bg-[#0A111C]/98 px-2">
+      <header className="fixed top-0 left-0 right-0 z-30 flex h-11 items-center justify-between gap-1.5 border-b border-white/10 bg-[#0F151E]/98 px-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
@@ -704,7 +757,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               onReturnToMenu();
             }}
             aria-label={t.toMenuBtn}
-            className="flex h-9 min-w-[38px] items-center justify-center rounded-lg border border-slate-800 bg-[#0E1726] px-2 text-slate-200 active:bg-slate-800 cursor-pointer shrink-0"
+            className="flex h-9 min-w-[38px] items-center justify-center rounded-lg border border-white/10 bg-[#161F2C] px-2 text-slate-200 active:bg-slate-800 cursor-pointer shrink-0"
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
@@ -743,7 +796,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
             type="button"
             onClick={cycleTimeScale}
             aria-label={t.tempoWord}
-            className="flex h-9 min-w-[40px] items-center justify-center rounded-lg border border-slate-800 bg-[#0E1726] px-2 font-mono-tabular text-xs font-bold text-sky-300 active:bg-slate-800 cursor-pointer"
+            className="flex h-9 min-w-[40px] items-center justify-center rounded-lg border border-white/10 bg-[#161F2C] px-2 font-mono-tabular text-xs font-bold text-sky-300 active:bg-slate-800 cursor-pointer"
           >
             {timeScale}×
           </button>
@@ -755,7 +808,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               onToggleMute();
             }}
             aria-label={muted ? t.soundBtn : t.mutedBtn}
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-800 bg-[#0E1726] text-slate-200 active:bg-slate-800 cursor-pointer"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-[#161F2C] text-slate-200 active:bg-slate-800 cursor-pointer"
           >
             {muted ? <VolumeX className="h-4 w-4 text-red-400" /> : <Volume2 className="h-4 w-4" />}
           </button>
@@ -767,7 +820,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               onClearAll();
             }}
             aria-label={gameMode === 'ai' ? t.restartTitle : t.clearTitle}
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-800 bg-[#0E1726] text-slate-200 active:bg-red-950/60 cursor-pointer"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-[#161F2C] text-slate-200 active:bg-red-950/60 cursor-pointer"
           >
             <RotateCcw className="h-4 w-4" />
           </button>
@@ -786,15 +839,15 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
           className={`flex h-11 w-11 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
             layersPopoverOpen
               ? 'border-sky-400 bg-sky-500/25 text-sky-100'
-              : 'border-slate-700/90 bg-[#0A111C]/96 text-slate-200'
+              : 'border-white/15 bg-[#0F151E]/95 text-slate-200'
           }`}
         >
           <Layers className="h-5 w-5" />
         </button>
 
         {layersPopoverOpen && (
-          <div className="w-64 rounded-2xl border border-slate-700 bg-[#0A111C]/98 p-3 space-y-2.5 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+          <div className="w-64 rounded-xl border border-white/15 bg-[#0F151E]/98 p-3 space-y-2.5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <span className="text-xs font-semibold text-slate-100">{mt.layersAndTime}</span>
               <span className="font-mono-tabular text-[11px] text-sky-300">
                 {formatSimClock(simTimeMinutes)}
@@ -811,7 +864,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium cursor-pointer ${
                   showFrontline
                     ? 'border-red-500/60 bg-red-500/15 text-rose-200'
-                    : 'border-slate-800 bg-[#0E1726] text-slate-300'
+                    : 'border-white/10 bg-[#161F2C] text-slate-300'
                 }`}
               >
                 <Swords className="h-3.5 w-3.5 shrink-0" />
@@ -826,7 +879,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium cursor-pointer ${
                   showRaions
                     ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
-                    : 'border-slate-800 bg-[#0E1726] text-slate-300'
+                    : 'border-white/10 bg-[#161F2C] text-slate-300'
                 }`}
               >
                 <MapIcon className="h-3.5 w-3.5 shrink-0" />
@@ -841,7 +894,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium cursor-pointer ${
                   showLabels
                     ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
-                    : 'border-slate-800 bg-[#0E1726] text-slate-300'
+                    : 'border-white/10 bg-[#161F2C] text-slate-300'
                 }`}
               >
                 <Layers className="h-3.5 w-3.5 shrink-0" />
@@ -868,7 +921,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-slate-800">
+            <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-white/10">
               {mapStyleOptions.map((st) => (
                 <button
                   key={st.id}
@@ -880,7 +933,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                   className={`min-h-[38px] rounded-lg border text-xs font-medium cursor-pointer ${
                     mapStyle === st.id
                       ? 'border-sky-500/60 bg-sky-500/20 text-sky-100'
-                      : 'border-slate-800 bg-[#0E1726] text-slate-300'
+                      : 'border-white/10 bg-[#161F2C] text-slate-300'
                   }`}
                 >
                   {st.label}
@@ -890,6 +943,38 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
           </div>
         )}
       </div>
+
+      {/* 2b. Top-Right Quick Action: Touch Multi-Launcher Select */}
+      {activeSheet === 'none' &&
+        !selectedFlight &&
+        !selectedAirfield &&
+        !pendingPlacement &&
+        playerLaunchers.length > 0 && (
+          <div className="fixed top-14 right-2.5 z-20 flex flex-col items-end gap-1.5">
+            <button
+              type="button"
+              onClick={onToggleMobileMultiSelect}
+              className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isMobileMultiSelect
+                  ? 'border-amber-400 bg-amber-500/25 text-amber-100 shadow-lg'
+                  : 'border-white/15 bg-[#0F151E]/95 text-slate-200'
+              }`}
+            >
+              <Layers2 className="h-4 w-4 shrink-0 text-amber-300" />
+              <span>{t.mobileMultiSelectBtn}</span>
+              {selectedLauncherIds.length > 1 && (
+                <span className="font-mono-tabular font-bold text-amber-300">
+                  {selectedLauncherIds.length}
+                </span>
+              )}
+            </button>
+            {isMobileMultiSelect && (
+              <div className="max-w-[230px] rounded-lg border border-amber-400/35 bg-[#0F151E]/96 px-2.5 py-1.5 text-right text-[11px] text-amber-100 shadow-lg">
+                {t.mobileMultiSelectHint}
+              </div>
+            )}
+          </div>
+        )}
 
       {/* 3. Mobile Warning Toast */}
       {warning && (
@@ -902,7 +987,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
 
       {/* 4. Mobile Thumb-Zone Contextual Action Deck (docked right above the 56px bottom nav) */}
       {hasContextualDeck && (
-        <div className="fixed bottom-14 left-0 right-0 z-25 border-t border-slate-700/90 bg-[#0A111C]/98 px-3 py-2.5 shadow-2xl">
+        <div className="fixed bottom-14 left-0 right-0 z-25 border-t border-white/15 bg-[#0B111A]/98 px-3 py-2.5 shadow-2xl">
           {pendingPlacement ? (
             <div className="flex items-center justify-between gap-2.5">
               <div className="min-w-0 flex-1 text-xs leading-snug text-slate-200">
@@ -956,65 +1041,46 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 !isAiReadOnly &&
                 !selectedFlight.carrierAircraftId &&
                 fltSpec.profile !== 'airstrike';
+              const canDetonate = isSteerable && !fltSpec.isRecon;
               const canAdjustAlt = Boolean(
                 !isAiReadOnly && !selectedFlight.carrierAircraftId && fltSpec.canFlyLow,
               );
-              const obsHeightLabel =
-                selectedFlight.altitudeMode === 'ultra-low'
-                  ? mt.altUltraLowFull
-                  : selectedFlight.altitudeMode === 'low'
-                    ? mt.altLowFull
-                    : mt.altNormal;
+              const curAlt: AltitudeMode =
+                selectedFlight.altitudeMode ?? (selectedFlight.lowAltitude ? 'low' : 'normal');
+              const altTierLabel =
+                curAlt === 'ultra-low'
+                  ? t.altUltraLowLabel
+                  : curAlt === 'low'
+                    ? t.altLowLabel
+                    : t.altHighLabel;
+              const altTierColor =
+                curAlt === 'ultra-low'
+                  ? 'text-emerald-300'
+                  : curAlt === 'low'
+                    ? 'text-cyan-300'
+                    : 'text-sky-300';
+              const speedDisplay = Math.round(selectedFlight.speedKmh ?? fltSpec.realSpeedKmh);
+              const altDisplay = Math.round(selectedFlight.altitudeMeters ?? 0);
+              const etaDisplay = formatEtaSec(selectedFlight.etaSec ?? 0, lang);
 
-              if (isAiReadOnly) {
-                return (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="flex items-center gap-1.5 min-w-0 truncate font-medium text-slate-100">
-                        <Eye className="h-4 w-4 text-sky-300 shrink-0" />
-                        <strong style={{ color: fltAccent }}>{fltName}</strong>
-                        <span className="font-mono-tabular text-slate-300">
-                          · ~{Math.round(selectedFlight.remainingKm)} {t.kmShort} · {obsHeightLabel}
-                        </span>
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {followCamActive && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundFx.playUiClick('back');
-                            onExitFollowCam();
-                          }}
-                          className="flex-1 min-h-[44px] rounded-xl border border-sky-400/60 bg-sky-500/15 text-xs font-semibold text-sky-200 cursor-pointer"
-                        >
-                          {mt.exitCam}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFx.playUiClick('back');
-                          onDeselectFlight();
-                        }}
-                        className="flex-1 min-h-[44px] rounded-xl border border-slate-700 bg-[#0E1726] text-xs font-semibold text-slate-200 cursor-pointer"
-                      >
-                        {mt.deselect}
-                      </button>
-                    </div>
-                  </div>
-                );
-              }
+              const handleExitTracking = () => {
+                soundFx.playUiClick('back');
+                setFlightJoystickOpen(false);
+                if (followCamActive) {
+                  onExitFollowCam();
+                }
+                onDeselectFlight();
+              };
 
-              if (isPlottingFlightRoute) {
+              if (isPlottingFlightRoute && !isAiReadOnly) {
                 return (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-200">
+                      <span className="font-medium text-slate-200 truncate">
                         {mt.courseWord} (<strong style={{ color: fltAccent }}>{fltName}</strong>){' '}
                         {mt.tapMapSuffix}
                       </span>
-                      <span className="font-mono-tabular font-bold text-amber-300">
+                      <span className="font-mono-tabular font-bold text-amber-300 shrink-0">
                         {mt.pointsCount}: {flightRouteWaypoints.length}
                       </span>
                     </div>
@@ -1057,175 +1123,243 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 );
               }
 
-              const curAlt: AltitudeMode =
-                selectedFlight.altitudeMode ?? (selectedFlight.lowAltitude ? 'low' : 'normal');
-
               return (
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-1.5 min-w-0 truncate">
-                      <Navigation className="h-3.5 w-3.5 text-sky-300 shrink-0" />
-                      <strong style={{ color: fltAccent }}>{fltName}</strong>
-                      <span className="font-mono-tabular text-slate-300">
-                        · ~{Math.round(selectedFlight.remainingKm)} {t.kmShort}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {followCamActive && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundFx.playUiClick('back');
-                            onExitFollowCam();
-                          }}
-                          className="rounded-lg border border-sky-400/60 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 cursor-pointer"
-                        >
-                          {mt.camClose}
-                        </button>
+                  {!isAiReadOnly && flightJoystickOpen && (
+                    <div className="rounded-xl border border-white/12 bg-[#080D15] p-2.5 space-y-2">
+                      {canAdjustAlt && (
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              { id: 'normal', label: t.altHighLabel },
+                              { id: 'low', label: t.altLowLabel },
+                              { id: 'ultra-low', label: t.altUltraLowLabel },
+                            ] as Array<{ id: AltitudeMode; label: string }>
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => onSetFlightAltitude(selectedFlight.id, opt.id)}
+                              className={`min-h-[40px] rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap px-1.5 ${
+                                curAlt === opt.id
+                                  ? opt.id === 'ultra-low'
+                                    ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                                    : opt.id === 'low'
+                                      ? 'border-cyan-400 bg-cyan-500/25 text-cyan-100'
+                                      : 'border-sky-400 bg-sky-500/25 text-sky-100'
+                                  : 'border-slate-800 bg-[#0D1420] text-slate-300'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
                       )}
+
+                      {isSteerable && (
+                        <div className={`grid gap-2 ${canDetonate ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                          <button
+                            type="button"
+                            onPointerDown={(e) => {
+                              e.preventDefault();
+                              onMobileSteerChange(-1);
+                            }}
+                            onPointerUp={() => onMobileSteerChange(0)}
+                            onPointerCancel={() => onMobileSteerChange(0)}
+                            onPointerLeave={() => onMobileSteerChange(0)}
+                            className="min-h-[46px] flex items-center justify-center gap-1 rounded-xl border border-sky-500/60 bg-sky-500/20 active:bg-sky-500/40 text-xs font-bold text-sky-100 touch-none select-none cursor-pointer"
+                          >
+                            <ChevronLeft className="h-4 w-4" />
+                            <span>{mt.leftBtn}</span>
+                          </button>
+
+                          {canDetonate && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundFx.playUiClick('confirm');
+                                onDetonateFlight();
+                              }}
+                              className="min-h-[46px] flex items-center justify-center rounded-xl border border-rose-500/75 bg-rose-500/25 active:bg-rose-500/45 text-xs font-bold text-rose-100 cursor-pointer"
+                            >
+                              {mt.detonateBtn}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onPointerDown={(e) => {
+                              e.preventDefault();
+                              onMobileSteerChange(1);
+                            }}
+                            onPointerUp={() => onMobileSteerChange(0)}
+                            onPointerCancel={() => onMobileSteerChange(0)}
+                            onPointerLeave={() => onMobileSteerChange(0)}
+                            className="min-h-[46px] flex items-center justify-center gap-1 rounded-xl border border-sky-500/60 bg-sky-500/20 active:bg-sky-500/40 text-xs font-bold text-sky-100 touch-none select-none cursor-pointer"
+                          >
+                            <span>{mt.rightBtn}</span>
+                            <ChevronRight className="h-4 w-4" />
+                          </button>
+                        </div>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => {
                           soundFx.playUiClick('tap');
+                          setFlightJoystickOpen(false);
                           onSetIsPlottingFlightRoute(true);
                           onClearFlightRouteWaypoints();
                         }}
-                        className="rounded-lg border border-amber-400/60 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 cursor-pointer"
+                        className="w-full min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/55 bg-amber-500/15 active:bg-amber-500/25 text-xs font-semibold text-amber-200 cursor-pointer"
                       >
-                        {mt.pointsBtn}
+                        <Route className="h-4 w-4" />
+                        <span>{mt.pointsBtn}</span>
                       </button>
+                    </div>
+                  )}
+
+                  {/* Compact Target Tracking Bar: Sprite + Speed + Alt (tier under meters) + Dist/ETA + Joystick + Exit X */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <div className="flex h-10 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#080D15] p-1">
+                        {selectedFlight.carrierAircraftId ? (
+                          <RussianAircraftIcon
+                            id={selectedFlight.carrierAircraftId}
+                            className="h-8 w-10"
+                          />
+                        ) : (
+                          <FlyingMunitionIcon
+                            id={selectedFlight.munitionId}
+                            className="h-8 w-10"
+                          />
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-3 min-w-0 overflow-hidden">
+                        <div className="min-w-0">
+                          <div
+                            className="text-[11px] font-bold truncate leading-tight"
+                            style={{ color: fltAccent }}
+                          >
+                            {fltName}
+                          </div>
+                          <div className="font-mono-tabular text-[11px] font-semibold text-slate-200 whitespace-nowrap leading-tight mt-0.5">
+                            {speedDisplay} {t.kmhShort}
+                          </div>
+                        </div>
+
+                        <div className="h-7 w-px bg-white/10 shrink-0" />
+
+                        <div className="shrink-0">
+                          <div className="font-mono-tabular text-xs font-bold text-slate-100 whitespace-nowrap leading-tight">
+                            {altDisplay.toLocaleString('ru-RU')} {t.metersShort}
+                          </div>
+                          <div className={`text-[10px] font-semibold whitespace-nowrap leading-tight mt-0.5 ${altTierColor}`}>
+                            {altTierLabel}
+                          </div>
+                        </div>
+
+                        <div className="h-7 w-px bg-white/10 shrink-0 hidden min-[390px]:block" />
+
+                        <div className="shrink-0 hidden min-[390px]:block">
+                          <div className="font-mono-tabular text-[11px] font-semibold text-slate-200 whitespace-nowrap leading-tight">
+                            {Math.round(selectedFlight.remainingKm)} {t.kmShort}
+                          </div>
+                          <div className="font-mono-tabular text-[10px] text-slate-400 whitespace-nowrap leading-tight mt-0.5">
+                            {t.etaShortLabel} {etaDisplay}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {!isAiReadOnly && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFx.playUiClick('toggle');
+                            setFlightJoystickOpen((v) => !v);
+                          }}
+                          aria-label={t.joystickBtn}
+                          aria-pressed={flightJoystickOpen}
+                          className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                            flightJoystickOpen
+                              ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                              : 'border-white/15 bg-[#121B28] text-slate-200 active:bg-slate-800'
+                          }`}
+                        >
+                          <Joystick className="h-4 w-4 text-sky-300 shrink-0" />
+                          <span className="hidden min-[380px]:inline">{t.joystickBtn}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => {
-                          soundFx.playUiClick('back');
-                          onDeselectFlight();
-                        }}
-                        aria-label={mt.deselect}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-[#0E1726] text-slate-300 cursor-pointer"
+                        onClick={handleExitTracking}
+                        aria-label={t.exitTrackBtn}
+                        className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#121B28] text-slate-300 active:bg-slate-800 cursor-pointer shrink-0"
                       >
-                        <X className="h-4 w-4" />
+                        <X className="h-4.5 w-4.5" />
                       </button>
                     </div>
                   </div>
-
-                  {canAdjustAlt && (
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {(
-                        [
-                          { id: 'normal', label: mt.altNormal },
-                          { id: 'low', label: mt.altLow },
-                          { id: 'ultra-low', label: mt.altUltraLow },
-                        ] as Array<{ id: AltitudeMode; label: string }>
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => onSetFlightAltitude(selectedFlight.id, opt.id)}
-                          className={`min-h-[38px] rounded-lg border text-[11px] font-semibold cursor-pointer ${
-                            curAlt === opt.id
-                              ? opt.id === 'ultra-low'
-                                ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
-                                : opt.id === 'low'
-                                  ? 'border-cyan-400 bg-cyan-500/25 text-cyan-100'
-                                  : 'border-sky-400 bg-sky-500/25 text-sky-100'
-                              : 'border-slate-800 bg-[#080D16] text-slate-300'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {isSteerable && (
-                    <div className="grid grid-cols-3 gap-2">
-                      <button
-                        type="button"
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          onMobileSteerChange(-1);
-                        }}
-                        onPointerUp={() => onMobileSteerChange(0)}
-                        onPointerCancel={() => onMobileSteerChange(0)}
-                        onPointerLeave={() => onMobileSteerChange(0)}
-                        className="min-h-[48px] flex items-center justify-center gap-1 rounded-xl border border-sky-500/60 bg-sky-500/20 active:bg-sky-500/40 text-sm font-bold text-sky-100 touch-none select-none cursor-pointer"
-                      >
-                        <ChevronLeft className="h-5 w-5" />
-                        <span>{mt.leftBtn}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFx.playUiClick('confirm');
-                          onDetonateFlight();
-                        }}
-                        className="min-h-[48px] flex items-center justify-center rounded-xl border border-rose-500/75 bg-rose-500/25 active:bg-rose-500/45 text-sm font-bold text-rose-100 cursor-pointer"
-                      >
-                        {mt.detonateBtn}
-                      </button>
-
-                      <button
-                        type="button"
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          onMobileSteerChange(1);
-                        }}
-                        onPointerUp={() => onMobileSteerChange(0)}
-                        onPointerCancel={() => onMobileSteerChange(0)}
-                        onPointerLeave={() => onMobileSteerChange(0)}
-                        className="min-h-[48px] flex items-center justify-center gap-1 rounded-xl border border-sky-500/60 bg-sky-500/20 active:bg-sky-500/40 text-sm font-bold text-sky-100 touch-none select-none cursor-pointer"
-                      >
-                        <span>{mt.rightBtn}</span>
-                        <ChevronRight className="h-5 w-5" />
-                      </button>
-                    </div>
-                  )}
                 </div>
               );
             })()
           ) : selectedSpec && selectedLauncher ? (
-            isPlottingRoute ? (
+            (() => {
+              const isMulti = selectedLaunchers.length > 1;
+              const effectiveMaxAmmo = isMulti ? maxSelectedLauncherAmmo : selectedLauncher.ammo;
+              return isPlottingRoute ? (
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="truncate font-medium text-slate-100">
-                    {mt.routeWord} (<strong style={{ color: selectedSpec.accentColor }}>{selectedSpec.shortName}</strong>) ·{' '}
+                    {isMulti ? (
+                      <strong className="text-amber-300">
+                        {t.multiLaunchersLabel(selectedLaunchers.length)}
+                      </strong>
+                    ) : (
+                      <>
+                        {mt.routeWord} (<strong style={{ color: selectedSpec.accentColor }}>{selectedSpec.shortName}</strong>)
+                      </>
+                    )}{' '}
+                    ·{' '}
                     <span className="font-mono-tabular text-amber-300">
                       {mt.pointsCount}: {routeWaypoints.length}
                     </span>
                   </span>
-                  {selectedLauncher.ammo > 1 && (
+                  {effectiveMaxAmmo > 1 && (
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
                         disabled={effectiveRouteLaunchCount <= 1}
                         onClick={() => onChangeRouteLaunchCount(Math.max(1, effectiveRouteLaunchCount - 1))}
                         aria-label="-"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-[#0E1726] disabled:opacity-35 text-slate-200 cursor-pointer"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#161F2C] disabled:opacity-35 text-slate-200 cursor-pointer"
                       >
                         <Minus className="h-3.5 w-3.5" />
                       </button>
                       <span className="font-mono-tabular text-xs font-bold text-amber-300 min-w-8 text-center">
-                        {effectiveRouteLaunchCount}/{selectedLauncher.ammo}
+                        {effectiveRouteLaunchCount}/{effectiveMaxAmmo}
                       </span>
                       <button
                         type="button"
-                        disabled={effectiveRouteLaunchCount >= selectedLauncher.ammo}
+                        disabled={effectiveRouteLaunchCount >= effectiveMaxAmmo}
                         onClick={() =>
-                          onChangeRouteLaunchCount(Math.min(selectedLauncher.ammo, effectiveRouteLaunchCount + 1))
+                          onChangeRouteLaunchCount(Math.min(effectiveMaxAmmo, effectiveRouteLaunchCount + 1))
                         }
                         aria-label="+"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-[#0E1726] disabled:opacity-35 text-slate-200 cursor-pointer"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#161F2C] disabled:opacity-35 text-slate-200 cursor-pointer"
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"
-                        onClick={() => onChangeRouteLaunchCount(selectedLauncher.ammo)}
+                        onClick={() => onChangeRouteLaunchCount(effectiveMaxAmmo)}
                         className={`h-8 rounded-lg border px-2 text-[11px] font-semibold cursor-pointer ${
-                          effectiveRouteLaunchCount === selectedLauncher.ammo
+                          effectiveRouteLaunchCount === effectiveMaxAmmo
                             ? 'border-amber-400/70 bg-amber-500/25 text-amber-200'
-                            : 'border-slate-700 bg-[#0E1726] text-slate-300'
+                            : 'border-white/15 bg-[#161F2C] text-slate-300'
                         }`}
                       >
                         {t.filterAll}
@@ -1234,12 +1368,12 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                   )}
                 </div>
 
-                {selectedLauncher.ammo > 1 && effectiveRouteLaunchCount > 1 && (() => {
+                {effectiveMaxAmmo > 1 && effectiveRouteLaunchCount > 1 && (() => {
                   const steps = [0, 5, 10, 15, 25, 40, 60, 80, 100, 120];
                   const prevStep = [...steps].reverse().find((s) => s < routeRadiusKm) ?? 0;
                   const nextStep = steps.find((s) => s > routeRadiusKm) ?? steps[steps.length - 1];
                   return (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#080D16] px-2.5 py-1.5">
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#090D12] px-2.5 py-1.5">
                       <span className="text-[11px] font-medium text-slate-300">
                         {lang === 'uk' ? 'Радіус кола цілей' : lang === 'en' ? 'Target circle radius' : 'Круг разброса целей'}
                       </span>
@@ -1249,7 +1383,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                           disabled={routeRadiusKm <= 0}
                           onClick={() => onChangeRouteRadiusKm(prevStep)}
                           aria-label="-"
-                          className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-[#0E1726] disabled:opacity-35 text-slate-200 cursor-pointer"
+                          className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#161F2C] disabled:opacity-35 text-slate-200 cursor-pointer"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -1269,7 +1403,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                           disabled={routeRadiusKm >= steps[steps.length - 1]}
                           onClick={() => onChangeRouteRadiusKm(nextStep)}
                           aria-label="+"
-                          className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-[#0E1726] disabled:opacity-35 text-slate-200 cursor-pointer"
+                          className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#161F2C] disabled:opacity-35 text-slate-200 cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>
@@ -1278,7 +1412,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                   );
                 })()}
 
-                {selectedSpec.canFlyLow && (
+                {anySelectedCanFlyLow && (
                   <div className="grid grid-cols-3 gap-1.5">
                     {(
                       [
@@ -1294,7 +1428,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                         className={`min-h-[38px] rounded-lg border text-[11px] font-semibold cursor-pointer ${
                           routeAltitudeMode === opt.id
                             ? 'border-sky-400 bg-sky-500/20 text-sky-100'
-                            : 'border-slate-800 bg-[#080D16] text-slate-300'
+                            : 'border-white/10 bg-[#090D12] text-slate-300'
                         }`}
                       >
                         {opt.label}
@@ -1303,23 +1437,40 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                   </div>
                 )}
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    disabled={routeWaypoints.length === 0 || selectedLauncher.ammo <= 0}
+                    disabled={routeWaypoints.length === 0 || totalSelectedLauncherAmmo <= 0}
                     onClick={onLaunchRoute}
-                    className="min-h-[44px] flex items-center justify-center gap-1 rounded-xl bg-amber-500 disabled:opacity-40 text-xs font-bold text-slate-950 cursor-pointer"
+                    className="min-h-[44px] flex items-center justify-center gap-1 rounded-xl bg-amber-500 disabled:opacity-40 text-xs font-bold text-slate-950 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <Play className="h-3.5 w-3.5" />
+                    <Play className="h-3.5 w-3.5 shrink-0" />
                     <span>
                       {mt.launchWord} (×{effectiveRouteLaunchCount})
                     </span>
                   </button>
                   <button
                     type="button"
+                    disabled={routeWaypoints.length === 0 || totalSelectedLauncherAmmo <= 0}
+                    onClick={onAiEvadePvoClick}
+                    title={t.aiEvadePvoTitle}
+                    className={`min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border disabled:opacity-40 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                      aiEvadePvo
+                        ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                        : 'border-sky-400/50 bg-[#161F2C] text-sky-300'
+                    }`}
+                  >
+                    <Compass className="h-4 w-4 shrink-0" />
+                    <span>{t.aiEvadePvoBtn}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
                     disabled={routeWaypoints.length === 0}
                     onClick={onUndoRouteWaypoint}
-                    className="min-h-[44px] rounded-xl border border-slate-700 bg-[#0E1726] disabled:opacity-40 text-xs font-semibold text-slate-200 cursor-pointer"
+                    className="min-h-[44px] rounded-xl border border-white/15 bg-[#161F2C] disabled:opacity-40 text-xs font-semibold text-slate-200 cursor-pointer"
                   >
                     {t.back}
                   </button>
@@ -1331,7 +1482,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                       onChangeRouteLaunchCount(1);
                       onChangeRouteRadiusKm(0);
                     }}
-                    className="min-h-[44px] rounded-xl border border-slate-700 bg-[#0E1726] text-xs font-semibold text-slate-300 cursor-pointer"
+                    className="min-h-[44px] rounded-xl border border-white/15 bg-[#161F2C] text-xs font-semibold text-slate-300 cursor-pointer"
                   >
                     {t.cancelBtn}
                   </button>
@@ -1341,24 +1492,39 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="truncate font-medium text-slate-100">
-                    {selectedLauncher.isNavalShip ? t.shipLabel : t.launcherLabel} ·{' '}
-                    <strong style={{ color: selectedSpec.accentColor }}>{selectedSpec.shortName}</strong>{' '}
-                    <span className="font-mono-tabular text-slate-300">
-                      ({selectedLauncher.ammo}/{selectedLauncher.maxAmmo})
-                    </span>
-                    {' · '}
-                    {selectedSpec.id === 'su57-kab' && !su57DropPoint
-                      ? mt.tapDropPt
-                      : selectedSpec.id === 'su57-kab' && su57DropPoint
-                        ? mt.pickTarget75
-                        : selectedSpec.id === 'kab'
-                          ? mt.target75
-                          : mt.tapMapTarget}
+                    {isMulti ? (
+                      <>
+                        <strong className="text-amber-300">
+                          {t.multiLaunchersLabel(selectedLaunchers.length)}
+                        </strong>{' '}
+                        <span className="font-mono-tabular text-slate-300">
+                          ({totalSelectedLauncherAmmo})
+                        </span>
+                        {' · '}
+                        {mt.tapMapTarget}
+                      </>
+                    ) : (
+                      <>
+                        {selectedLauncher.isNavalShip ? t.shipLabel : t.launcherLabel} ·{' '}
+                        <strong style={{ color: selectedSpec.accentColor }}>{selectedSpec.shortName}</strong>{' '}
+                        <span className="font-mono-tabular text-slate-300">
+                          ({selectedLauncher.ammo}/{selectedLauncher.maxAmmo})
+                        </span>
+                        {' · '}
+                        {selectedSpec.id === 'su57-kab' && !su57DropPoint
+                          ? mt.tapDropPt
+                          : selectedSpec.id === 'su57-kab' && su57DropPoint
+                            ? mt.pickTarget75
+                            : selectedSpec.id === 'kab'
+                              ? mt.target75
+                              : mt.tapMapTarget}
+                      </>
+                    )}
                   </span>
                 </div>
 
-                {selectedLauncher.ammo > 1 && (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#080D16] px-2.5 py-1.5">
+                {effectiveMaxAmmo > 1 && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#090D12] px-2.5 py-1.5">
                     <span className="text-[11px] font-medium text-slate-300">
                       {lang === 'uk' ? 'Кількість цілей' : lang === 'en' ? 'Targets count' : 'Количество целей'}
                     </span>
@@ -1368,31 +1534,31 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                         disabled={effectiveRouteLaunchCount <= 1}
                         onClick={() => onChangeRouteLaunchCount(Math.max(1, effectiveRouteLaunchCount - 1))}
                         aria-label="-"
-                        className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-[#0E1726] disabled:opacity-35 text-slate-200 cursor-pointer"
+                        className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#161F2C] disabled:opacity-35 text-slate-200 cursor-pointer"
                       >
                         <Minus className="h-3.5 w-3.5" />
                       </button>
                       <span className="font-mono-tabular text-xs font-bold text-amber-300 min-w-9 text-center">
-                        {effectiveRouteLaunchCount}/{selectedLauncher.ammo}
+                        {effectiveRouteLaunchCount}/{effectiveMaxAmmo}
                       </span>
                       <button
                         type="button"
-                        disabled={effectiveRouteLaunchCount >= selectedLauncher.ammo}
+                        disabled={effectiveRouteLaunchCount >= effectiveMaxAmmo}
                         onClick={() =>
-                          onChangeRouteLaunchCount(Math.min(selectedLauncher.ammo, effectiveRouteLaunchCount + 1))
+                          onChangeRouteLaunchCount(Math.min(effectiveMaxAmmo, effectiveRouteLaunchCount + 1))
                         }
                         aria-label="+"
-                        className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-[#0E1726] disabled:opacity-35 text-slate-200 cursor-pointer"
+                        className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#161F2C] disabled:opacity-35 text-slate-200 cursor-pointer"
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"
-                        onClick={() => onChangeRouteLaunchCount(selectedLauncher.ammo)}
+                        onClick={() => onChangeRouteLaunchCount(effectiveMaxAmmo)}
                         className={`h-7 rounded-md border px-2 text-[11px] font-semibold cursor-pointer ${
-                          effectiveRouteLaunchCount === selectedLauncher.ammo
+                          effectiveRouteLaunchCount === effectiveMaxAmmo
                             ? 'border-amber-400/70 bg-amber-500/25 text-amber-200'
-                            : 'border-slate-700 bg-[#0E1726] text-slate-300'
+                            : 'border-white/15 bg-[#161F2C] text-slate-300'
                         }`}
                       >
                         {t.filterAll}
@@ -1401,12 +1567,12 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                   </div>
                 )}
 
-                {selectedLauncher.ammo > 1 && effectiveRouteLaunchCount > 1 && (() => {
+                {effectiveMaxAmmo > 1 && effectiveRouteLaunchCount > 1 && (() => {
                   const steps = [0, 5, 10, 15, 25, 40, 60, 80, 100, 120];
                   const prevStep = [...steps].reverse().find((s) => s < routeRadiusKm) ?? 0;
                   const nextStep = steps.find((s) => s > routeRadiusKm) ?? steps[steps.length - 1];
                   return (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#080D16] px-2.5 py-1.5">
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#090D12] px-2.5 py-1.5">
                       <span className="text-[11px] font-medium text-slate-300">
                         {lang === 'uk' ? 'Радіус кола цілей' : lang === 'en' ? 'Target circle radius' : 'Круг разброса целей'}
                       </span>
@@ -1416,7 +1582,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                           disabled={routeRadiusKm <= 0}
                           onClick={() => onChangeRouteRadiusKm(prevStep)}
                           aria-label="-"
-                          className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-[#0E1726] disabled:opacity-35 text-slate-200 cursor-pointer"
+                          className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#161F2C] disabled:opacity-35 text-slate-200 cursor-pointer"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -1436,7 +1602,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                           disabled={routeRadiusKm >= steps[steps.length - 1]}
                           onClick={() => onChangeRouteRadiusKm(nextStep)}
                           aria-label="+"
-                          className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-[#0E1726] disabled:opacity-35 text-slate-200 cursor-pointer"
+                          className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-[#161F2C] disabled:opacity-35 text-slate-200 cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>
@@ -1445,7 +1611,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                   );
                 })()}
 
-                {selectedSpec.canFlyLow && selectedLauncher.ammo > 0 && (
+                {anySelectedCanFlyLow && totalSelectedLauncherAmmo > 0 && (
                   <div className="grid grid-cols-3 gap-1.5">
                     {(
                       [
@@ -1461,7 +1627,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                         className={`min-h-[38px] rounded-lg border text-[11px] font-semibold cursor-pointer ${
                           routeAltitudeMode === opt.id
                             ? 'border-sky-400 bg-sky-500/20 text-sky-100'
-                            : 'border-slate-800 bg-[#080D16] text-slate-300'
+                            : 'border-white/10 bg-[#090D12] text-slate-300'
                         }`}
                       >
                         {opt.label}
@@ -1470,17 +1636,32 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                   </div>
                 )}
 
-                <div className="flex items-center gap-2">
-                  {selectedSpec.id === 'su57-kab' && su57DropPoint && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {!isMulti && selectedSpec.id === 'su57-kab' && su57DropPoint && (
                     <button
                       type="button"
                       onClick={onResetSu57DropPoint}
-                      className="flex-1 min-h-[44px] rounded-xl border border-sky-400/60 bg-sky-500/15 text-xs font-semibold text-sky-200 cursor-pointer"
+                      className="flex-1 min-h-[44px] rounded-xl border border-sky-400/60 bg-sky-500/15 px-3 text-xs font-semibold text-sky-200 whitespace-nowrap cursor-pointer"
                     >
                       {mt.resetPt}
                     </button>
                   )}
-                  {selectedLauncher.ammo > 0 && (
+                  {totalSelectedLauncherAmmo > 0 && (
+                    <button
+                      type="button"
+                      onClick={onAiEvadePvoClick}
+                      title={t.aiEvadePvoTitle}
+                      className={`flex-1 min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                        aiEvadePvo
+                          ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                          : 'border-sky-400/50 bg-[#161F2C] text-sky-300'
+                      }`}
+                    >
+                      <Compass className="h-4 w-4 shrink-0" />
+                      <span>{aiEvadePvo ? t.aiEvadePvoAutoOn : t.aiEvadePvoBtn}</span>
+                    </button>
+                  )}
+                  {totalSelectedLauncherAmmo > 0 && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1488,9 +1669,9 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                         onSetIsPlottingRoute(true);
                         onClearRouteWaypoints();
                       }}
-                      className="flex-1 min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/60 bg-amber-500/15 text-xs font-semibold text-amber-200 cursor-pointer"
+                      className="flex-1 min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/60 bg-amber-500/15 px-3 text-xs font-semibold text-amber-200 whitespace-nowrap cursor-pointer"
                     >
-                      <Route className="h-4 w-4" />
+                      <Route className="h-4 w-4 shrink-0" />
                       <span>{mt.routeWord}</span>
                     </button>
                   )}
@@ -1498,15 +1679,16 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                     type="button"
                     onClick={() => {
                       onResetSu57DropPoint();
-                      onSelectLauncher(null);
+                      onSelectLaunchers([]);
                     }}
-                    className="flex-1 min-h-[44px] rounded-xl border border-slate-700 bg-[#0E1726] text-xs font-semibold text-slate-200 cursor-pointer"
+                    className="flex-1 min-h-[44px] rounded-xl border border-white/15 bg-[#161F2C] px-3 text-xs font-semibold text-slate-200 whitespace-nowrap cursor-pointer"
                   >
                     {mt.deselect}
                   </button>
                 </div>
               </div>
-            )
+            );
+            })()
           ) : selectedAirfield && selectedAircraftSpec && selectedAircraftMissileSpec ? (
             selectedAircraftSpec.roleType === 'interceptor' ? (
               <div className="space-y-2">
@@ -1630,16 +1812,16 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[82vh] min-h-[55vh] w-full flex-col rounded-t-2xl border-t border-slate-700 bg-[#0A111C] overflow-hidden shadow-2xl"
+            className="flex max-h-[82vh] min-h-[55vh] w-full flex-col rounded-t-2xl border-t border-white/15 bg-[#090D12] overflow-hidden shadow-2xl"
           >
             {/* Drag Handle */}
-            <div className="flex justify-center pt-2 pb-1 shrink-0 bg-[#080D16]">
-              <span className="h-1 w-10 rounded-full bg-slate-600" />
+            <div className="flex justify-center pt-2 pb-1 shrink-0 bg-[#0F151E]">
+              <span className="h-1 w-10 rounded-sm bg-slate-600" />
             </div>
 
             {activeSheet === 'catalog' && (
               <>
-                <div className="flex items-center justify-between gap-2 border-b border-slate-800 bg-[#070B12] px-4 py-2 shrink-0">
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#0F151E] px-4 py-2 shrink-0">
                   <div className="min-w-0">
                     <h2 className="text-sm font-bold text-slate-100 truncate">
                       {mt.catalogTitle}
@@ -1661,7 +1843,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                         disabled={playerUnitsCount === 0}
                         className={`flex h-10 items-center gap-1.5 rounded border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                           playerUnitsCount === 0
-                            ? 'border-slate-800 bg-[#0A111C] text-slate-600 cursor-not-allowed'
+                            ? 'border-white/10 bg-[#090D12] text-slate-600 cursor-not-allowed'
                             : 'border-emerald-600/50 bg-emerald-950/35 text-emerald-200 active:bg-emerald-900/50 cursor-pointer'
                         }`}
                       >
@@ -1673,7 +1855,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                       type="button"
                       onClick={() => openSheet('none')}
                       aria-label={t.cancelBtn}
-                      className="flex h-10 w-10 items-center justify-center rounded border border-slate-800 bg-[#0E1726] text-slate-300 cursor-pointer shrink-0"
+                      className="flex h-10 w-10 items-center justify-center rounded border border-white/10 bg-[#161F2C] text-slate-300 cursor-pointer shrink-0"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -1681,7 +1863,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 </div>
 
                 {/* Sheet Category Sub-Tabs */}
-                <div className="grid grid-cols-5 border-b border-slate-800 bg-[#070B12] divide-x divide-slate-800/80 shrink-0">
+                <div className="grid grid-cols-5 border-b border-white/10 bg-[#0F151E] divide-x divide-white/10 shrink-0">
                   {(
                     gameMode === 'ai'
                       ? ([
@@ -1708,7 +1890,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                       }}
                       className={`min-h-[44px] px-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                         catalogTab === tab.id
-                          ? 'bg-[#101A2B] text-white border-b-2 border-sky-400'
+                          ? 'bg-[#161F2C] text-white border-b-2 border-[#38BDF8]'
                           : 'text-slate-400'
                       }`}
                     >
@@ -1850,9 +2032,16 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                         </div>
                         <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
                           {MUNITIONS.filter(
-                            (m) => m.faction !== 'UA' && !m.airLaunchedOnly && !m.seaLaunchedOnly,
-                          ).map((item) => {
+                            (m) =>
+                              m.faction !== 'UA' &&
+                              !m.aiOnly &&
+                              !m.airLaunchedOnly &&
+                              !m.seaLaunchedOnly,
+                          ).map((rawItem) => {
+                            const item = getMunitionLocalized(rawItem.id, lang);
+                            const isLockedGift = rawItem.id === 'geran-5' && !geran5Unlocked;
                             const isPending =
+                              !isLockedGift &&
                               pendingPlacement?.kind === 'strike' &&
                               pendingPlacement.id === item.id;
                             return (
@@ -1860,34 +2049,70 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                 key={item.id}
                                 type="button"
                                 onClick={() => {
+                                  if (isLockedGift) {
+                                    soundFx.playBlocked();
+                                    setActiveSheet('none');
+                                    onOpenHolidayTree();
+                                    return;
+                                  }
                                   onSelectStrikeCatalog(item.id);
                                   setActiveSheet('none');
                                 }}
                                 className={`w-full min-h-[58px] flex items-center gap-3 px-3 py-2.5 text-left cursor-pointer ${
-                                  isPending ? 'bg-amber-500/14' : 'active:bg-[#0D1522]'
+                                  isLockedGift
+                                    ? 'opacity-75 active:bg-[#0D1522]'
+                                    : isPending
+                                      ? 'bg-amber-500/14'
+                                      : 'active:bg-[#0D1522]'
                                 }`}
                               >
-                                <MunitionIcon id={item.id} className="w-12 h-8 shrink-0" />
+                                <div className="relative w-12 h-8 shrink-0">
+                                  <MunitionIcon
+                                    id={item.id}
+                                    className={`w-12 h-8 ${isLockedGift ? 'grayscale opacity-50' : ''}`}
+                                  />
+                                  {isLockedGift && (
+                                    <span
+                                      aria-hidden="true"
+                                      className="absolute inset-0 flex items-center justify-center rounded bg-slate-950/55"
+                                    >
+                                      <Lock className="h-3.5 w-3.5 text-amber-300" />
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-xs font-semibold text-slate-100 truncate">
                                       {item.name}
                                     </span>
-                                    <span
-                                      className={`font-mono-tabular text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                                        isPending ? 'text-amber-300' : 'text-rose-300'
-                                      }`}
-                                    >
-                                      {isPending ? 'На карту' : `-${item.damage} HP`}
-                                    </span>
+                                    {isLockedGift ? (
+                                      <span className="inline-flex items-center gap-1 font-mono-tabular text-[11px] font-semibold text-amber-300 whitespace-nowrap shrink-0">
+                                        <Gift className="h-3 w-3" />
+                                        {t.holidayLockedBadge}
+                                      </span>
+                                    ) : (
+                                      <span
+                                        className={`font-mono-tabular text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                                          isPending ? 'text-amber-300' : 'text-rose-300'
+                                        }`}
+                                      >
+                                        {isPending ? t.onMapWord : `-${item.damage} HP`}
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="mt-0.5 font-mono-tabular text-[11px] text-slate-400 truncate">
-                                    {item.category} · {item.realSpeedKmh} км/ч · Б/К {item.maxAmmo}
-                                    {item.maxRangeKm
-                                      ? ` · ≤${item.maxRangeKm} км`
-                                      : item.kabMaxRangeKm
-                                        ? ` · КАБ ≤${item.kabMaxRangeKm} км`
-                                        : ''}
+                                    {isLockedGift ? (
+                                      <span className="text-amber-200/85">{t.holidayGiftLockedHint}</span>
+                                    ) : (
+                                      <>
+                                        {item.category} · {item.realSpeedKmh} {t.kmhShort} · {t.ammoShort} {item.maxAmmo}
+                                        {item.maxRangeKm
+                                          ? ` · ≤${item.maxRangeKm} ${t.kmShort}`
+                                          : item.kabMaxRangeKm
+                                            ? ` · КАБ ≤${item.kabMaxRangeKm} ${t.kmShort}`
+                                            : ''}
+                                      </>
+                                    )}
                                   </div>
                                 </div>
                               </button>
@@ -2007,7 +2232,9 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                             </div>
                           )}
 
-                          {MUNITIONS.filter((m) => m.faction === 'UA' && !m.airLaunchedOnly).map(
+                          {MUNITIONS.filter(
+                            (m) => m.faction === 'UA' && !m.aiOnly && !m.airLaunchedOnly,
+                          ).map(
                             (rawItem) => {
                               const item = getMunitionLocalized(rawItem.id, lang);
                               const isPending =
@@ -2045,18 +2272,23 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                               ? cantAfford
                                                 ? 'text-red-400'
                                                 : 'text-amber-300'
-                                              : 'text-rose-300'
+                                              : rawItem.isRecon
+                                                ? 'text-cyan-300'
+                                                : 'text-rose-300'
                                         }`}
                                       >
                                         {isPending
                                           ? t.onUaMapWord
                                           : gameMode === 'ai'
                                             ? `$${itemCost}`
-                                            : `-${item.damage} HP`}
+                                            : rawItem.isRecon
+                                              ? `R ${rawItem.reconRadiusKm ?? 65} ${t.kmShort}`
+                                              : `-${item.damage} HP`}
                                       </span>
                                     </div>
                                     <div className="mt-0.5 font-mono-tabular text-[11px] text-slate-400 truncate">
-                                      {item.category} · {item.realSpeedKmh} {t.kmhShort} · {t.ammoShort} {item.maxAmmo} · -{item.damage} HP
+                                      {item.category} · {item.realSpeedKmh} {t.kmhShort} · {t.ammoShort} {item.maxAmmo} ·{' '}
+                                      {rawItem.isRecon ? t.reconDescBadge : `-${item.damage} HP`}
                                     </div>
                                   </div>
                                 </button>
@@ -2548,15 +2780,21 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                             const occupied =
                               territory === 'UA' && isPointInOccupiedTerritory(l.lat, l.lng);
                             const reloadCost = Math.round((spec.cost ?? 150) * 0.35);
+                            const multiIndex = selectedLauncherIds.indexOf(l.id);
+                            const isSelected = multiIndex !== -1;
                             return (
-                              <div key={l.id} className="px-3 py-2 space-y-1.5">
+                              <div key={l.id} className={`px-3 py-2 space-y-1.5 ${isSelected ? 'bg-amber-500/10' : ''}`}>
                                 <div className="flex items-center justify-between gap-2">
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      onSelectLauncher(l.id);
-                                      onFocusCoords({ lat: l.lat, lng: l.lng });
-                                      setActiveSheet('none');
+                                      if (isMobileMultiSelect) {
+                                        onToggleSelectLauncher(l.id);
+                                      } else {
+                                        onSelectLauncher(l.id);
+                                        onFocusCoords({ lat: l.lat, lng: l.lng });
+                                        setActiveSheet('none');
+                                      }
                                     }}
                                     className="flex flex-1 min-h-[44px] items-center gap-2.5 text-left min-w-0 cursor-pointer"
                                   >
@@ -2582,14 +2820,27 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                       </div>
                                     </div>
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => onRemoveLauncher(l.id)}
-                                    aria-label={t.deleteBtn}
-                                    className="flex h-10 w-10 items-center justify-center rounded text-slate-400 active:text-red-300 cursor-pointer shrink-0"
-                                  >
-                                    <Trash2 className="h-4 w-4" />
-                                  </button>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => onToggleSelectLauncher(l.id)}
+                                      className={`flex h-10 min-w-10 items-center justify-center rounded border px-2 font-mono-tabular text-[11px] font-bold cursor-pointer ${
+                                        isSelected
+                                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                                          : 'border-white/15 bg-[#161F2C] text-slate-300'
+                                      }`}
+                                    >
+                                      {isSelected ? `#${multiIndex + 1}` : '+'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onRemoveLauncher(l.id)}
+                                      aria-label={t.deleteBtn}
+                                      className="flex h-10 w-10 items-center justify-center rounded text-slate-400 active:text-red-300 cursor-pointer shrink-0"
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </button>
+                                  </div>
                                 </div>
                                 {l.ammo < l.maxAmmo && l.munitionId !== 'airstrike' && (
                                   <button
@@ -3402,7 +3653,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
 
             {activeSheet === 'stats' && (
               <>
-                <div className="flex items-center justify-between gap-2 border-b border-slate-800 bg-[#070B12] px-4 py-2 shrink-0">
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#0F151E] px-4 py-2 shrink-0">
                   <div>
                     <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-slate-400">
                       {t.statsDrawerTitle}
@@ -3415,13 +3666,13 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                     type="button"
                     onClick={() => openSheet('none')}
                     aria-label={t.cancelBtn}
-                    className="flex h-10 w-10 items-center justify-center rounded border border-slate-800 bg-[#0E1726] text-slate-300 cursor-pointer"
+                    className="flex h-10 w-10 items-center justify-center rounded border border-white/10 bg-[#161F2C] text-slate-300 cursor-pointer"
                   >
                     <X className="h-4 w-4" />
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 border-b border-slate-800 bg-[#070B12] divide-x divide-slate-800/80 shrink-0">
+                <div className="grid grid-cols-2 border-b border-white/10 bg-[#0F151E] divide-x divide-white/10 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
@@ -3430,7 +3681,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                     }}
                     className={`min-h-[44px] flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer ${
                       statsTab === 'stats'
-                        ? 'bg-[#101A2B] text-white border-b-2 border-sky-400'
+                        ? 'bg-[#161F2C] text-white border-b-2 border-[#38BDF8]'
                         : 'text-slate-400'
                     }`}
                   >
@@ -3445,7 +3696,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                     }}
                     className={`min-h-[44px] flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer ${
                       statsTab === 'log'
-                        ? 'bg-[#101A2B] text-white border-b-2 border-sky-400'
+                        ? 'bg-[#161F2C] text-white border-b-2 border-[#38BDF8]'
                         : 'text-slate-400'
                     }`}
                   >
@@ -3707,7 +3958,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
       {/* 6. Fixed Bottom Tab Bar (56px, thumb-zone anchor) */}
       <nav
         aria-label="Mobile Navigation"
-        className="fixed bottom-0 left-0 right-0 z-30 grid h-14 grid-cols-4 border-t border-slate-800 bg-[#0A111C]/98"
+        className="fixed bottom-0 left-0 right-0 z-30 grid h-14 grid-cols-4 border-t border-white/10 bg-[#0F151E]/98"
       >
         <button
           type="button"
@@ -3770,13 +4021,13 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
 
       {/* 7. Mobile Game Over / Victory Modal */}
       {gameScreen === 'gameover' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090D12]/80 p-4">
           <div
-            className={`w-full max-w-sm rounded-2xl border bg-[#0A111C] overflow-hidden ${
+            className={`w-full max-w-sm rounded-2xl border bg-[#0F151E] overflow-hidden ${
               aiOutcome === 'victory' ? 'border-emerald-500/55' : 'border-red-500/50'
             }`}
           >
-            <div className="flex items-center gap-3 border-b border-slate-800 px-4 py-3.5 bg-[#080D16]">
+            <div className="flex items-center gap-3 border-b border-white/10 px-4 py-3.5 bg-[#090D12]">
               <div
                 className={`flex h-10 w-10 items-center justify-center rounded-xl border shrink-0 ${
                   aiOutcome === 'victory'
@@ -3804,7 +4055,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               </div>
             </div>
             <div className="p-4 space-y-3.5">
-              <div className="grid grid-cols-2 rounded-xl border border-slate-800 bg-[#080D16] divide-x divide-y divide-slate-800 text-center">
+              <div className="grid grid-cols-2 rounded-xl border border-white/10 bg-[#090D12] divide-x divide-y divide-white/10 text-center">
                 <div className="p-2.5">
                   <div className="text-[11px] text-slate-400">{t.wavesRepelled}</div>
                   <div className="font-mono-tabular text-lg font-bold text-sky-300">
@@ -3842,7 +4093,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 <button
                   type="button"
                   onClick={onReturnToMenu}
-                  className="min-h-[48px] rounded-xl border border-slate-700 bg-[#0E1726] text-slate-200 font-semibold text-sm cursor-pointer"
+                  className="min-h-[48px] rounded-xl border border-white/15 bg-[#161F2C] text-slate-200 font-semibold text-sm cursor-pointer"
                 >
                   {t.toMenuBtn}
                 </button>

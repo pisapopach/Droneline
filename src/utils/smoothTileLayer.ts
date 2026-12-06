@@ -1,4 +1,7 @@
 import L from 'leaflet';
+import type { Position } from 'geojson';
+
+export type TileClipPolygonsResult = Position[][][] | 'all' | 'none';
 
 export interface SmoothTileOptions extends L.GridLayerOptions {
   styleKey: string;
@@ -7,6 +10,7 @@ export interface SmoothTileOptions extends L.GridLayerOptions {
   maxNativeZoom: number;
   transparent?: boolean;
   crossOrigin?: boolean;
+  clipPolygonsProvider?: (z: number, x: number, y: number) => TileClipPolygonsResult;
   tileTransform?: (
     img: HTMLImageElement,
     z: number,
@@ -49,6 +53,60 @@ const bufR = new Uint8Array(TILE_CELLS);
 const bufG = new Uint8Array(TILE_CELLS);
 const bufB = new Uint8Array(TILE_CELLS);
 const bufA = new Float32Array(TILE_CELLS);
+
+/**
+ * Converts ArcGIS World_Dark_Gray_Reference tiles (dark gray text glyphs on transparent background)
+ * into clean, high-contrast bright off-white labels readable over satellite imagery without watermarks.
+ */
+export function transformDarkGrayLabelsToLight(
+  img: HTMLImageElement,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!scratchCanvas) {
+    scratchCanvas = document.createElement('canvas');
+    scratchCanvas.width = TILE_PX;
+    scratchCanvas.height = TILE_PX;
+    scratchCtx = scratchCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (!scratchCtx) return null;
+
+  try {
+    scratchCtx.clearRect(0, 0, TILE_PX, TILE_PX);
+    scratchCtx.drawImage(img, 0, 0, TILE_PX, TILE_PX);
+    const src = scratchCtx.getImageData(0, 0, TILE_PX, TILE_PX).data;
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = TILE_PX;
+    outCanvas.height = TILE_PX;
+    const outCtx = outCanvas.getContext('2d');
+    if (!outCtx) return null;
+    const outImg = outCtx.createImageData(TILE_PX, TILE_PX);
+    const out = outImg.data;
+
+    for (let p = 0; p < TILE_CELLS; p++) {
+      const q = p << 2;
+      const a = src[q + 3];
+      if (a <= 10) continue;
+      // Dark gray glyphs become crisp bright off-white; soft halo pixels stay slightly darker for contrast
+      const lum = (src[q] * 77 + src[q + 1] * 150 + src[q + 2] * 29) >> 8;
+      if (lum > 185) {
+        out[q] = 10;
+        out[q + 1] = 15;
+        out[q + 2] = 24;
+        out[q + 3] = Math.min(255, Math.round(a * 0.72));
+      } else {
+        out[q] = 241;
+        out[q + 1] = 245;
+        out[q + 2] = 249;
+        out[q + 3] = Math.min(255, Math.round(a * 1.12));
+      }
+    }
+    outCtx.putImageData(outImg, 0, 0);
+    return outCanvas;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Converts a high-resolution ArcGIS World_Dark_Gray_Base tile into a crisp,
@@ -488,6 +546,41 @@ function paintFallbackFromCache(
   return drewAnything;
 }
 
+function applyGeoClipToTileCanvas(
+  ctx: CanvasRenderingContext2D,
+  z: number,
+  tileX: number,
+  tileY: number,
+  tileSize: number,
+  polys: Position[][][],
+): void {
+  const worldPx = tileSize * Math.pow(2, z);
+  const originX = tileX * tileSize;
+  const originY = tileY * tileSize;
+  const degToRad = Math.PI / 180;
+  const fourPi = 4 * Math.PI;
+
+  ctx.beginPath();
+  for (let p = 0; p < polys.length; p++) {
+    const rings = polys[p];
+    for (let r = 0; r < rings.length; r++) {
+      const ring = rings[r];
+      if (ring.length < 3) continue;
+      for (let i = 0; i < ring.length; i++) {
+        const lng = ring[i][0];
+        const lat = Math.max(-85.05112878, Math.min(85.05112878, ring[i][1]));
+        const px = ((lng + 180) / 360) * worldPx - originX;
+        const sinLat = Math.sin(lat * degToRad);
+        const py = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / fourPi) * worldPx - originY;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    }
+  }
+  ctx.clip('evenodd');
+}
+
 export class SmoothCachedTileLayer extends L.GridLayer {
   private tileOpts: SmoothTileOptions;
   private isZoomActiveFn: () => boolean;
@@ -518,7 +611,7 @@ export class SmoothCachedTileLayer extends L.GridLayer {
         this.tileOpts.maxNativeZoom,
         Math.max(this.tileOpts.minZoom ?? 0, Math.round(map.getZoom())),
       );
-      if (targetZoom === tileZoom) {
+      if (Math.abs(targetZoom - tileZoom) <= 1.45) {
         (
           this as unknown as { _setZoomTransforms: (c: L.LatLng, z: number) => void }
         )._setZoomTransforms(map.getCenter(), map.getZoom());
@@ -529,6 +622,43 @@ export class SmoothCachedTileLayer extends L.GridLayer {
       L.GridLayer.prototype as unknown as { _resetView: (ev: L.LeafletEvent) => void }
     )._resetView;
     protoReset.call(this, e);
+  }
+
+  protected _update(center?: L.LatLng) {
+    const map = (this as unknown as { _map?: L.Map })._map;
+    const tileZoom = (this as unknown as { _tileZoom?: number })._tileZoom;
+    if (this.isZoomActiveFn() && map && tileZoom !== undefined) {
+      if (Math.abs(map.getZoom() - tileZoom) <= 1.45) {
+        (
+          this as unknown as { _setZoomTransforms: (c: L.LatLng, z: number) => void }
+        )._setZoomTransforms(map.getCenter(), map.getZoom());
+        return;
+      }
+    }
+    const protoUpdate = (
+      L.GridLayer.prototype as unknown as { _update: (c?: L.LatLng) => void }
+    )._update;
+    protoUpdate.call(this, center);
+  }
+
+  flushAfterZoom() {
+    const map = (this as unknown as { _map?: L.Map })._map;
+    if (!map) return;
+    const targetZoom = Math.min(
+      this.tileOpts.maxNativeZoom,
+      Math.max(this.tileOpts.minZoom ?? 0, Math.round(map.getZoom())),
+    );
+    const tileZoom = (this as unknown as { _tileZoom?: number })._tileZoom;
+    if (tileZoom !== targetZoom) {
+      (
+        this as unknown as { _setView: (c: L.LatLng, z: number) => void }
+      )._setView(map.getCenter(), map.getZoom());
+    } else {
+      const protoUpdate = (
+        L.GridLayer.prototype as unknown as { _update: (c?: L.LatLng) => void }
+      )._update;
+      protoUpdate.call(this, map.getCenter());
+    }
   }
 
   createTile(coords: L.Coords, done: L.DoneCallback): HTMLElement {
@@ -562,8 +692,25 @@ export class SmoothCachedTileLayer extends L.GridLayer {
       subdomains,
       transparent = false,
       crossOrigin,
+      clipPolygonsProvider,
       tileTransform,
     } = this.tileOpts;
+
+    let clipPolys: Position[][][] | null = null;
+    if (clipPolygonsProvider) {
+      const fullWrap = 1 << coords.z;
+      const normScreenX = ((coords.x % fullWrap) + fullWrap) % fullWrap;
+      const clipRes = clipPolygonsProvider(coords.z, normScreenX, coords.y);
+      if (clipRes === 'none') {
+        queueMicrotask(() => done(undefined, canvas));
+        return canvas;
+      }
+      if (clipRes !== 'all') {
+        clipPolys = clipRes;
+        applyGeoClipToTileCanvas(ctx, coords.z, normScreenX, coords.y, size.x, clipPolys);
+      }
+    }
+
     const exactKey = makeCacheKey(styleKey, reqZ, normX, reqY);
     const exactTile = imageCache.get(exactKey);
 

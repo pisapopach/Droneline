@@ -76,6 +76,15 @@ class TacticalSoundEngine {
     masterGain: GainNode;
   } | null = null;
 
+  // Festive New Year Menu Music Loop state
+  private menuMusicDesired = false;
+  private menuMusicBus: GainNode | null = null;
+  private menuMusicTimerId: number | null = null;
+  private menuMusicStepIdx = 0;
+  private menuMusicNextNoteTime = 0;
+  private menuMusicResumeHandler: (() => void) | null = null;
+  private menuMusicStopTimeout: number | null = null;
+
   private ensureGraph(): {
     ctx: AudioContext;
     dry: GainNode;
@@ -280,6 +289,9 @@ class TacticalSoundEngine {
       this.stopSirenImmediate();
       this.stopAllClearImmediate();
       this.stopInFlightImmediate();
+      this.stopMenuMusicImmediate();
+    } else if (this.menuMusicDesired) {
+      this.startMenuMusicLoop();
     }
   }
 
@@ -1916,6 +1928,421 @@ class TacticalSoundEngine {
       debGain.connect(wet);
       debSrc.start(now + delay);
     }
+  }
+
+  /**
+   * Festive party-popper confetti cannon + sparkling celesta fanfare
+   * played when uncovering the secret "Герань-5" holiday gift.
+   */
+  playConfettiCelebration() {
+    this.lastUiSoundMs = performance.now();
+    const g = this.ensureGraph();
+    if (!g) return;
+    const { ctx, dry } = g;
+    const wet = this.reverbNode!;
+    const now = ctx.currentTime;
+
+    // 1. Party popper compressed air pop ("хлопушка")
+    const popOsc = ctx.createOscillator();
+    const popGain = ctx.createGain();
+    popOsc.type = 'triangle';
+    popOsc.frequency.setValueAtTime(195, now);
+    popOsc.frequency.exponentialRampToValueAtTime(54, now + 0.085);
+    popGain.gain.setValueAtTime(0.3, now);
+    popGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    popOsc.connect(popGain);
+    popGain.connect(dry);
+    popGain.connect(wet);
+    popOsc.start(now);
+    popOsc.stop(now + 0.1);
+
+    // 2. Crisp paper burst & fluttering confetti tail
+    const snapSrc = ctx.createBufferSource();
+    snapSrc.buffer = this.createWhiteNoiseBuffer(ctx, 0.38);
+    const snapFilter = ctx.createBiquadFilter();
+    snapFilter.type = 'bandpass';
+    snapFilter.frequency.setValueAtTime(2200, now);
+    snapFilter.frequency.exponentialRampToValueAtTime(4800, now + 0.14);
+    snapFilter.Q.value = 0.85;
+    const snapGain = ctx.createGain();
+    snapGain.gain.setValueAtTime(0.24, now);
+    snapGain.gain.exponentialRampToValueAtTime(0.06, now + 0.075);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    snapSrc.connect(snapFilter);
+    snapFilter.connect(snapGain);
+    snapGain.connect(dry);
+    snapGain.connect(wet);
+    snapSrc.start(now);
+
+    // 3. Secondary popper echo + celebratory upward sparkle arpeggio (C5 - E5 - G5 - B5 - C6 - E6)
+    const arpeggio = [
+      { freq: 523.25, dt: 0.03, dur: 0.34, vol: 0.13 },
+      { freq: 659.25, dt: 0.09, dur: 0.34, vol: 0.135 },
+      { freq: 783.99, dt: 0.15, dur: 0.38, vol: 0.14 },
+      { freq: 987.77, dt: 0.21, dur: 0.42, vol: 0.13 },
+      { freq: 1046.5, dt: 0.27, dur: 0.62, vol: 0.16 },
+      { freq: 1318.51, dt: 0.34, dur: 0.72, vol: 0.125 },
+    ];
+
+    for (const n of arpeggio) {
+      const t = now + n.dt;
+      const bell = ctx.createOscillator();
+      const overtone = ctx.createOscillator();
+      const noteGain = ctx.createGain();
+      const overGain = ctx.createGain();
+
+      bell.type = 'sine';
+      bell.frequency.setValueAtTime(n.freq, t);
+      overtone.type = 'triangle';
+      overtone.frequency.setValueAtTime(n.freq * 2, t);
+      overGain.gain.value = 0.22;
+
+      noteGain.gain.setValueAtTime(0.001, t);
+      noteGain.gain.linearRampToValueAtTime(n.vol, t + 0.009);
+      noteGain.gain.exponentialRampToValueAtTime(0.0008, t + n.dur);
+
+      const wetTap = ctx.createGain();
+      wetTap.gain.value = 0.45;
+
+      bell.connect(noteGain);
+      overtone.connect(overGain);
+      overGain.connect(noteGain);
+      noteGain.connect(dry);
+      noteGain.connect(wetTap);
+      wetTap.connect(wet);
+
+      bell.start(t);
+      overtone.start(t);
+      bell.stop(t + n.dur + 0.03);
+      overtone.stop(t + n.dur + 0.03);
+    }
+
+    // 4. Shimmering golden dust sprinkles
+    for (let i = 0; i < 6; i += 1) {
+      const t = now + 0.18 + i * 0.055;
+      const glitz = ctx.createOscillator();
+      const gg = ctx.createGain();
+      glitz.type = 'sine';
+      glitz.frequency.setValueAtTime(2200 + i * 290 + Math.random() * 140, t);
+      gg.gain.setValueAtTime(0.001, t);
+      gg.gain.linearRampToValueAtTime(0.035, t + 0.005);
+      gg.gain.exponentialRampToValueAtTime(0.0005, t + 0.16);
+      glitz.connect(gg);
+      gg.connect(wet);
+      glitz.start(t);
+      glitz.stop(t + 0.18);
+    }
+  }
+
+  /**
+   * Starts or stops the cozy festive New Year music-box & sleigh-bell melody loop
+   * while the player is on the main menu screen.
+   */
+  setMenuMusicPlaying(playing: boolean) {
+    this.menuMusicDesired = playing;
+    if (!playing || this.muted) {
+      this.detachMenuMusicGestureListener();
+      this.fadeOutMenuMusic();
+      return;
+    }
+    this.startMenuMusicLoop();
+  }
+
+  private detachMenuMusicGestureListener() {
+    if (this.menuMusicResumeHandler && typeof window !== 'undefined') {
+      window.removeEventListener('pointerdown', this.menuMusicResumeHandler);
+      window.removeEventListener('keydown', this.menuMusicResumeHandler);
+      this.menuMusicResumeHandler = null;
+    }
+  }
+
+  private attachMenuMusicGestureListener() {
+    if (this.menuMusicResumeHandler || typeof window === 'undefined') return;
+    const onWake = () => {
+      this.detachMenuMusicGestureListener();
+      if (this.menuMusicDesired && !this.muted) {
+        this.startMenuMusicLoop();
+      }
+    };
+    this.menuMusicResumeHandler = onWake;
+    window.addEventListener('pointerdown', onWake, { passive: true });
+    window.addEventListener('keydown', onWake, { passive: true });
+  }
+
+  private stopMenuMusicImmediate() {
+    this.detachMenuMusicGestureListener();
+    if (this.menuMusicTimerId !== null) {
+      window.clearInterval(this.menuMusicTimerId);
+      this.menuMusicTimerId = null;
+    }
+    if (this.menuMusicStopTimeout !== null) {
+      window.clearTimeout(this.menuMusicStopTimeout);
+      this.menuMusicStopTimeout = null;
+    }
+    if (this.menuMusicBus) {
+      try {
+        this.menuMusicBus.disconnect();
+      } catch {
+        // ignore
+      }
+      this.menuMusicBus = null;
+    }
+  }
+
+  private fadeOutMenuMusic() {
+    if (this.menuMusicTimerId !== null) {
+      window.clearInterval(this.menuMusicTimerId);
+      this.menuMusicTimerId = null;
+    }
+    const bus = this.menuMusicBus;
+    this.menuMusicBus = null;
+    if (bus && this.ctx) {
+      const now = this.ctx.currentTime;
+      bus.gain.cancelScheduledValues(now);
+      bus.gain.setValueAtTime(Math.max(0.0001, bus.gain.value), now);
+      bus.gain.exponentialRampToValueAtTime(0.0001, now + 0.35);
+      if (this.menuMusicStopTimeout !== null) {
+        window.clearTimeout(this.menuMusicStopTimeout);
+      }
+      this.menuMusicStopTimeout = window.setTimeout(() => {
+        this.menuMusicStopTimeout = null;
+        try {
+          bus.disconnect();
+        } catch {
+          // ignore
+        }
+      }, 420);
+    }
+  }
+
+  private startMenuMusicLoop() {
+    if (!this.menuMusicDesired || this.muted) return;
+    const g = this.ensureGraph();
+    if (!g) return;
+    const { ctx, dry } = g;
+    const wet = this.reverbNode!;
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().then(() => {
+        if (this.menuMusicDesired && !this.muted && ctx.state === 'running' && this.menuMusicTimerId === null) {
+          this.startMenuMusicLoop();
+        }
+      });
+      this.attachMenuMusicGestureListener();
+      if (ctx.state === 'suspended') return;
+    }
+
+    if (this.menuMusicStopTimeout !== null) {
+      window.clearTimeout(this.menuMusicStopTimeout);
+      this.menuMusicStopTimeout = null;
+    }
+
+    if (!this.menuMusicBus) {
+      const bus = ctx.createGain();
+      bus.gain.setValueAtTime(0.001, ctx.currentTime);
+      bus.gain.linearRampToValueAtTime(1.0, ctx.currentTime + 0.65);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 5400;
+
+      const dryTap = ctx.createGain();
+      dryTap.gain.value = 0.65;
+      const wetTap = ctx.createGain();
+      wetTap.gain.value = 0.42;
+
+      bus.connect(lp);
+      lp.connect(dryTap);
+      lp.connect(wetTap);
+      dryTap.connect(dry);
+      wetTap.connect(wet);
+      this.menuMusicBus = bus;
+    }
+
+    if (this.menuMusicTimerId !== null) return;
+
+    this.menuMusicStepIdx = 0;
+    this.menuMusicNextNoteTime = ctx.currentTime + 0.08;
+
+    const BEAT = 0.32; // ~94 BPM cozy winter pace
+    // Full 16-bar New Year "Jingle Bells" arrangement: [leadHz, bassHz | 0, beats, sleighBell]
+    const song: ReadonlyArray<readonly [number, number, number, boolean]> = [
+      // Bar 1-2: Jin-gle bells, jin-gle bells
+      [659.25, 130.81, 1.0, false],
+      [659.25, 0, 1.0, true],
+      [659.25, 196.0, 2.0, true],
+      [659.25, 130.81, 1.0, false],
+      [659.25, 0, 1.0, true],
+      [659.25, 196.0, 2.0, true],
+      // Bar 3-4: Jin-gle all the way
+      [659.25, 130.81, 1.0, false],
+      [783.99, 0, 1.0, true],
+      [523.25, 164.81, 1.5, false],
+      [587.33, 0, 0.5, true],
+      [659.25, 196.0, 3.5, true],
+      [0, 0, 0.5, false],
+      // Bar 5-6: Oh what fun it is to ride
+      [698.46, 174.61, 1.0, false],
+      [698.46, 0, 1.0, true],
+      [698.46, 130.81, 1.5, false],
+      [698.46, 0, 0.5, true],
+      [698.46, 174.61, 1.0, false],
+      [659.25, 0, 1.0, true],
+      [659.25, 130.81, 1.0, false],
+      [659.25, 0, 0.5, true],
+      [659.25, 0, 0.5, false],
+      // Bar 7-8: In a one-horse o-pen sleigh!
+      [659.25, 146.83, 1.0, false],
+      [587.33, 0, 1.0, true],
+      [587.33, 196.0, 1.0, false],
+      [659.25, 0, 1.0, true],
+      [587.33, 146.83, 2.0, false],
+      [783.99, 196.0, 2.0, true],
+      // Bar 9-10: Jin-gle bells, jin-gle bells
+      [659.25, 130.81, 1.0, false],
+      [659.25, 0, 1.0, true],
+      [659.25, 196.0, 2.0, true],
+      [659.25, 130.81, 1.0, false],
+      [659.25, 0, 1.0, true],
+      [659.25, 196.0, 2.0, true],
+      // Bar 11-12: Jin-gle all the way
+      [659.25, 130.81, 1.0, false],
+      [783.99, 0, 1.0, true],
+      [523.25, 164.81, 1.5, false],
+      [587.33, 0, 0.5, true],
+      [659.25, 196.0, 3.5, true],
+      [0, 0, 0.5, false],
+      // Bar 13-14: Oh what fun it is to ride
+      [698.46, 174.61, 1.0, false],
+      [698.46, 0, 1.0, true],
+      [698.46, 130.81, 1.5, false],
+      [698.46, 0, 0.5, true],
+      [698.46, 174.61, 1.0, false],
+      [659.25, 0, 1.0, true],
+      [659.25, 130.81, 1.0, false],
+      [659.25, 0, 0.5, true],
+      [659.25, 0, 0.5, false],
+      // Bar 15-16: In a one-horse o-pen sleigh!
+      [783.99, 196.0, 1.0, false],
+      [783.99, 0, 1.0, true],
+      [698.46, 146.83, 1.0, false],
+      [587.33, 0, 1.0, true],
+      [523.25, 130.81, 3.5, true],
+      [0, 0, 1.0, false],
+    ];
+
+    const scheduleStep = (time: number, leadHz: number, bassHz: number, beats: number, sleigh: boolean) => {
+      const bus = this.menuMusicBus;
+      if (!bus) return;
+      const dur = beats * BEAT;
+
+      // Celesta / music-box bell lead
+      if (leadHz > 0) {
+        const osc = ctx.createOscillator();
+        const harmonic = ctx.createOscillator();
+        const tine = ctx.createOscillator();
+        const ng = ctx.createGain();
+        const hg = ctx.createGain();
+        const tg = ctx.createGain();
+
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(leadHz, time);
+
+        harmonic.type = 'sine';
+        harmonic.frequency.setValueAtTime(leadHz * 2, time);
+        hg.gain.value = 0.22;
+
+        tine.type = 'sine';
+        tine.frequency.setValueAtTime(leadHz * 3, time);
+        tg.gain.setValueAtTime(0.08, time);
+        tg.gain.exponentialRampToValueAtTime(0.001, time + 0.08);
+
+        ng.gain.setValueAtTime(0.0005, time);
+        ng.gain.linearRampToValueAtTime(0.068, time + 0.01);
+        ng.gain.exponentialRampToValueAtTime(0.0006, time + Math.min(dur * 1.15, 1.05));
+
+        osc.connect(ng);
+        harmonic.connect(hg);
+        hg.connect(ng);
+        tine.connect(tg);
+        tg.connect(ng);
+        ng.connect(bus);
+
+        const stopAt = time + Math.min(dur * 1.2, 1.1) + 0.03;
+        osc.start(time);
+        harmonic.start(time);
+        tine.start(time);
+        osc.stop(stopAt);
+        harmonic.stop(stopAt);
+        tine.stop(time + 0.1);
+      }
+
+      // Cozy warm winter pad / bass
+      if (bassHz > 0) {
+        const bOsc = ctx.createOscillator();
+        const bLp = ctx.createBiquadFilter();
+        const bg = ctx.createGain();
+        bOsc.type = 'triangle';
+        bOsc.frequency.setValueAtTime(bassHz, time);
+        bLp.type = 'lowpass';
+        bLp.frequency.value = 480;
+
+        const bassDur = Math.max(0.42, dur * 1.35);
+        bg.gain.setValueAtTime(0.0005, time);
+        bg.gain.linearRampToValueAtTime(0.052, time + 0.028);
+        bg.gain.exponentialRampToValueAtTime(0.0008, time + bassDur);
+
+        bOsc.connect(bLp);
+        bLp.connect(bg);
+        bg.connect(bus);
+        bOsc.start(time);
+        bOsc.stop(time + bassDur + 0.04);
+      }
+
+      // Soft festive sleigh-bell shimmer
+      if (sleigh) {
+        const bellNoise = ctx.createBufferSource();
+        bellNoise.buffer = this.getUiNoiseBuffer(ctx);
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 6200;
+        bp.Q.value = 2.4;
+        const sg = ctx.createGain();
+        sg.gain.setValueAtTime(0.001, time);
+        sg.gain.linearRampToValueAtTime(0.024, time + 0.006);
+        sg.gain.exponentialRampToValueAtTime(0.0006, time + 0.085);
+        bellNoise.connect(bp);
+        bp.connect(sg);
+        sg.connect(bus);
+        bellNoise.start(time, 0, 0.09);
+
+        const jingle = ctx.createOscillator();
+        const jg = ctx.createGain();
+        jingle.type = 'sine';
+        jingle.frequency.setValueAtTime(4950, time);
+        jg.gain.setValueAtTime(0.008, time);
+        jg.gain.exponentialRampToValueAtTime(0.0004, time + 0.075);
+        jingle.connect(jg);
+        jg.connect(bus);
+        jingle.start(time);
+        jingle.stop(time + 0.085);
+      }
+    };
+
+    const pump = () => {
+      if (!this.menuMusicDesired || this.muted || !this.menuMusicBus || !this.ctx) return;
+      if (this.ctx.state !== 'running') return;
+      const horizon = this.ctx.currentTime + 0.55;
+      while (this.menuMusicNextNoteTime < horizon) {
+        const [leadHz, bassHz, beats, sleigh] = song[this.menuMusicStepIdx];
+        scheduleStep(this.menuMusicNextNoteTime, leadHz, bassHz, beats, sleigh);
+        this.menuMusicNextNoteTime += beats * BEAT;
+        this.menuMusicStepIdx = (this.menuMusicStepIdx + 1) % song.length;
+      }
+    };
+
+    pump();
+    this.menuMusicTimerId = window.setInterval(pump, 160);
   }
 }
 

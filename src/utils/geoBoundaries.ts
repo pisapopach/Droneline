@@ -1,4 +1,4 @@
-import type { Feature, GeoJsonProperties, MultiPolygon, Polygon, Position } from 'geojson';
+import type { Feature, FeatureCollection, GeoJsonProperties, MultiPolygon, Polygon, Position } from 'geojson';
 import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
 import countriesTopoJson from 'world-atlas/countries-10m.json';
@@ -283,6 +283,241 @@ export const inverseMaskGeoJson: Feature<Polygon> = {
     coordinates: [worldOuterRing, ...allowedOuterHoles],
   },
 };
+
+export const thirdCountriesGeoJson: FeatureCollection<MultiPolygon> = {
+  type: 'FeatureCollection',
+  features: countriesFeatureCollection.features
+    .filter((f) => {
+      const idStr = String(f.id);
+      return (
+        idStr !== UKRAINE_ISO &&
+        idStr !== RUSSIA_ISO &&
+        idStr !== '010' && // Antarctica
+        Boolean(f.geometry) &&
+        (f.geometry.type === 'Polygon' || f.geometry.type === 'MultiPolygon')
+      );
+    })
+    .map((f) => ({
+      type: 'Feature',
+      properties: f.properties ?? {},
+      geometry: normalizeGeometry(f.geometry as CountryGeometry),
+    })),
+};
+
+function polygonTouchesTheater(mp: MultiPolygon): boolean {
+  for (const poly of mp.coordinates) {
+    const outer = poly[0];
+    if (!outer) continue;
+    for (let i = 0; i < outer.length; i += Math.max(1, Math.floor(outer.length / 24))) {
+      const [lng, lat] = outer[i];
+      if (lng >= -18 && lng <= 115 && lat >= 26 && lat <= 80) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Pre-filtered neighbor polygons near Europe / Russia theater so map zoom doesn't re-render distant continents */
+export const theaterNeighborGeoJson: FeatureCollection<MultiPolygon> = {
+  type: 'FeatureCollection',
+  features: thirdCountriesGeoJson.features.filter((f) => polygonTouchesTheater(f.geometry)),
+};
+
+const allowedTilePolys: IndexedPolygon[] = [
+  ...buildIndexedPolygons(ukraineGeom),
+  ...buildIndexedPolygons(russiaGeom),
+];
+
+const boundaryEdgeCells = new Set<number>();
+for (const poly of allowedTilePolys) {
+  for (const ring of poly.rings) {
+    for (let i = 0; i < ring.length - 1; i++) {
+      const x0 = ring[i][0];
+      const y0 = ring[i][1];
+      const x1 = ring[i + 1][0];
+      const y1 = ring[i + 1][1];
+      if (Math.abs(x1 - x0) > 180) continue;
+      const minCy = Math.max(-180, Math.floor(Math.min(y0, y1) * 2));
+      const maxCy = Math.min(180, Math.floor(Math.max(y0, y1) * 2));
+      const minCx = Math.floor(Math.min(x0, x1) * 2);
+      const maxCx = Math.floor(Math.max(x0, x1) * 2);
+      for (let cy = minCy; cy <= maxCy; cy++) {
+        for (let cxRaw = minCx; cxRaw <= maxCx; cxRaw++) {
+          const cx = ((cxRaw % 720) + 720) % 720;
+          boundaryEdgeCells.add((cy + 180) * 1024 + cx);
+        }
+      }
+    }
+  }
+}
+
+function tileHasAllowedBoundaryEdge(
+  west: number,
+  south: number,
+  east: number,
+  north: number,
+): boolean {
+  const minCy = Math.max(-180, Math.floor(south * 2));
+  const maxCy = Math.min(180, Math.floor(north * 2));
+  const minCx = Math.floor(west * 2);
+  const maxCx = Math.floor(east * 2);
+  for (let cy = minCy; cy <= maxCy; cy++) {
+    for (let cxRaw = minCx; cxRaw <= maxCx; cxRaw++) {
+      const cx = ((cxRaw % 720) + 720) % 720;
+      if (boundaryEdgeCells.has((cy + 180) * 1024 + cx)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function clipRingToRect(
+  ring: Position[],
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  lngShift = 0,
+): Position[] {
+  const len = ring.length;
+  if (len < 3) return [];
+  const end =
+    ring[0][0] === ring[len - 1][0] && ring[0][1] === ring[len - 1][1] ? len - 1 : len;
+  let pts: Position[] = new Array(end);
+  for (let i = 0; i < end; i++) {
+    pts[i] = [ring[i][0] + lngShift, ring[i][1]];
+  }
+
+  const clipSide = (
+    input: Position[],
+    isInside: (p: Position) => boolean,
+    intersect: (a: Position, b: Position) => Position,
+  ): Position[] => {
+    if (input.length === 0) return [];
+    const output: Position[] = [];
+    let prev = input[input.length - 1];
+    let prevIn = isInside(prev);
+    for (let i = 0; i < input.length; i++) {
+      const curr = input[i];
+      const currIn = isInside(curr);
+      if (currIn) {
+        if (!prevIn) output.push(intersect(prev, curr));
+        output.push(curr);
+      } else if (prevIn) {
+        output.push(intersect(prev, curr));
+      }
+      prev = curr;
+      prevIn = currIn;
+    }
+    return output;
+  };
+
+  pts = clipSide(
+    pts,
+    (p) => p[0] >= minX,
+    (a, b) => {
+      const t = (minX - a[0]) / (b[0] - a[0] || 1e-12);
+      return [minX, a[1] + t * (b[1] - a[1])];
+    },
+  );
+  pts = clipSide(
+    pts,
+    (p) => p[0] <= maxX,
+    (a, b) => {
+      const t = (maxX - a[0]) / (b[0] - a[0] || 1e-12);
+      return [maxX, a[1] + t * (b[1] - a[1])];
+    },
+  );
+  pts = clipSide(
+    pts,
+    (p) => p[1] >= minY,
+    (a, b) => {
+      const t = (minY - a[1]) / (b[1] - a[1] || 1e-12);
+      return [a[0] + t * (b[0] - a[0]), minY];
+    },
+  );
+  pts = clipSide(
+    pts,
+    (p) => p[1] <= maxY,
+    (a, b) => {
+      const t = (maxY - a[1]) / (b[1] - a[1] || 1e-12);
+      return [a[0] + t * (b[0] - a[0]), maxY];
+    },
+  );
+
+  return pts.length >= 3 ? pts : [];
+}
+
+/**
+ * Returns strict Web Mercator tile clipping geometry for Ukraine & Russia only,
+ * returning 'none' outside (skipping tile load/draw completely), 'all' deep inside,
+ * or exact clipped border polygons along state boundaries.
+ */
+export function getAllowedTileClipPolygons(
+  z: number,
+  x: number,
+  y: number,
+): Position[][][] | 'all' | 'none' {
+  const n = Math.pow(2, z);
+  const west = (x / n) * 360 - 180;
+  const east = ((x + 1) / n) * 360 - 180;
+  const north =
+    (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
+  const south =
+    (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 1)) / n))) * 180) / Math.PI;
+
+  const padLng = Math.max(0.06, (east - west) * 0.08);
+  const padLat = Math.max(0.04, (north - south) * 0.08);
+  const cWest = west - padLng;
+  const cEast = east + padLng;
+  const cSouth = south - padLat;
+  const cNorth = north + padLat;
+
+  // Quick bbox check against Ukraine + Russia polygons
+  let anyOverlap = false;
+  for (let i = 0; i < allowedTilePolys.length; i++) {
+    const p = allowedTilePolys[i];
+    if (p.maxLat < cSouth || p.minLat > cNorth) continue;
+    if (
+      (p.maxLng >= cWest && p.minLng <= cEast) ||
+      (p.maxLng > 180 && p.maxLng - 360 >= cWest && p.minLng - 360 <= cEast)
+    ) {
+      anyOverlap = true;
+      break;
+    }
+  }
+  if (!anyOverlap) return 'none';
+
+  // At regional/street zooms, tiles clear of any boundary edge are cleanly 100% inside or 100% outside
+  if (z >= 7 && !tileHasAllowedBoundaryEdge(cWest, cSouth, cEast, cNorth)) {
+    return getTerritoryAt((south + north) * 0.5, (west + east) * 0.5) !== null ? 'all' : 'none';
+  }
+
+  const result: Position[][][] = [];
+  for (let i = 0; i < allowedTilePolys.length; i++) {
+    const p = allowedTilePolys[i];
+    if (p.maxLat < cSouth || p.minLat > cNorth) continue;
+
+    const shifts: number[] = [];
+    if (p.maxLng >= cWest && p.minLng <= cEast) shifts.push(0);
+    if (p.maxLng > 180 && p.maxLng - 360 >= cWest && p.minLng - 360 <= cEast) shifts.push(-360);
+
+    for (const shift of shifts) {
+      const clippedOuter = clipRingToRect(p.rings[0], cWest, cSouth, cEast, cNorth, shift);
+      if (clippedOuter.length < 3) continue;
+      const rings: Position[][] = [clippedOuter];
+      for (let h = 1; h < p.rings.length; h++) {
+        const clippedHole = clipRingToRect(p.rings[h], cWest, cSouth, cEast, cNorth, shift);
+        if (clippedHole.length >= 3) rings.push(clippedHole);
+      }
+      result.push(rings);
+    }
+  }
+
+  return result.length > 0 ? result : 'none';
+}
 
 export function getTerritoryAt(lat: number, lng: number): TerritoryCode | null {
   if (queryPolygonSpatialGrid(lat, lng, ukraineGrid)) {

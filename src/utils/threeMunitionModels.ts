@@ -1025,6 +1025,93 @@ export function buildMunition3DGroup(id: MunitionId): THREE.Group {
     return root;
   }
 
+  if (id === 'geran-5') {
+    // Geran-5 (Karrar-derived jet drone, matching NV infographic: matte carbon-black cylindrical fuselage, pointed ogive nose, long straight mid-wings 5.5m, twin-fin H-tail, silver-white dorsal pod on rear tail, and underslung Telefly turbojet)
+    const r = 0.19;
+    const blackMat = getMat('carbonBlack');
+    const darkMat = getMat('metalDark');
+    const silverMat = getMat('silverMetal');
+    const lightPodMat = getMat('sapsanWhite');
+
+    // Cylindrical carbon-black main body
+    const bodyCyl = new THREE.CylinderGeometry(r, r, 2.25, 24);
+    bodyCyl.rotateZ(-Math.PI / 2);
+    addMesh(root, bodyCyl, blackMat, -0.22, 0.02, 0);
+
+    // Subtle fuselage panel rings along the cylinder
+    for (const rx of [-0.95, -0.35, 0.28, 0.78]) {
+      const ring = new THREE.CylinderGeometry(r * 1.02, r * 1.02, 0.022, 22);
+      ring.rotateZ(-Math.PI / 2);
+      addMesh(root, ring, darkMat, rx, 0.02, 0);
+    }
+
+    // Smooth pointed ogive nosecone
+    const nosePts: THREE.Vector2[] = [];
+    for (let i = 0; i <= 14; i++) {
+      const t = i / 14;
+      const y = t * 0.86;
+      const rad = r * Math.pow(1 - t, 0.68);
+      nosePts.push(new THREE.Vector2(Math.max(0.012, rad), y));
+    }
+    const noseGeo = new THREE.LatheGeometry(nosePts, 24);
+    noseGeo.rotateZ(-Math.PI / 2);
+    addMesh(root, noseGeo, blackMat, 0.90, 0.02, 0);
+
+    // Tail cap fairing behind horizontal stabilizer
+    const tailCap = new THREE.SphereGeometry(r * 0.98, 18, 12);
+    tailCap.scale(1.45, 0.95, 0.96);
+    addMesh(root, tailCap, blackMat, -1.34, 0.02, 0);
+
+    // Long straight/slightly-swept mid-mounted wings (5.5 m span vs 6 m fuselage)
+    const wingL = makeSweptWingGeo(0.36, 0.25, 1.52, 0.06, 0.036);
+    addMesh(root, wingL, blackMat, 0.12, 0.02, 0.14);
+    const wingR = makeSweptWingGeo(0.36, 0.25, 1.52, 0.06, 0.036);
+    wingR.scale(1, 1, -1);
+    addMesh(root, wingR, blackMat, 0.12, 0.02, -0.14);
+
+    // Short horizontal tailplane at rear
+    const hTailL = makeSweptWingGeo(0.24, 0.17, 0.36, 0.03, 0.028);
+    addMesh(root, hTailL, blackMat, -1.24, 0.02, 0.12);
+    const hTailR = makeSweptWingGeo(0.24, 0.17, 0.36, 0.03, 0.028);
+    hTailR.scale(1, 1, -1);
+    addMesh(root, hTailR, blackMat, -1.24, 0.02, -0.12);
+
+    // Twin vertical rectangular/trapezoidal endplate tail fins at tailplane tips
+    const endFinShape = new THREE.Shape();
+    endFinShape.moveTo(0.14, -0.12);
+    endFinShape.lineTo(-0.18, -0.12);
+    endFinShape.lineTo(-0.22, 0.36);
+    endFinShape.lineTo(0.06, 0.36);
+    endFinShape.closePath();
+    const endFinGeo = new THREE.ExtrudeGeometry(endFinShape, { depth: 0.028, bevelEnabled: false });
+    endFinGeo.translate(0, 0, -0.014);
+    addMesh(root, endFinGeo, blackMat, -1.28, 0.02, 0.47);
+    addMesh(root, endFinGeo, blackMat, -1.28, 0.02, -0.47);
+
+    // Signature light silver/off-white dorsal pod atop the rear tail (from Karrar/Geran-5 photo)
+    const dorsalPod = new THREE.CylinderGeometry(0.115, 0.115, 0.44, 16);
+    dorsalPod.rotateZ(-Math.PI / 2);
+    addMesh(root, dorsalPod, lightPodMat, -1.04, 0.25, 0);
+    const dorsalNose = new THREE.SphereGeometry(0.115, 14, 10);
+    addMesh(root, dorsalNose, silverMat, -0.82, 0.25, 0);
+    addMesh(root, new THREE.BoxGeometry(0.12, 0.09, 0.22), silverMat, -1.2, 0.24, 0);
+
+    // Underslung Telefly turbojet pod & brushed metallic exhaust pipe under rear fuselage
+    const bellyPod = new THREE.CylinderGeometry(0.125, 0.145, 0.62, 18);
+    bellyPod.rotateZ(-Math.PI / 2);
+    addMesh(root, bellyPod, lightPodMat, -1.04, -0.16, 0);
+    const bellyLip = new THREE.CylinderGeometry(0.11, 0.125, 0.12, 16);
+    bellyLip.rotateZ(-Math.PI / 2);
+    addMesh(root, bellyLip, darkMat, -0.7, -0.16, 0);
+    const jetPipe = new THREE.CylinderGeometry(0.095, 0.115, 0.34, 16);
+    jetPipe.rotateZ(-Math.PI / 2);
+    addMesh(root, jetPipe, silverMat, -1.48, -0.16, 0);
+    const jetCore = new THREE.CylinderGeometry(0.072, 0.08, 0.08, 14);
+    jetCore.rotateZ(-Math.PI / 2);
+    addMesh(root, jetCore, darkMat, -1.66, -0.16, 0);
+    return root;
+  }
+
   if (id === 'kh69') {
     // Kh-69 Stealth Cruise Missile (matching Ракета для су-57.jpg: matte light tactical grey square fuselage, smooth rounded radome nose, orange-red circular dorsal sensor port & black vent, short cropped wings & compact tail fins)
     const bodyM = getMat('kh69LightGrey');
@@ -1468,6 +1555,52 @@ export function buildMunition3DGroup(id: MunitionId): THREE.Group {
     nw.rotation.x = Math.PI / 2;
     nw.position.set(0.72, -0.31, 0);
     root.add(nw);
+    return root;
+  }
+
+  if (id === 'recon-drone' || id === 'orlan-recon') {
+    const bandMat = id === 'orlan-recon' ? getMat('redCap') : getMat('glassCyan');
+    // Sleek reconnaissance UAV (Leleka-100 / Orlan-10 style): slender white composite body, long high-aspect wings, EO/IR gimbal camera dome
+    const body = new THREE.CylinderGeometry(0.11, 0.13, 1.55, 18);
+    body.rotateZ(-Math.PI / 2);
+    addMesh(root, body, getMat('lyutyiWhite'), 0.25, 0.04, 0);
+
+    const nose = new THREE.ConeGeometry(0.11, 0.42, 16);
+    nose.rotateZ(-Math.PI / 2);
+    addMesh(root, nose, getMat('metalDark'), 1.24, 0.04, 0);
+
+    // Electro-optical / infrared reconnaissance turret dome under forward fuselage
+    const optDome = new THREE.SphereGeometry(0.095, 14, 12);
+    addMesh(root, optDome, bandMat, 0.72, -0.09, 0);
+
+    // High-aspect glider reconnaissance wings with recon wingtip stripes
+    const rwL = makeSweptWingGeo(0.34, 0.14, 1.85, 0.08, 0.025);
+    addMesh(root, rwL, getMat('lyutyiWhite'), 0.3, 0.06, 0.08);
+    const rwR = makeSweptWingGeo(0.34, 0.14, 1.85, 0.08, 0.025);
+    rwR.scale(1, 1, -1);
+    addMesh(root, rwR, getMat('lyutyiWhite'), 0.3, 0.06, -0.08);
+
+    // Identification bands on wings
+    for (const tz of [-1.45, 1.45]) {
+      const band = new THREE.BoxGeometry(0.22, 0.032, 0.22);
+      addMesh(root, band, bandMat, 0.24, 0.06, tz);
+    }
+
+    // Twin booms + crisp V-tail
+    for (const bz of [-0.42, 0.42]) {
+      const boom = new THREE.CylinderGeometry(0.024, 0.03, 1.4, 8);
+      boom.rotateZ(-Math.PI / 2);
+      addMesh(root, boom, getMat('silverMetal'), -0.58, 0.02, bz);
+    }
+    for (const side of [-1, 1]) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.022, 0.5), getMat('lyutyiWhite'));
+      fin.position.set(-1.26, 0.15, side * 0.21);
+      fin.rotation.x = side > 0 ? 0.55 : -0.55;
+      root.add(fin);
+    }
+
+    // Aft pusher prop
+    addMesh(root, new THREE.BoxGeometry(0.025, 0.68, 0.06), getMat('metalDark'), -0.54, 0.04, 0, 0.25, 0, 0);
     return root;
   }
 

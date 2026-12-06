@@ -3,8 +3,8 @@
 
 @layer base {
   :root {
-    --font-display: 'Barlow Condensed', system-ui, sans-serif;
-    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-display: 'Oswald', system-ui, sans-serif;
+    --font-sans: 'Manrope', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
   }
 
@@ -16,7 +16,7 @@
     margin: 0;
     padding: 0;
     font-family: var(--font-sans);
-    background-color: #070b12;
+    background-color: #090d12;
     color: #e2e8f0;
   }
 }
@@ -31,7 +31,7 @@
 }
 
 .leaflet-container {
-  background-color: #070b12 !important;
+  background-color: #090d12 !important;
   font-family: var(--font-sans);
 }
 
@@ -61,8 +61,8 @@ input[type="range"].tac-slider:focus {
 
 input[type="range"].tac-slider::-webkit-slider-runnable-track {
   height: 4px;
-  background: #172233;
-  border: 1px solid #27374f;
+  background: #161f2c;
+  border: 1px solid #243244;
   border-radius: 2px;
 }
 
@@ -73,7 +73,7 @@ input[type="range"].tac-slider::-webkit-slider-thumb {
   height: 16px;
   margin-top: -7px;
   background: var(--slider-accent, #38bdf8);
-  border: 1px solid #070b12;
+  border: 1px solid #090d12;
   border-radius: 2px;
   transition: transform 0.1s ease, filter 0.12s ease;
 }
@@ -85,8 +85,8 @@ input[type="range"].tac-slider:hover::-webkit-slider-thumb {
 
 input[type="range"].tac-slider::-moz-range-track {
   height: 4px;
-  background: #172233;
-  border: 1px solid #27374f;
+  background: #161f2c;
+  border: 1px solid #243244;
   border-radius: 2px;
 }
 
@@ -94,7 +94,7 @@ input[type="range"].tac-slider::-moz-range-thumb {
   width: 12px;
   height: 16px;
   background: var(--slider-accent, #38bdf8);
-  border: 1px solid #070b12;
+  border: 1px solid #090d12;
   border-radius: 2px;
 }
 
@@ -105,16 +105,16 @@ input[type="range"].tac-slider::-moz-range-thumb {
 }
 
 .tac-scroll::-webkit-scrollbar-track {
-  background: #080d16;
+  background: #090d12;
 }
 
 .tac-scroll::-webkit-scrollbar-thumb {
-  background: #1e2c42;
+  background: #1d2838;
   border-radius: 2px;
 }
 
 .tac-scroll::-webkit-scrollbar-thumb:hover {
-  background: #2f4363;
+  background: #2b3b52;
 }
 
 @keyframes menuRadarSpin {
@@ -131,9 +131,214 @@ input[type="range"].tac-slider::-moz-range-thumb {
   will-change: transform;
 }
 
+@keyframes treeBulbTwinkle {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+}
+
+@keyframes holidaySnowFall {
+  0% {
+    transform: translateY(-12px) translateX(0px);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.8;
+  }
+  85% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateY(380px) translateX(18px);
+    opacity: 0;
+  }
+}
+
+.tree-bulb-a {
+  animation: treeBulbTwinkle 2.1s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.tree-bulb-b {
+  animation: treeBulbTwinkle 2.6s ease-in-out 0.9s infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.tree-bulb-c {
+  animation: treeBulbTwinkle 1.9s ease-in-out 1.4s infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.holiday-snow-dot {
+  animation: holidaySnowFall linear infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes ornamentPendulumA {
+  0%, 100% {
+    transform: rotate(-3.2deg);
+  }
+  32% {
+    transform: rotate(2.6deg);
+  }
+  65% {
+    transform: rotate(-1.9deg);
+  }
+  84% {
+    transform: rotate(3.1deg);
+  }
+}
+
+@keyframes ornamentPendulumB {
+  0%, 100% {
+    transform: rotate(2.9deg);
+  }
+  28% {
+    transform: rotate(-3.4deg);
+  }
+  58% {
+    transform: rotate(1.7deg);
+  }
+  82% {
+    transform: rotate(-2.5deg);
+  }
+}
+
+@keyframes ornamentPendulumC {
+  0%, 100% {
+    transform: rotate(-2.4deg) translateY(0px);
+  }
+  40% {
+    transform: rotate(3.6deg) translateY(1px);
+  }
+  72% {
+    transform: rotate(-3.1deg) translateY(0px);
+  }
+}
+
+@keyframes starRaysPulse {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(0.95) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06) rotate(4deg);
+  }
+}
+
+@keyframes secretPopupIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.9) translateY(14px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes secretDroneHover {
+  0%, 100% {
+    transform: translateY(0px) rotate(-1.5deg);
+  }
+  50% {
+    transform: translateY(-7px) rotate(1.5deg);
+  }
+}
+
+.ornament-sway-1 {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: ornamentPendulumA 4.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.ornament-sway-2 {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: ornamentPendulumB 5.3s ease-in-out -1.4s infinite;
+  will-change: transform;
+}
+
+.ornament-sway-3 {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: ornamentPendulumC 4.1s ease-in-out -0.8s infinite;
+  will-change: transform;
+}
+
+.ornament-sway-4 {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: ornamentPendulumB 6.1s ease-in-out -2.7s infinite;
+  will-change: transform;
+}
+
+.ornament-sway-5 {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: ornamentPendulumA 5.7s ease-in-out -3.2s infinite;
+  will-change: transform;
+}
+
+.ornament-sway-6 {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: ornamentPendulumC 6.5s ease-in-out -1.9s infinite;
+  will-change: transform;
+}
+
+.ornament-jiggle-boost {
+  transition: filter 0.2s ease, transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ornament-jiggle-boost:hover {
+  filter: brightness(1.16) drop-shadow(0 0 8px rgba(250, 204, 21, 0.45));
+}
+
+.tree-star-rays {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: starRaysPulse 3.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.secret-popup-card {
+  animation: secretPopupIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.secret-drone-float {
+  animation: secretDroneHover 3.4s ease-in-out infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .menu-radar-sweep {
+  .menu-radar-sweep,
+  .tree-bulb-a,
+  .tree-bulb-b,
+  .tree-bulb-c,
+  .holiday-snow-dot,
+  .ornament-sway-1,
+  .ornament-sway-2,
+  .ornament-sway-3,
+  .ornament-sway-4,
+  .ornament-sway-5,
+  .ornament-sway-6,
+  .tree-star-rays,
+  .secret-popup-card,
+  .secret-drone-float {
     animation: none;
   }
 }
+
+
 

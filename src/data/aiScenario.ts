@@ -14,6 +14,7 @@ import {
   type BuildingId,
   type MunitionId,
 } from './munitions';
+import { isGeran5Unlocked } from '../utils/holidayUnlock';
 import {
   computeBearingDeg,
   haversineDistanceKm,
@@ -21,6 +22,12 @@ import {
   isFlightPathAllowed,
   resolveAirspaceBypassRoute,
 } from '../utils/geoBoundaries';
+import {
+  buildThreateningPvoCircles,
+  computeAiEvadePvoRoute,
+  getAiSalvoFanOptions,
+  type PlannerPvoLike,
+} from '../utils/aiRoutePlanner';
 import { isFactionPlacementAllowed } from '../utils/frontline2026';
 
 export type AiWaveType = 'daily' | 'medium_massive' | 'massive';
@@ -69,6 +76,8 @@ export interface AiWaveStrikeOrder {
   targetPvoId?: string;
   delaySec: number;
   originName: string;
+  aiEvadePvo?: boolean;
+  preferEvadeSide?: -1 | 1;
 }
 
 export interface AiAirfieldSortieOrder {
@@ -83,6 +92,8 @@ export interface AiAirfieldSortieOrder {
   delaySec: number;
   isInterceptor?: boolean;
   patrolCenter?: { lat: number; lng: number };
+  aiEvadePvo?: boolean;
+  preferEvadeSide?: -1 | 1;
 }
 
 export const AI_STARTING_MONEY = 850;
@@ -90,6 +101,8 @@ export const AI_FIRST_WAVE_PREP_SEC = 10;
 export const AI_LAUNCHER_KILL_BOUNTY = 90;
 export const AI_PVO_KILL_BOUNTY = 110;
 export const AI_SHIP_COST = 820;
+export const AI_DECOY_PVO_COST = 45;
+export const AI_DECOY_POP_BOUNTY = 15;
 
 export const AI_RU_PVO_IDS: AirDefenseId[] = [
   'pantsir-s1',
@@ -246,6 +259,7 @@ export function createInitialEnemyAiBuildings() {
       hp: spec.maxHp,
       maxHp: spec.maxHp,
       isAi: true,
+      isRevealed: false,
     };
   });
 }
@@ -265,6 +279,7 @@ export function createInitialAiAirfields() {
       availableAircraftIds: preset.availableAircraftIds,
       salvoCount: Math.min(2, acSpec.missileCount),
       isAi: true,
+      isRevealed: false,
     };
   });
 }
@@ -333,7 +348,8 @@ export function generateAiWaveOrders(
   waveType: AiWaveType;
   spawnedKab: boolean;
 } {
-  if (buildings.length === 0) {
+  const combatPvo = pvoUnits.filter((p) => !p.isRadar);
+  if (buildings.length === 0 && combatPvo.length === 0) {
     return {
       launchers: [],
       orders: [],
@@ -348,7 +364,6 @@ export function generateAiWaveOrders(
   const orders: AiWaveStrikeOrder[] = [];
   const launchers: AiLauncherSpawn[] = [];
   const airfieldSorties: AiAirfieldSortieOrder[] = [];
-  const combatPvo = pvoUnits.filter((p) => !p.isRadar);
   let spawnedKab = false;
 
   const plan: Array<{
@@ -411,12 +426,11 @@ export function generateAiWaveOrders(
 
   plan.forEach((item, idx) => {
     const shouldTargetPvo =
-      waveNumber >= 2 &&
       combatPvo.length > 0 &&
-      Math.random() < (idx === plan.length - 1 ? 0.32 : 0.18);
+      (buildings.length === 0 || (waveNumber >= 2 && Math.random() < (idx === plan.length - 1 ? 0.32 : 0.18)));
 
-    let targetLat = buildings[0].lat;
-    let targetLng = buildings[0].lng;
+    let targetLat = 0;
+    let targetLng = 0;
     let targetBuildingId: string | undefined;
     let targetPvoId: string | undefined;
 
@@ -425,11 +439,13 @@ export function generateAiWaveOrders(
       targetLat = chosenPvo.lat;
       targetLng = chosenPvo.lng;
       targetPvoId = chosenPvo.id;
-    } else {
+    } else if (buildings.length > 0) {
       const chosenBldg = buildings[Math.floor(Math.random() * buildings.length)];
       targetLat = chosenBldg.lat;
       targetLng = chosenBldg.lng;
       targetBuildingId = chosenBldg.id;
+    } else {
+      return;
     }
 
     const isDrone = item.munitionId === 'shahed-136' || item.munitionId === 'shahed-238';
@@ -851,8 +867,17 @@ export function pickAiAirfieldCandidate(
 
 export function pickAiImmediateStrike(
   aiMoney: number,
-  playerBuildings: Array<{ id: string; lat: number; lng: number }>,
-  playerPvo: Array<{ id: string; lat: number; lng: number; isRadar?: boolean }>,
+  playerBuildings: Array<{ id: string; lat: number; lng: number; isRevealedToAi?: boolean }>,
+  playerPvo: Array<{
+    id: string;
+    airDefenseId: AirDefenseId;
+    lat: number;
+    lng: number;
+    hp: number;
+    ammo: number;
+    isRadar?: boolean;
+    isRevealedToAi?: boolean;
+  }>,
   existingAiBuildingsCount: number,
   waveCounter: number,
   aiAirfields: Array<{ id: string; presetId?: string; lat: number; lng: number }> = [],
@@ -862,12 +887,25 @@ export function pickAiImmediateStrike(
   orders: AiWaveStrikeOrder[];
   sortie?: AiAirfieldSortieOrder;
 } | null {
-  if (playerBuildings.length === 0 && playerPvo.length === 0) return null;
+  const knownBuildings = playerBuildings.filter((b) => b.isRevealedToAi);
+  const knownPvo = playerPvo.filter((p) => !p.isRadar && p.isRevealedToAi);
+  if (knownBuildings.length === 0 && knownPvo.length === 0) return null;
+
+  const plannerPvos: PlannerPvoLike[] = playerPvo.map((p) => ({
+    id: p.id,
+    airDefenseId: p.airDefenseId,
+    lat: p.lat,
+    lng: p.lng,
+    hp: p.hp,
+    ammo: p.ammo,
+    isAi: false,
+    isRevealedToAi: Boolean(p.isRevealedToAi),
+  }));
 
   // Air-launched S-8000 Banderol from Orion UAV or Mi-28NM when AI owns an airfield
   if (
     aiAirfields.length > 0 &&
-    playerBuildings.length > 0 &&
+    knownBuildings.length > 0 &&
     aiMoney >= RUSSIAN_AIRCRAFT_BY_ID.orion.sortieCost &&
     Math.random() < 0.28
   ) {
@@ -877,19 +915,29 @@ export function pickAiImmediateStrike(
         : 'orion';
     const acSpec = RUSSIAN_AIRCRAFT_BY_ID[carrierId];
     const af = aiAirfields[Math.floor(Math.random() * aiAirfields.length)];
-    const b = playerBuildings[Math.floor(Math.random() * playerBuildings.length)];
+    const b = knownBuildings[Math.floor(Math.random() * knownBuildings.length)];
     const standoffLat = Math.max(46.2, Math.min(52.2, af.lat * 0.45 + b.lat * 0.55));
     const standoffLng = Math.max(34.4, Math.min(37.6, af.lng * 0.4 + b.lng * 0.6));
     const launchPoint = isFactionPlacementAllowed('RU', standoffLat, standoffLng).allowed
       ? { lat: standoffLat, lng: standoffLng }
       : { lat: af.lat, lng: af.lng };
-    const mRoute = buildDynamicAiRedirectWaypoints(
-      launchPoint.lat,
-      launchPoint.lng,
-      b.lat,
-      b.lng,
-      true,
+    const bCircles = buildThreateningPvoCircles(
+      { id: af.id, lat: launchPoint.lat, lng: launchPoint.lng, munitionId: 'banderol', isAi: true },
+      plannerPvos,
+      'ai',
     );
+    const bFan = getAiSalvoFanOptions(waveCounter % 3, 2, waveCounter * 0.61);
+    const bPlan = computeAiEvadePvoRoute(
+      launchPoint,
+      [{ lat: b.lat, lng: b.lng }],
+      bCircles,
+      MUNITION_BY_ID.banderol.maxRangeKm,
+      bFan,
+    );
+    const mRoute =
+      bPlan.waypoints.length > 0
+        ? [launchPoint, ...bPlan.waypoints]
+        : buildDynamicAiRedirectWaypoints(launchPoint.lat, launchPoint.lng, b.lat, b.lng, false);
     if (mRoute) {
       return {
         cost: acSpec.sortieCost,
@@ -903,6 +951,8 @@ export function pickAiImmediateStrike(
           missileWaypoints: mRoute,
           targetBuildingId: b.id,
           delaySec: 0.4,
+          aiEvadePvo: true,
+          preferEvadeSide: bFan?.preferSide,
         },
       };
     }
@@ -918,6 +968,13 @@ export function pickAiImmediateStrike(
   } else if (aiMoney >= (MUNITION_BY_ID.iskander.cost ?? 780) && existingAiBuildingsCount >= 2 && Math.random() < 0.28) {
     chosenMunition = 'iskander';
     burstCount = 1;
+  } else if (
+    isGeran5Unlocked() &&
+    aiMoney >= (MUNITION_BY_ID['geran-5'].cost ?? 300) &&
+    Math.random() < 0.3
+  ) {
+    chosenMunition = 'geran-5';
+    burstCount = 1 + (aiMoney >= 520 && Math.random() < 0.35 ? 1 : 0);
   } else if (aiMoney >= (MUNITION_BY_ID['shahed-238'].cost ?? 240) && Math.random() < 0.48) {
     chosenMunition = 'shahed-238';
     burstCount = 1 + (aiMoney >= 420 && Math.random() < 0.45 ? 1 : 0);
@@ -951,31 +1008,51 @@ export function pickAiImmediateStrike(
     startLng = coords.lng;
   }
 
-  const combatPvo = playerPvo.filter((p) => !p.isRadar);
   const launcherId = `ai_buy_${waveCounter}_${Math.random().toString(36).slice(2, 6)}`;
+  const strikeCircles = buildThreateningPvoCircles(
+    { id: launcherId, lat: startLat, lng: startLng, munitionId: chosenMunition, isAi: true },
+    plannerPvos,
+    'ai',
+  );
   const orders: AiWaveStrikeOrder[] = [];
+  const isBallistic = chosenMunition === 'iskander';
+  const isDrone = chosenMunition === 'shahed-136' || chosenMunition === 'shahed-238' || chosenMunition === 'geran-5';
+  const fanSlots = isBallistic ? 1 : Math.max(burstCount, isDrone ? 2 : burstCount);
 
   for (let i = 0; i < burstCount; i++) {
-    const hitPvo = combatPvo.length > 0 && (playerBuildings.length === 0 || Math.random() < 0.25);
-    let targetLat = 50.45;
-    let targetLng = 30.52;
+    const hitPvo = knownPvo.length > 0 && (knownBuildings.length === 0 || Math.random() < 0.25);
+    let targetLat: number | null = null;
+    let targetLng: number | null = null;
     let targetBuildingId: string | undefined;
     let targetPvoId: string | undefined;
 
     if (hitPvo) {
-      const p = combatPvo[Math.floor(Math.random() * combatPvo.length)];
+      const p = knownPvo[Math.floor(Math.random() * knownPvo.length)];
       targetLat = p.lat;
       targetLng = p.lng;
       targetPvoId = p.id;
-    } else if (playerBuildings.length > 0) {
-      const b = playerBuildings[Math.floor(Math.random() * playerBuildings.length)];
+    } else if (knownBuildings.length > 0) {
+      const b = knownBuildings[Math.floor(Math.random() * knownBuildings.length)];
       targetLat = b.lat;
       targetLng = b.lng;
       targetBuildingId = b.id;
     }
+    if (targetLat === null || targetLng === null) continue;
 
-    const isDrone = chosenMunition === 'shahed-136' || chosenMunition === 'shahed-238';
-    const route = buildDynamicAiRedirectWaypoints(startLat, startLng, targetLat, targetLng, isDrone && Math.random() < 0.6);
+    const fanOpts = isBallistic
+      ? undefined
+      : getAiSalvoFanOptions((waveCounter + i) % Math.max(2, fanSlots), fanSlots, waveCounter * 0.83 + i);
+    const planRes = computeAiEvadePvoRoute(
+      { lat: startLat, lng: startLng },
+      [{ lat: targetLat, lng: targetLng }],
+      strikeCircles,
+      spec.maxRangeKm,
+      fanOpts,
+    );
+    const route =
+      planRes.waypoints.length > 0
+        ? [{ lat: startLat, lng: startLng }, ...planRes.waypoints]
+        : buildDynamicAiRedirectWaypoints(startLat, startLng, targetLat, targetLng, false);
     if (!route) continue;
 
     const altCfg = isDrone ? randomShahedAltitude() : { altitudeMode: 'normal' as AltitudeMode };
@@ -991,6 +1068,8 @@ export function pickAiImmediateStrike(
       targetPvoId,
       delaySec: 0.8 + i * 1.1,
       originName,
+      aiEvadePvo: !isBallistic,
+      preferEvadeSide: fanOpts?.preferSide,
     });
   }
 
@@ -1009,6 +1088,78 @@ export function pickAiImmediateStrike(
       isNavalShip,
     },
     orders,
+  };
+}
+
+const AI_RECON_SWEEP_HUBS: Array<{ lat: number; lng: number }> = [
+  { lat: 50.45, lng: 30.52 }, // Kyiv
+  { lat: 49.99, lng: 36.23 }, // Kharkiv
+  { lat: 48.46, lng: 35.04 }, // Dnipro
+  { lat: 47.84, lng: 35.14 }, // Zaporizhzhia
+  { lat: 49.59, lng: 34.55 }, // Poltava
+  { lat: 49.44, lng: 32.06 }, // Cherkasy
+  { lat: 51.49, lng: 31.29 }, // Chernihiv
+  { lat: 50.91, lng: 34.80 }, // Sumy
+  { lat: 46.97, lng: 31.99 }, // Mykolaiv
+  { lat: 46.48, lng: 30.72 }, // Odesa
+  { lat: 48.51, lng: 32.26 }, // Kropyvnytskyi
+  { lat: 49.23, lng: 28.47 }, // Vinnytsia
+];
+
+export function pickAiReconSortie(
+  aiMoney: number,
+  playerAssets: Array<{ lat: number; lng: number; isRevealedToAi?: boolean }>,
+  waveCounter: number,
+): { cost: number; launcher: AiLauncherSpawn; orders: AiWaveStrikeOrder[] } | null {
+  const cost = MUNITION_BY_ID['orlan-recon'].cost ?? 110;
+  if (aiMoney < cost) return null;
+
+  const origin = AI_LAUNCH_ORIGINS[Math.floor(Math.random() * AI_LAUNCH_ORIGINS.length)];
+  const coords = jitterLauncherCoords(origin);
+
+  const unrevealed = playerAssets.filter((a) => !a.isRevealedToAi);
+  const sectorAnchors = unrevealed.length > 0 ? unrevealed : AI_RECON_SWEEP_HUBS;
+  const anchorA = sectorAnchors[Math.floor(Math.random() * sectorAnchors.length)];
+  const wp1 = {
+    lat: Math.max(45.5, Math.min(51.9, anchorA.lat + (Math.random() - 0.5) * 1.1)),
+    lng: Math.max(23.5, Math.min(39.0, anchorA.lng + (Math.random() - 0.5) * 1.5)),
+  };
+  const hubB = AI_RECON_SWEEP_HUBS[Math.floor(Math.random() * AI_RECON_SWEEP_HUBS.length)];
+  const wp2 = {
+    lat: Math.max(45.5, Math.min(51.9, (wp1.lat * 0.45 + hubB.lat * 0.55) + (Math.random() - 0.5) * 0.9)),
+    lng: Math.max(23.5, Math.min(39.0, (wp1.lng * 0.45 + hubB.lng * 0.55) + (Math.random() - 0.5) * 1.2)),
+  };
+
+  const leg1 = buildDynamicAiRedirectWaypoints(coords.lat, coords.lng, wp1.lat, wp1.lng, true);
+  if (!leg1 || leg1.length < 2) return null;
+  const leg2 = buildDynamicAiRedirectWaypoints(wp1.lat, wp1.lng, wp2.lat, wp2.lng, false);
+  const waypoints =
+    leg2 && leg2.length >= 2 ? [...leg1, ...leg2.slice(1)] : leg1;
+
+  const launcherId = `ai_recon_${waveCounter}_${Math.random().toString(36).slice(2, 6)}`;
+  const altMode: AltitudeMode = Math.random() < 0.65 ? 'low' : 'normal';
+  return {
+    cost,
+    launcher: {
+      id: launcherId,
+      munitionId: 'orlan-recon',
+      lat: coords.lat,
+      lng: coords.lng,
+      ammo: 1,
+      headingDeg: computeBearingDeg(coords.lat, coords.lng, wp1.lat, wp1.lng),
+      originName: origin.name,
+    },
+    orders: [
+      {
+        launcherId,
+        munitionId: 'orlan-recon',
+        lowAltitude: altMode !== 'normal',
+        altitudeMode: altMode,
+        waypoints,
+        delaySec: 0.4,
+        originName: origin.name,
+      },
+    ],
   };
 }
 
@@ -1083,3 +1234,57 @@ export function planAiInterceptorSortie(
     },
   };
 }
+
+const DECOY_DISGUISE_PVO_IDS: AirDefenseId[] = ['s400', 's300vm', 'buk-m3', 'pantsir-s1'];
+
+export function pickAiDecoyPvoCandidate(
+  aiBuildings: Array<{ lat: number; lng: number; hp: number }>,
+  aiAirfields: Array<{ lat: number; lng: number }>,
+  existingPvos: Array<{ lat: number; lng: number; hp: number }>,
+  aiMoney: number,
+): { airDefenseId: AirDefenseId; lat: number; lng: number; cost: number } | null {
+  if (aiMoney < AI_DECOY_PVO_COST) return null;
+  const activeDecoyAndReal = existingPvos.filter((p) => p.hp > 0);
+  if (activeDecoyAndReal.length >= 16) return null;
+
+  const anchors: Array<{ lat: number; lng: number }> = [
+    ...aiBuildings.filter((b) => b.hp > 0).map((b) => ({ lat: b.lat, lng: b.lng })),
+    ...aiAirfields.map((a) => ({ lat: a.lat, lng: a.lng })),
+    ...AI_LAUNCH_ORIGINS.map((o) => ({ lat: o.lat, lng: o.lng })),
+  ];
+  if (anchors.length === 0) return null;
+
+  for (let attempt = 0; attempt < 18; attempt++) {
+    const anchor = anchors[Math.floor(Math.random() * anchors.length)];
+    const lat = anchor.lat + (Math.random() - 0.5) * 0.95;
+    const lng = anchor.lng + (Math.random() - 0.5) * 1.15;
+    if (!isFactionPlacementAllowed('RU', lat, lng).allowed) continue;
+    const tooClose = activeDecoyAndReal.some(
+      (p) => haversineDistanceKm(p.lat, p.lng, lat, lng) < 28,
+    );
+    if (tooClose) continue;
+    const airDefenseId =
+      DECOY_DISGUISE_PVO_IDS[Math.floor(Math.random() * DECOY_DISGUISE_PVO_IDS.length)];
+    return {
+      airDefenseId,
+      lat,
+      lng,
+      cost: AI_DECOY_PVO_COST,
+    };
+  }
+  return null;
+}
+
+export function pickRelocatedCoordsRu(lat: number, lng: number): { lat: number; lng: number } | null {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const angle = Math.random() * Math.PI * 2;
+    const degDist = 0.14 + Math.random() * 0.16;
+    const nLat = lat + Math.cos(angle) * degDist;
+    const nLng = lng + Math.sin(angle) * (degDist * 1.35);
+    if (isFactionPlacementAllowed('RU', nLat, nLng).allowed) {
+      return { lat: nLat, lng: nLng };
+    }
+  }
+  return null;
+}
+

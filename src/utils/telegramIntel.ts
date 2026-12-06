@@ -1330,6 +1330,10 @@ function formatThreatLabelWithCount(
 ): string {
   const mSpec = munitionId ? MUNITION_BY_ID[munitionId] : null;
   if (count <= 1) {
+    if (munitionId === 'geran-5') {
+      const prefix = forceOnePrefix ? '1х ' : '';
+      return `${prefix}реактивный «Герань-5»`;
+    }
     if (isShahed) {
       const prefix = forceOnePrefix ? '1х ' : '';
       return munitionId === 'shahed-238'
@@ -1339,6 +1343,10 @@ function formatThreatLabelWithCount(
     return forceOnePrefix
       ? `1х ${mSpec?.shortName ?? mSpec?.name ?? 'Цель'}`
       : (mSpec?.name ?? 'Воздушная цель');
+  }
+  if (munitionId === 'geran-5') {
+    const word = count <= 4 ? 'реактивных «Герань-5»' : 'реактивных «Герань-5»';
+    return `${count}х ${word}`;
   }
   if (isShahed) {
     const word = count <= 4 ? '«Шахеда»' : '«Шахедов»';

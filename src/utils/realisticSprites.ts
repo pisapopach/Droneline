@@ -1455,7 +1455,50 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
       ctx.roundRect(-24.2, -7.8, 1.8, 15.6, 0.9);
       ctx.fill();
     }
-  } else if (id === 'lyutyi') {
+  } else if (id === 'geran-5') {
+    // Geran-5 top-down fallback matching NV infographic: carbon-black cylindrical body, long straight black wings, twin-fin H-tail, silver-white dorsal pod
+    ctx.strokeStyle = 'rgba(12, 16, 22, 0.88)';
+    ctx.lineWidth = 0.65;
+    const wg = ctx.createLinearGradient(0, -24, 0, 24);
+    wg.addColorStop(0, '#30363E');
+    wg.addColorStop(0.5, '#1E2329');
+    wg.addColorStop(1, '#121519');
+    ctx.fillStyle = wg;
+    // Long straight mid-wings
+    ctx.beginPath();
+    ctx.moveTo(4.2, -2.2);
+    ctx.lineTo(2.4, -23.5);
+    ctx.lineTo(-1.2, -23.5);
+    ctx.lineTo(-1.8, -2.2);
+    ctx.lineTo(-1.8, 2.2);
+    ctx.lineTo(-1.2, 23.5);
+    ctx.lineTo(2.4, 23.5);
+    ctx.lineTo(4.2, 2.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Horizontal tailplane + twin endplate fins
+    ctx.fillRect(-21.5, -7.5, 4.4, 15);
+    ctx.strokeRect(-21.5, -7.5, 4.4, 15);
+    ctx.fillStyle = '#12151A';
+    ctx.fillRect(-22.2, -8.5, 5.4, 1.6);
+    ctx.fillRect(-22.2, 6.9, 5.4, 1.6);
+
+    // Cylindrical black fuselage + pointed nose
+    paintCylindricalMissile(ctx, -21, 25, 2.9, 10, {
+      top: '#474F59',
+      mid: '#232830',
+      dark: '#101318',
+      nose: '#171B20',
+    });
+
+    // Silver-white rear dorsal pod & jet tailpipe
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(-20, -1.6, 6.8, 3.2);
+    ctx.fillStyle = '#94A3B8';
+    ctx.fillRect(-24.2, -1.7, 3.2, 3.4);
+  } else if (id === 'lyutyi' || id === 'recon-drone' || id === 'orlan-recon') {
     // Ukrainian An-196 Lyutyi twin-boom pusher UAV
     const bg = ctx.createLinearGradient(0, -18, 0, 18);
     bg.addColorStop(0, '#DCE3EA');
@@ -2563,7 +2606,10 @@ export function drawRealisticLauncherChassis(
   if (
     id === 'shahed-136' ||
     id === 'shahed-238' ||
+    id === 'geran-5' ||
     id === 'lyutyi' ||
+    id === 'recon-drone' ||
+    id === 'orlan-recon' ||
     id === 'bober' ||
     id === 'palyanytsya' ||
     id === 'peklo'

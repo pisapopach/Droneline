@@ -1,5 +1,6 @@
 import type { Feature, FeatureCollection, LineString, MultiPolygon, Polygon, Position } from 'geojson';
 import rawDeepStateData from '../data/deepstateFrontline.json';
+import rawUnifiedOccupiedData from '../data/unifiedOccupied.json';
 import rawOblastsData from '../data/ukraineOblasts.json';
 import { getTerritoryAt, uaRu10mBorderCoords } from './geoBoundaries';
 
@@ -32,6 +33,11 @@ const rawOblasts = rawOblastsData as unknown as RawOblastCollection;
 export const FRONTLINE_DATE_LABEL = rawDeepState.datetime
   ? `DeepState · ${rawDeepState.datetime}`
   : 'DeepStateMap · 19.11.2026';
+
+export const unifiedOccupiedGeoJson = rawUnifiedOccupiedData as unknown as FeatureCollection<
+  Polygon | MultiPolygon,
+  DeepStateZoneProperties
+>;
 
 /**
  * Only occupied territories (2022+ occupied and 2014 occupied Crimea/ORDLO),

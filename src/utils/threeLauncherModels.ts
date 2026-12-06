@@ -457,10 +457,10 @@ export function buildLauncher3DAssembly(id: MunitionId, ammo: number): THREE.Gro
   }
 
   // ============================================================================
-  // 4. RUSSIAN SHAHED-136 (KamAZ 6x6 Multi-Rail Catapult) & SHAHED-238 (Armored 6x6 TPK)
+  // 4. RUSSIAN SHAHED-136 / SHAHED-238 / GERAN-5 (KamAZ 6x6 Multi-Rail Catapult / TPK)
   // ============================================================================
-  if (id === 'shahed-136' || id === 'shahed-238') {
-    const isJet = id === 'shahed-238';
+  if (id === 'shahed-136' || id === 'shahed-238' || id === 'geran-5') {
+    const isJet = id === 'shahed-238' || id === 'geran-5';
     addContactShadow(root, M.shadowMat, 4.9, 2.45);
     for (const wx of [-1.46, -0.58, 1.24]) {
       addWheel(root, wx, 0.39, -0.9, 0.39, 0.3, M.tireMat, M.ruArmorMat, M.steelMat, M.shadowMat);
@@ -501,7 +501,7 @@ export function buildLauncher3DAssembly(id: MunitionId, ammo: number): THREE.Gro
     addBox(rack, 0.14, 0.52, 1.56, M.blastPlateMat, -1.08, 0.22, 0); // Rear blast deflector
 
     if (isJet) {
-      // Shahed-238: 4-slot angular TPK launch rack + 0..4 black jet Shaheds
+      // Shahed-238 / Geran-5: 4-slot angular launch rack + 0..4 black jet UAVs
       const count = Math.min(4, Math.max(0, ammo));
       for (const rz of [-0.62, -0.21, 0.21, 0.62]) {
         addBox(rack, 2.1, 0.08, 0.16, M.steelMat, 0.05, 0.12, rz);
@@ -514,8 +514,8 @@ export function buildLauncher3DAssembly(id: MunitionId, ammo: number): THREE.Gro
       ];
       for (let i = 0; i < count; i++) {
         const [sx, sy, sz] = slots[i];
-        const d = buildMunition3DGroup('shahed-238');
-        d.scale.setScalar(0.36);
+        const d = buildMunition3DGroup(id === 'geran-5' ? 'geran-5' : 'shahed-238');
+        d.scale.setScalar(id === 'geran-5' ? 0.33 : 0.36);
         d.position.set(sx, sy, sz);
         rack.add(d);
       }
@@ -547,8 +547,8 @@ export function buildLauncher3DAssembly(id: MunitionId, ammo: number): THREE.Gro
   // ============================================================================
   // 5. UKRAINIAN BOBER & LYUTYI (4x4 Armored Tactical Pickup + Towed Catapult Rail)
   // ============================================================================
-  if (id === 'lyutyi' || id === 'bober') {
-    const isLyutyi = id === 'lyutyi';
+  if (id === 'lyutyi' || id === 'bober' || id === 'recon-drone') {
+    const isLyutyi = id === 'lyutyi' || id === 'recon-drone';
     addContactShadow(root, M.shadowMat, 5.4, 2.2);
 
     // Front 4x4 Tactical Armored Pickup

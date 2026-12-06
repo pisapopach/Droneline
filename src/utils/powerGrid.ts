@@ -169,8 +169,8 @@ export function computePowerGridState(buildings: PlacedBuilding[]): PowerGridSta
         continue;
       }
       if (!hasPowerInfra) {
-        buildingPowerById[b.id] = 0.65;
-        buildingStatusById[b.id] = 'reserve';
+        buildingPowerById[b.id] = 1;
+        buildingStatusById[b.id] = 'powered';
         continue;
       }
 

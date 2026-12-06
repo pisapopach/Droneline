@@ -1,6 +1,7 @@
 export type MunitionId =
   | 'shahed-136'
   | 'shahed-238'
+  | 'geran-5'
   | 'banderol'
   | 'kalibr'
   | 'iskander'
@@ -23,7 +24,9 @@ export type MunitionId =
   | 'aim9'
   | 'meteor'
   | 'r77'
-  | 'heli-ammo';
+  | 'heli-ammo'
+  | 'recon-drone'
+  | 'orlan-recon';
 
 export type AirDefenseId =
   | 'patriot'
@@ -87,6 +90,9 @@ export interface MunitionSpec {
   maxRangeKm?: number;
   kabMaxRangeKm?: number;
   cost?: number;
+  isRecon?: boolean;
+  reconRadiusKm?: number;
+  aiOnly?: boolean;
   accentColor: string;
   exhaustColor: string;
   summary: string;
@@ -172,6 +178,25 @@ export const MUNITIONS: MunitionSpec[] = [
     accentColor: '#FB923C',
     exhaustColor: '#38BDF8',
     summary: 'Чёрный стелс-корпус, реактивный ТРД, маловысотный прорыв',
+  },
+  {
+    id: 'geran-5',
+    name: 'Герань-5',
+    shortName: 'Герань-5',
+    category: 'Реактивный БПЛА',
+    launcherName: 'Пусковая платформа «Герань-5»',
+    profile: 'jet-drone',
+    faction: 'RU',
+    canFlyLow: true,
+    realSpeedKmh: 600,
+    simSpeedKmPerSec: 22,
+    maxAmmo: 4,
+    damage: 50,
+    blastRadiusKm: 13,
+    cost: 300,
+    accentColor: '#F43F5E',
+    exhaustColor: '#38BDF8',
+    summary: 'Нормальная схема (крыло 5.5 м, ТРД Telefly, БЧ 90 кг, скорость 600 км/ч)',
   },
   {
     id: 'banderol',
@@ -364,6 +389,51 @@ export const MUNITIONS: MunitionSpec[] = [
     accentColor: '#60A5FA',
     exhaustColor: '#FACC15',
     summary: 'Украинский ударный БПЛА схемы «утка», ставится только в Украине',
+  },
+  {
+    id: 'recon-drone',
+    name: 'Разведчик (БПЛА «Лелека-100»)',
+    shortName: 'Разведчик',
+    category: 'Разведывательный БПЛА',
+    launcherName: 'Пусковая катапульта «Разведчик»',
+    profile: 'prop-drone',
+    faction: 'UA',
+    allowedTerritory: 'UA',
+    canFlyLow: true,
+    isRecon: true,
+    reconRadiusKm: 65,
+    realSpeedKmh: 260,
+    simSpeedKmPerSec: 13.5,
+    maxAmmo: 6,
+    damage: 0,
+    blastRadiusKm: 0,
+    cost: 120,
+    accentColor: '#22D3EE',
+    exhaustColor: '#67E8F9',
+    summary: 'Лёгкий и быстрый БПЛА разведки без вооружения — раскрывает скрытые вражеские ПВО, радары, базы и ПУ в радиусе 65 км',
+  },
+  {
+    id: 'orlan-recon',
+    name: 'Орлан-10 (Разведчик)',
+    shortName: 'Орлан-10',
+    category: 'Разведывательный БПЛА',
+    launcherName: 'Катапульта «Орлан-10»',
+    profile: 'prop-drone',
+    faction: 'RU',
+    allowedTerritory: 'RU',
+    aiOnly: true,
+    canFlyLow: true,
+    isRecon: true,
+    reconRadiusKm: 65,
+    realSpeedKmh: 150,
+    simSpeedKmPerSec: 12,
+    maxAmmo: 4,
+    damage: 0,
+    blastRadiusKm: 0,
+    cost: 110,
+    accentColor: '#FB923C',
+    exhaustColor: '#FDBA74',
+    summary: 'Разведывательный БПЛА РФ без боевой части — вскрывает объекты игрока в радиусе 65 км',
   },
   {
     id: 'palyanytsya',

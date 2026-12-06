@@ -467,6 +467,8 @@ export function drawLauncher(
         spec.id === 'neptune' ||
         spec.id === 'flamingo' ||
         spec.id === 'lyutyi' ||
+        spec.id === 'recon-drone' ||
+        spec.id === 'orlan-recon' ||
         spec.id === 'bober';
       const drawSize = isLongLauncher ? 88 : 78;
       const residual = aimAngleRad - sprite3d.binRad;
@@ -625,8 +627,8 @@ export function drawFlyingMunition(
   ctx.rotate(headingRad);
   ctx.scale(scale, scale);
 
-  if (spec.id === 'shahed-136' || spec.id === 'lyutyi' || spec.id === 'bober') {
-    const propX = spec.id === 'lyutyi' ? -4.5 : spec.id === 'bober' ? -13.0 : -18.0;
+  if (spec.id === 'shahed-136' || spec.id === 'lyutyi' || spec.id === 'bober' || spec.id === 'recon-drone' || spec.id === 'orlan-recon') {
+    const propX = spec.id === 'lyutyi' || spec.id === 'recon-drone' || spec.id === 'orlan-recon' ? -4.5 : spec.id === 'bober' ? -13.0 : -18.0;
     const propSpan = spec.id === 'lyutyi' ? 4.1 : 4.2;
     const bladePhase = Math.sin(timeSec * 62);
     // Subtle translucent spinning prop disc
@@ -667,7 +669,7 @@ export function drawFlyingMunition(
     const tailX =
       spec.id === 'neptune'
         ? -20.0
-        : spec.id === 'shahed-238'
+        : spec.id === 'shahed-238' || spec.id === 'geran-5'
           ? -19.2
           : spec.id === 'peklo'
             ? -12.0
@@ -816,7 +818,50 @@ function drawMunitionSilhouettePath(
     return;
   }
 
-  if (id === 'lyutyi') {
+  if (id === 'geran-5') {
+    // Geran-5 normal-layout straight-wing silhouette
+    ctx.beginPath();
+    ctx.moveTo(16.5, 0);
+    ctx.quadraticCurveTo(12, -1.9, 5, -1.9);
+    ctx.lineTo(2.8, -1.9);
+    ctx.lineTo(1.6, -14.8);
+    ctx.lineTo(-0.8, -14.8);
+    ctx.lineTo(-1.2, -1.9);
+    ctx.lineTo(-11.8, -1.9);
+    ctx.lineTo(-12.6, -4.8);
+    ctx.lineTo(-14.6, -4.8);
+    ctx.lineTo(-14.6, 4.8);
+    ctx.lineTo(-12.6, 4.8);
+    ctx.lineTo(-11.8, 1.9);
+    ctx.lineTo(-1.2, 1.9);
+    ctx.lineTo(-0.8, 14.8);
+    ctx.lineTo(1.6, 14.8);
+    ctx.lineTo(2.8, 1.9);
+    ctx.lineTo(5, 1.9);
+    ctx.quadraticCurveTo(12, 1.9, 16.5, 0);
+    ctx.closePath();
+
+    if (shadowOnly) {
+      ctx.fill();
+      return;
+    }
+
+    ctx.fillStyle = '#1B2026';
+    ctx.strokeStyle = 'rgba(10, 14, 20, 0.85)';
+    ctx.lineWidth = 0.65;
+    ctx.fill();
+    ctx.stroke();
+
+    // Silver-white dorsal pod & twin tail endplates
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(-12.5, -1.0, 4.0, 2.0);
+    ctx.fillStyle = '#0F1318';
+    ctx.fillRect(-14.8, -5.2, 3.0, 1.0);
+    ctx.fillRect(-14.8, 4.2, 3.0, 1.0);
+    return;
+  }
+
+  if (id === 'lyutyi' || id === 'recon-drone' || id === 'orlan-recon') {
     if (shadowOnly) {
       ctx.fillRect(-14, -1.6, 28, 3.2);
       ctx.fillRect(-3, -15.5, 4.6, 31);
@@ -5097,6 +5142,7 @@ export function drawSatelliteCityLights(
   blackoutOblasts: Set<string>,
   cities: NightCityLightNode[],
   timeSec: number,
+  isZoomingFast = false,
 ) {
   if (nightLightAlpha <= 0.015 || cities.length === 0) return;
   // At regional zoom (<= 8.0), real NASA Black Marble handles major cities while subtle pinpoints accent smaller towns;
@@ -5158,6 +5204,8 @@ export function drawSatelliteCityLights(
     const centerDotR = Math.min(3.4, Math.max(1.4, lampBasePx * (city.tier === 3 ? 1.15 : 0.9)));
     ctx.globalAlpha = Math.min(0.78, alpha * 0.62 * zoomClarityBoost);
     ctx.drawImage(hotStamp, x - centerDotR, y - centerDotR, centerDotR * 2, centerDotR * 2);
+
+    if (isZoomingFast) continue;
 
     // 2. Organic clustered street-lamp micro-points when zooming in (matches NASA Black Marble look)
     const closeFactor = Math.max(0, Math.min(1, (urbanPx - 10) / 160));

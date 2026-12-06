@@ -108,39 +108,42 @@ export interface UiText {
   nicknameLabel: string;
   nicknamePlaceholder: string;
   randomNickBtn: string;
-  saveNickBtn: string;
   yourPlaytimeLabel: string;
   playerCol: string;
   playtimeCol: string;
   youBadge: string;
   leadersEmpty: string;
   leadersHint: string;
-  googleSignInBtn: string;
-  googleSigningInBtn: string;
-  googleSignOutBtn: string;
-  googleAccountLinkedLabel: string;
-  googleAccountPrompt: string;
-  googleAccountRestoredNote: string;
-  nickSavedBadge: string;
-  deleteNickBtn: string;
-  nickDeletedBadge: string;
-  authPopupCancelled: string;
-  authPopupBlocked: string;
-  authUnauthorizedDomain: string;
-  authUnauthorizedSteps: string;
-  authCopyDomainBtn: string;
-  authDomainCopiedBadge: string;
-  authOpenFirebaseSettingsBtn: string;
-  authRefreshAfterDomainBtn: string;
-  authErrorGeneric: string;
-  emailLinkLabel: string;
-  emailLinkPlaceholder: string;
-  emailLinkBtn: string;
-  emailUnlinkBtn: string;
-  emailRestoredBadge: string;
-  emailLinkedNote: string;
-  emailInvalidMsg: string;
-  nickVisibleToAllNote: string;
+  authTabRegister: string;
+  authTabLogin: string;
+  passwordLabel: string;
+  passwordPlaceholder: string;
+  passwordHint: string;
+  registerBtn: string;
+  loginBtn: string;
+  logoutBtn: string;
+  switchOrCreateNickBtn: string;
+  cancelCreateAnotherBtn: string;
+  keepOldAccountNote: (nick: string, time: string) => string;
+  passwordProtectedBadge: string;
+  activeAccountNote: string;
+  deleteAccountBtn: string;
+  deleteConfirmPrompt: (nick: string) => string;
+  deleteConfirmYes: string;
+  deleteConfirmCancel: string;
+  accountCreatedBadge: string;
+  accountLoggedInBadge: string;
+  accountDeletedBadge: string;
+  errInvalidNick: string;
+  errInvalidPassword: string;
+  errNicknameTaken: (nick: string) => string;
+  errAccountNotFound: (nick: string) => string;
+  errWrongPassword: string;
+  errTooManyAttempts: string;
+  errAuthGeneric: string;
+  goToLoginAction: string;
+  goToRegisterAction: string;
+  clickRowHint: string;
   featurePvo: string;
   featureAir: string;
   featureManual: string;
@@ -429,6 +432,47 @@ export interface UiText {
   afInFlightBadge: string;
   afUseInAttackBtn: string;
   afNoArrivedFerries: string;
+  aiEvadePvoBtn: string;
+  aiEvadePvoAutoOn: string;
+  aiEvadePvoTitle: string;
+  aiRouteClearMsg: string;
+  aiRouteDirectMsg: string;
+  multiLaunchersLabel: (n: number) => string;
+  mobileMultiSelectBtn: string;
+  mobileMultiSelectHint: string;
+  pcControlsLegend: string;
+  satScanBtn: string;
+  satScanHint: string;
+  satScanCostLabel: string;
+  reconDescBadge: string;
+  reconDoneMsg: string;
+  decoyPoppedMsg: string;
+  lastSeenPrefix: string;
+  firingFlashTag: string;
+  metersShort: string;
+  altHighLabel: string;
+  altLowLabel: string;
+  altUltraLowLabel: string;
+  etaShortLabel: string;
+  joystickBtn: string;
+  exitTrackBtn: string;
+  holidayTreeMenuTitle: string;
+  holidayTreeMenuSub: string;
+  holidayTreeModalTitle: string;
+  holidayTreeModalSub: string;
+  holidayGiftLockedHint: string;
+  holidayLockedBadge: string;
+  holidayOpenGiftHint: string;
+  holidayGiftDecoyMsg: string;
+  holidayGiftWinTitle: string;
+  holidayGiftWinDesc: string;
+  holidayAlreadyUnlockedTitle: string;
+  holidayAlreadyUnlockedDesc: string;
+  holidayPlayWithGeran5Btn: string;
+  holidaySecretPopupTitle: string;
+  holidaySecretCoolBtn: string;
+  holidayGiftCrateTag: string;
+  holidayGiftBoxLabel: (n: number) => string;
 }
 
 const UI_TEXT: Record<AppLang, UiText> = {
@@ -441,42 +485,46 @@ const UI_TEXT: Record<AppLang, UiText> = {
     leadersSub: 'Рекорды и время в игре',
     telegramChannelTitle: 'Наш Telegram-канал',
     telegramChannelSub: 'Новости и обновления',
-    nicknameLabel: 'Ваш никнейм',
+    nicknameLabel: 'Никнейм',
     nicknamePlaceholder: 'Введите любой или рандомный ник...',
     randomNickBtn: 'Рандомный ник',
-    saveNickBtn: 'Сохранить',
     yourPlaytimeLabel: 'Время в игре',
     playerCol: 'Игрок',
     playtimeCol: 'Время в игре',
     youBadge: 'Вы',
-    leadersEmpty: 'Список пока пуст. Введите любой никнейм выше и нажмите «Сохранить», чтобы его сразу увидели все игроки.',
-    leadersHint: 'Ник и время видны всем игрокам автоматически. Время копится во время игры в песочнице или против ИИ.',
-    googleSignInBtn: 'Войти через Google',
-    googleSigningInBtn: 'Вход...',
-    googleSignOutBtn: 'Выйти',
-    googleAccountLinkedLabel: 'Почта привязана',
-    googleAccountPrompt: 'Вводить пароль или входить в аккаунт не нужно — просто сохраните ник, и его сразу увидят все игроки.',
-    googleAccountRestoredNote: 'Ваш никнейм и время в игре привязаны к этой почте и видны всем игрокам.',
-    nickSavedBadge: 'Видно всем',
-    deleteNickBtn: 'Удалить ник',
-    nickDeletedBadge: 'Ник удалён',
-    emailLinkLabel: 'Почта (по желанию — чтобы вернуть ник)',
-    emailLinkPlaceholder: 'name@gmail.com — необязательно',
-    emailLinkBtn: 'Привязать',
-    emailUnlinkBtn: 'Отвязать',
-    emailRestoredBadge: 'Ник и время восстановлены по почте',
-    emailLinkedNote: 'Ник привязан к этой почте — при вводе её снова он вернётся.',
-    emailInvalidMsg: 'Введите корректный email (например, name@gmail.com).',
-    nickVisibleToAllNote: 'Публикуется сразу для всех игроков',
-    authPopupCancelled: 'Вход через Google отменён.',
-    authPopupBlocked: 'Браузер заблокировал всплывающее окно входа. Разрешите всплывающие окна или откройте игру в отдельной вкладке.',
-    authUnauthorizedDomain: 'Текущий домен сайта ещё не добавлен в авторизованные домены Firebase Auth для входа Google.',
-    authUnauthorizedSteps: 'Скопируйте домен ниже, добавьте его в Firebase Console → Authentication → Settings → Authorized domains и обновите страницу:',
-    authCopyDomainBtn: 'Копировать',
-    authDomainCopiedBadge: 'Скопировано',
-    authOpenFirebaseSettingsBtn: 'Открыть Firebase Console',
-    authRefreshAfterDomainBtn: 'Обновить',
-    authErrorGeneric: 'Не удалось войти через Google. Разрешите всплывающие окна и попробуйте снова.',
+    leadersEmpty: 'Список пока пуст. Придумайте ник и пароль выше, чтобы занять первое место.',
+    leadersHint: 'Создайте ник и свой пароль — оба останутся в базе. Если позже создадите другой ник, старый аккаунт никуда не пропадёт.',
+    authTabRegister: 'Создать аккаунт',
+    authTabLogin: 'Войти по паролю',
+    passwordLabel: 'Пароль (придумайте сами)',
+    passwordPlaceholder: 'От 4 символов...',
+    passwordHint: 'Минимум 4 символа. По этому нику и паролю можно будет войти в любое время.',
+    registerBtn: 'Создать и сохранить',
+    loginBtn: 'Войти в аккаунт',
+    logoutBtn: 'Выйти',
+    switchOrCreateNickBtn: 'Создать другой ник',
+    cancelCreateAnotherBtn: 'Назад к аккаунту',
+    keepOldAccountNote: (nick, time) =>
+      `Аккаунт «${nick}» (${time}) останется сохранён со своим паролем — вы сможете войти в него снова в любой момент.`,
+    passwordProtectedBadge: 'Защищён паролем',
+    activeAccountNote: 'Время копится на этот аккаунт во время игры. Если создадите другой ник — этот аккаунт останется в таблице со своим паролем.',
+    deleteAccountBtn: 'Удалить аккаунт',
+    deleteConfirmPrompt: (nick) => `Удалить аккаунт «${nick}» из лидеров?`,
+    deleteConfirmYes: 'Да, удалить',
+    deleteConfirmCancel: 'Отмена',
+    accountCreatedBadge: 'Аккаунт создан и виден всем',
+    accountLoggedInBadge: 'Вход выполнен',
+    accountDeletedBadge: 'Аккаунт удалён',
+    errInvalidNick: 'Введите никнейм от 1 до 24 символов.',
+    errInvalidPassword: 'Пароль должен быть от 4 до 64 символов (не только пробелы).',
+    errNicknameTaken: (nick) => `Ник «${nick}» уже занят. Если это ваш аккаунт — войдите по его паролю.`,
+    errAccountNotFound: (nick) => `Аккаунт «${nick}» не найден. Вы можете создать его во вкладке «Создать аккаунт».`,
+    errWrongPassword: 'Неверный пароль для этого ника.',
+    errTooManyAttempts: 'Слишком много попыток входа. Подождите минуту.',
+    errAuthGeneric: 'Не удалось выполнить запрос. Попробуйте ещё раз.',
+    goToLoginAction: 'Перейти ко входу →',
+    goToRegisterAction: 'Создать этот ник →',
+    clickRowHint: 'Подсказка: нажмите на любой ник в таблице, чтобы быстро подставить его для входа.',
     featurePvo: 'Системы ППО и РЛС',
     featureAir: 'Авиация и ракеты',
     featureManual: 'Ручное управление',
@@ -765,6 +813,47 @@ const UI_TEXT: Record<AppLang, UiText> = {
     afInFlightBadge: 'В полёте',
     afUseInAttackBtn: 'К атаке',
     afNoArrivedFerries: 'С других аэродромов борты пока не прилетали.',
+    aiEvadePvoBtn: 'ИИ облёт ПВО',
+    aiEvadePvoAutoOn: 'ИИ-облёт ВКЛ',
+    aiEvadePvoTitle: 'ИИ строит маршрут вперёд в обход ПВО (или прямо при плотной обороне)',
+    aiRouteClearMsg: 'Маршрут в обход ПВО построен',
+    aiRouteDirectMsg: 'ПВО перекрывает все проходы — курс вперёд напрямую',
+    multiLaunchersLabel: (n) => `Выбрано ${n} ПУ`,
+    mobileMultiSelectBtn: 'Выбор ПУ',
+    mobileMultiSelectHint: 'Выбирайте несколько ПУ на карте — пуск по цели пойдёт сразу со всех',
+    pcControlsLegend: 'ЛКМ — карта и цели · ПКМ — выделение ПУ',
+    satScanBtn: 'Спутник',
+    satScanHint: 'Нажмите на карту для спутникового снимка (120×120 км)',
+    satScanCostLabel: 'Снимок $450',
+    reconDescBadge: 'Разведка · R 65 км',
+    reconDoneMsg: 'Разведчик завершил доразведку',
+    decoyPoppedMsg: 'Макет ПВО уничтожен — ложная позиция',
+    lastSeenPrefix: 'Посл. контакт',
+    firingFlashTag: 'ЗАСЕЧЁН ПУСК',
+    metersShort: 'м',
+    altHighLabel: 'Высоко',
+    altLowLabel: 'Низко',
+    altUltraLowLabel: 'Очень низко',
+    etaShortLabel: 'Подлёт',
+    joystickBtn: 'Джойстик',
+    exitTrackBtn: 'Закрыть',
+    holidayTreeMenuTitle: 'Новогодняя ёлка',
+    holidayTreeMenuSub: 'Подарки под ёлкой · Секретный БПЛА',
+    holidayTreeModalTitle: 'Новогодняя ёлка',
+    holidayTreeModalSub: 'Нажимайте на подарки под ёлкой — в одном из них спрятан новый реактивный БПЛА «Герань-5».',
+    holidayGiftLockedHint: 'Откройте подарок под новогодней ёлкой, чтобы разблокировать «Герань-5»!',
+    holidayLockedBadge: 'Под ёлкой',
+    holidayOpenGiftHint: 'Выберите любую коробку под ёлкой',
+    holidayGiftDecoyMsg: 'Здесь праздничная игрушка и пожелание удачи! Откройте другой подарок под ёлкой.',
+    holidayGiftWinTitle: 'Подарок найден: БПЛА «Герань-5»!',
+    holidayGiftWinDesc: 'Реактивный дрон с прямым крылом (600 км/ч, БЧ 90 кг) теперь разблокирован и доступен в игре.',
+    holidayAlreadyUnlockedTitle: '«Герань-5» уже разблокирована',
+    holidayAlreadyUnlockedDesc: 'Вы уже забрали свой новогодний подарок — «Герань-5» доступна в списке ударных средств.',
+    holidayPlayWithGeran5Btn: 'К игре',
+    holidaySecretPopupTitle: 'Ты нашёл секретный подарок!',
+    holidaySecretCoolBtn: 'Крутяк!',
+    holidayGiftCrateTag: 'БК',
+    holidayGiftBoxLabel: (n) => `Подарок #${n}`,
   },
   uk: {
     appName: 'Оперативний штаб ППО',
@@ -775,42 +864,46 @@ const UI_TEXT: Record<AppLang, UiText> = {
     leadersSub: 'Рекорди та час у грі',
     telegramChannelTitle: 'Наш Telegram-канал',
     telegramChannelSub: 'Новини та оновлення',
-    nicknameLabel: 'Ваш нікнейм',
-    nicknamePlaceholder: 'Введіть будь-який або рандомний нік...',
+    nicknameLabel: 'Нікнейм',
+    nicknamePlaceholder: 'Введіть будь-який або випадковий нік...',
     randomNickBtn: 'Випадковий нік',
-    saveNickBtn: 'Зберегти',
     yourPlaytimeLabel: 'Час у грі',
     playerCol: 'Гравець',
     playtimeCol: 'Час у грі',
     youBadge: 'Ви',
-    leadersEmpty: 'Список поки порожній. Введіть будь-який нікнейм вище та натисніть «Зберегти», щоб його одразу побачили всі гравці.',
-    leadersHint: 'Нік і час автоматично видимі всім гравцям. Час накопичується під час гри в пісочниці або проти ШІ.',
-    googleSignInBtn: 'Увійти через Google',
-    googleSigningInBtn: 'Вхід...',
-    googleSignOutBtn: 'Вийти',
-    googleAccountLinkedLabel: 'Пошту прив’язано',
-    googleAccountPrompt: 'Входити в акаунт не обов’язково — просто збережіть нік, і його одразу побачать усі гравці.',
-    googleAccountRestoredNote: 'Ваш нікнейм і час у грі прив’язані до цієї пошти та видимі всім гравцям.',
-    nickSavedBadge: 'Видно всім',
-    deleteNickBtn: 'Видалити нік',
-    nickDeletedBadge: 'Нік видалено',
-    emailLinkLabel: 'Пошта (за бажанням — щоб повернути нік)',
-    emailLinkPlaceholder: 'name@gmail.com — необов’язково',
-    emailLinkBtn: 'Прив’язати',
-    emailUnlinkBtn: 'Відв’язати',
-    emailRestoredBadge: 'Нік і час відновлено за поштою',
-    emailLinkedNote: 'Нік прив’язано до цієї пошти — при повторному вводі він повернеться.',
-    emailInvalidMsg: 'Введіть коректну пошту (наприклад, name@gmail.com).',
-    nickVisibleToAllNote: 'Публікується одразу для всіх гравців',
-    authPopupCancelled: 'Вхід через Google скасовано.',
-    authPopupBlocked: 'Браузер заблокував спливаюче вікно входу. Дозвольте спливаючі вікна або відкрийте гру в окремій вкладці.',
-    authUnauthorizedDomain: 'Поточний домен сайту ще не додано до авторизованих доменів Firebase Auth для входу Google.',
-    authUnauthorizedSteps: 'Скопіюйте домен нижче, додайте його у Firebase Console → Authentication → Settings → Authorized domains та оновіть сторінку:',
-    authCopyDomainBtn: 'Копіювати',
-    authDomainCopiedBadge: 'Скопійовано',
-    authOpenFirebaseSettingsBtn: 'Відкрити Firebase Console',
-    authRefreshAfterDomainBtn: 'Оновити',
-    authErrorGeneric: 'Не вдалося увійти через Google. Дозвольте спливаючі вікна й спробуйте ще раз.',
+    leadersEmpty: 'Список поки порожній. Придумайте нік і пароль вище, щоб посісти перше місце.',
+    leadersHint: 'Створіть нік і свій пароль — усе збережеться. Якщо пізніше створите інший нік, старий акаунт залишиться зі своїм паролем.',
+    authTabRegister: 'Створити акаунт',
+    authTabLogin: 'Увійти за паролем',
+    passwordLabel: 'Пароль (вигадуєте самі)',
+    passwordPlaceholder: 'Від 4 символів...',
+    passwordHint: 'Мінімум 4 символи. За цим ніком і паролем можна буде увійти будь-коли.',
+    registerBtn: 'Створити і зберегти',
+    loginBtn: 'Увійти в акаунт',
+    logoutBtn: 'Вийти',
+    switchOrCreateNickBtn: 'Створити інший нік',
+    cancelCreateAnotherBtn: 'Назад до акаунта',
+    keepOldAccountNote: (nick, time) =>
+      `Акаунт «${nick}» (${time}) залишиться збереженим зі своїм паролем — ви зможете повернутися до нього пізніше.`,
+    passwordProtectedBadge: 'Захищено паролем',
+    activeAccountNote: 'Час накопичується на цей акаунт під час гри. Якщо створите інший нік — цей акаунт залишиться в таблиці зі своїм паролем.',
+    deleteAccountBtn: 'Видалити акаунт',
+    deleteConfirmPrompt: (nick) => `Видалити акаунт «${nick}» з лідерів?`,
+    deleteConfirmYes: 'Так, видалити',
+    deleteConfirmCancel: 'Скасувати',
+    accountCreatedBadge: 'Акаунт створено та видно всім',
+    accountLoggedInBadge: 'Вхід виконано',
+    accountDeletedBadge: 'Акаунт видалено',
+    errInvalidNick: 'Введіть нікнейм від 1 до 24 символів.',
+    errInvalidPassword: 'Пароль має містити від 4 до 64 символів (не лише пробіли).',
+    errNicknameTaken: (nick) => `Нік «${nick}» уже зайнятий. Якщо це ваш акаунт — увійдіть за його паролем.`,
+    errAccountNotFound: (nick) => `Акаунт «${nick}» не знайдено. Можете створити його у вкладці «Створити акаунт».`,
+    errWrongPassword: 'Невірний пароль для цього ніка.',
+    errTooManyAttempts: 'Забагато невдалих спроб входу. Зачекайте хвилину.',
+    errAuthGeneric: 'Не вдалося виконати запит. Спробуйте ще раз.',
+    goToLoginAction: 'Перейти до входу →',
+    goToRegisterAction: 'Створити цей нік →',
+    clickRowHint: 'Підказка: натисніть на будь-який нік у таблиці, щоб швидко підставити його для входу.',
     featurePvo: 'Системи ППО та РЛС',
     featureAir: 'Авіація та ракети',
     featureManual: 'Ручне керування',
@@ -1099,6 +1192,47 @@ const UI_TEXT: Record<AppLang, UiText> = {
     afInFlightBadge: 'У польоті',
     afUseInAttackBtn: 'До атаки',
     afNoArrivedFerries: 'З інших аеродромів борти ще не прилітали.',
+    aiEvadePvoBtn: 'ШІ обліт ППО',
+    aiEvadePvoAutoOn: 'ШІ-обліт УВІМК',
+    aiEvadePvoTitle: 'ШІ будує маршрут уперед в обхід ППО (або напряму при щільній обороні)',
+    aiRouteClearMsg: 'Маршрут в обхід ППО побудовано',
+    aiRouteDirectMsg: 'ППО перекриває всі проходи — курс уперед напряму',
+    multiLaunchersLabel: (n) => `Обрано ${n} ПУ`,
+    mobileMultiSelectBtn: 'Вибір ПУ',
+    mobileMultiSelectHint: 'Обирайте кілька ПУ на мапі — пуск по цілі піде одразу з усіх',
+    pcControlsLegend: 'ЛКМ — мапа й цілі · ПКМ — вибір ПУ',
+    satScanBtn: 'Супутник',
+    satScanHint: 'Натисніть на мапу для супутникового знімка (120×120 км)',
+    satScanCostLabel: 'Знімок $450',
+    reconDescBadge: 'Розвідка · R 65 км',
+    reconDoneMsg: 'Розвідник завершив дорозвідку',
+    decoyPoppedMsg: 'Макет ППО знищено — хибна позиція',
+    lastSeenPrefix: 'Ост. контакт',
+    firingFlashTag: 'ЗАФІКСОВАНО ПУСК',
+    metersShort: 'м',
+    altHighLabel: 'Високо',
+    altLowLabel: 'Низько',
+    altUltraLowLabel: 'Дуже низько',
+    etaShortLabel: 'Підліт',
+    joystickBtn: 'Джойстик',
+    exitTrackBtn: 'Закрити',
+    holidayTreeMenuTitle: 'Новорічна ялинка',
+    holidayTreeMenuSub: 'Подарунки під ялинкою · Секретний БПЛА',
+    holidayTreeModalTitle: 'Новорічна ялинка',
+    holidayTreeModalSub: 'Натискайте на подарунки під ялинкою — в одному з них схований новий реактивний БПЛА «Герань-5».',
+    holidayGiftLockedHint: 'Відкрийте подарунок під новорічною ялинкою, щоб розблокувати «Герань-5»!',
+    holidayLockedBadge: 'Під ялинкою',
+    holidayOpenGiftHint: 'Оберіть будь-яку коробку під ялинкою',
+    holidayGiftDecoyMsg: 'Тут новорічна іграшка та побажання удачі! Відкрийте інший подарунок під ялинкою.',
+    holidayGiftWinTitle: 'Подарунок знайдено: БПЛА «Герань-5»!',
+    holidayGiftWinDesc: 'Реактивний дрон із прямим крилом (600 км/год, БЧ 90 кг) тепер розблоковано й доступно в грі.',
+    holidayAlreadyUnlockedTitle: '«Герань-5» уже розблоковано',
+    holidayAlreadyUnlockedDesc: 'Ви вже забрали свій новорічний подарунок — «Герань-5» доступна в списку ударних засобів.',
+    holidayPlayWithGeran5Btn: 'До гри',
+    holidaySecretPopupTitle: 'Ти знайшов секретний подарунок!',
+    holidaySecretCoolBtn: 'Крутяк!',
+    holidayGiftCrateTag: 'БК',
+    holidayGiftBoxLabel: (n) => `Подарунок #${n}`,
   },
   en: {
     appName: 'Air Defense HQ',
@@ -1109,42 +1243,46 @@ const UI_TEXT: Record<AppLang, UiText> = {
     leadersSub: 'Records and time played',
     telegramChannelTitle: 'Our Telegram Channel',
     telegramChannelSub: 'News and updates',
-    nicknameLabel: 'Your Nickname',
+    nicknameLabel: 'Nickname',
     nicknamePlaceholder: 'Enter any or random nickname...',
     randomNickBtn: 'Random Nick',
-    saveNickBtn: 'Save',
     yourPlaytimeLabel: 'Time Played',
     playerCol: 'Player',
     playtimeCol: 'Time Played',
     youBadge: 'You',
-    leadersEmpty: 'No players yet. Enter any nickname above and click Save so everyone sees you right away.',
-    leadersHint: 'Your nickname and playtime are automatically visible to all players while playing Sandbox or Vs AI.',
-    googleSignInBtn: 'Google Sign-In',
-    googleSigningInBtn: 'Signing in...',
-    googleSignOutBtn: 'Sign out',
-    googleAccountLinkedLabel: 'Email linked',
-    googleAccountPrompt: 'No sign-in required — simply save a nickname and all players will see it immediately.',
-    googleAccountRestoredNote: 'Your nickname and playtime are linked to this email and visible to all players.',
-    nickSavedBadge: 'Visible to all',
-    deleteNickBtn: 'Delete Nick',
-    nickDeletedBadge: 'Nickname deleted',
-    emailLinkLabel: 'Email (optional — to restore your nick later)',
-    emailLinkPlaceholder: 'name@gmail.com — optional',
-    emailLinkBtn: 'Link',
-    emailUnlinkBtn: 'Unlink',
-    emailRestoredBadge: 'Nickname & time restored by email',
-    emailLinkedNote: 'Linked to this email — entering it again restores your nickname.',
-    emailInvalidMsg: 'Enter a valid email address (e.g. name@gmail.com).',
-    nickVisibleToAllNote: 'Shared instantly with all players',
-    authPopupCancelled: 'Google sign-in cancelled.',
-    authPopupBlocked: 'Your browser blocked the Google sign-in popup. Allow popups or open the app in a separate tab.',
-    authUnauthorizedDomain: 'This site domain is not yet listed in Firebase Auth Authorized Domains for Google Sign-In.',
-    authUnauthorizedSteps: 'Copy the domain below, add it in Firebase Console → Authentication → Settings → Authorized domains, then refresh:',
-    authCopyDomainBtn: 'Copy',
-    authDomainCopiedBadge: 'Copied',
-    authOpenFirebaseSettingsBtn: 'Open Firebase Console',
-    authRefreshAfterDomainBtn: 'Refresh',
-    authErrorGeneric: 'Could not sign in with Google. Allow popups and try again.',
+    leadersEmpty: 'No players yet. Pick a nickname and password above to claim the top spot.',
+    leadersHint: 'Create a nickname with your own password. If you create another nickname later, your old account stays saved with its password.',
+    authTabRegister: 'Create Account',
+    authTabLogin: 'Sign In',
+    passwordLabel: 'Password (your choice)',
+    passwordPlaceholder: 'At least 4 characters...',
+    passwordHint: 'Minimum 4 characters. Use this nickname and password to sign back in anytime.',
+    registerBtn: 'Create & Save',
+    loginBtn: 'Sign In',
+    logoutBtn: 'Sign Out',
+    switchOrCreateNickBtn: 'Create Another Nick',
+    cancelCreateAnotherBtn: 'Back to Account',
+    keepOldAccountNote: (nick, time) =>
+      `Account "${nick}" (${time}) will stay saved with its password — you can sign back in anytime.`,
+    passwordProtectedBadge: 'Password protected',
+    activeAccountNote: 'Playtime is tracked to this account automatically. Creating another nickname leaves this account saved with its password.',
+    deleteAccountBtn: 'Delete Account',
+    deleteConfirmPrompt: (nick) => `Delete account "${nick}" from leaderboard?`,
+    deleteConfirmYes: 'Yes, delete',
+    deleteConfirmCancel: 'Cancel',
+    accountCreatedBadge: 'Account created & visible to all',
+    accountLoggedInBadge: 'Signed in',
+    accountDeletedBadge: 'Account deleted',
+    errInvalidNick: 'Enter a nickname from 1 to 24 characters.',
+    errInvalidPassword: 'Password must be 4 to 64 characters (not spaces only).',
+    errNicknameTaken: (nick) => `Nickname "${nick}" is already taken. If it is yours, sign in with its password.`,
+    errAccountNotFound: (nick) => `Account "${nick}" was not found. You can create it under Create Account.`,
+    errWrongPassword: 'Incorrect password for this nickname.',
+    errTooManyAttempts: 'Too many failed attempts. Please wait a minute.',
+    errAuthGeneric: 'Request failed. Please try again.',
+    goToLoginAction: 'Go to Sign In →',
+    goToRegisterAction: 'Create this nick →',
+    clickRowHint: 'Tip: click any player in the table to pre-fill their nickname for sign in.',
     featurePvo: 'SAM & Radar Grid',
     featureAir: 'Aviation & Missiles',
     featureManual: 'Manual Control',
@@ -1433,6 +1571,47 @@ const UI_TEXT: Record<AppLang, UiText> = {
     afInFlightBadge: 'En route',
     afUseInAttackBtn: 'Attack',
     afNoArrivedFerries: 'No aircraft ferried here from other bases yet.',
+    aiEvadePvoBtn: 'AI Evade SAM',
+    aiEvadePvoAutoOn: 'AI Evade ON',
+    aiEvadePvoTitle: 'AI plots forward route avoiding SAM zones (or cuts direct if blocked)',
+    aiRouteClearMsg: 'Forward SAM evasion route plotted',
+    aiRouteDirectMsg: 'SAM wall blocks detours — direct forward corridor',
+    multiLaunchersLabel: (n) => `${n} Launchers`,
+    mobileMultiSelectBtn: 'Multi-PU',
+    mobileMultiSelectHint: 'Tap multiple launchers on the map — all fire together at your target',
+    pcControlsLegend: 'LMB — map & targets · RMB — select launchers',
+    satScanBtn: 'Satellite',
+    satScanHint: 'Click map for satellite scan (120×120 km)',
+    satScanCostLabel: 'Scan $450',
+    reconDescBadge: 'Recon · R 65 km',
+    reconDoneMsg: 'Recon UAV completed sweep',
+    decoyPoppedMsg: 'Decoy ADS popped — dummy site',
+    lastSeenPrefix: 'Last seen',
+    firingFlashTag: 'FIRING DETECTED',
+    metersShort: 'm',
+    altHighLabel: 'High',
+    altLowLabel: 'Low',
+    altUltraLowLabel: 'Very low',
+    etaShortLabel: 'ETA',
+    joystickBtn: 'Joystick',
+    exitTrackBtn: 'Close',
+    holidayTreeMenuTitle: 'New Year Tree',
+    holidayTreeMenuSub: 'Gifts under the tree · Secret UAV',
+    holidayTreeModalTitle: 'New Year Tree & Gifts',
+    holidayTreeModalSub: 'Open the gift boxes under the tree — one contains the new jet UAV "Geran-5".',
+    holidayGiftLockedHint: 'Open a gift under the New Year tree to unlock Geran-5!',
+    holidayLockedBadge: 'Locked Gift',
+    holidayOpenGiftHint: 'Click any gift box beneath the tree',
+    holidayGiftDecoyMsg: 'A festive ornament and warm wishes! Try another gift box under the tree.',
+    holidayGiftWinTitle: 'Gift Unlocked: Geran-5 UAV!',
+    holidayGiftWinDesc: 'Straight-wing jet UAV (600 km/h, 90 kg warhead) is now unlocked and ready in-game.',
+    holidayAlreadyUnlockedTitle: 'Geran-5 Already Unlocked',
+    holidayAlreadyUnlockedDesc: 'You have already claimed your gift — Geran-5 is available in the strike catalog.',
+    holidayPlayWithGeran5Btn: 'Back to Game',
+    holidaySecretPopupTitle: 'You Found a Secret Gift!',
+    holidaySecretCoolBtn: 'Awesome!',
+    holidayGiftCrateTag: 'AMMO',
+    holidayGiftBoxLabel: (n) => `Gift #${n}`,
   },
 };
 
@@ -1450,6 +1629,10 @@ const MUNITION_TRANSLATIONS: Partial<
   'shahed-238': {
     uk: { name: 'Шахед-238', shortName: 'Шахед-238', category: 'Реактивний БПЛА' },
     en: { name: 'Shahed-238', shortName: 'Shahed-238', category: 'Jet UAV' },
+  },
+  'geran-5': {
+    uk: { name: 'Герань-5', shortName: 'Герань-5', category: 'Реактивний БПЛА' },
+    en: { name: 'Geran-5', shortName: 'Geran-5', category: 'Jet UAV' },
   },
   banderol: {
     uk: { name: 'С-8000 «Бандероль»', shortName: 'Бандероль', category: 'Реактивна КР / БПЛА' },
@@ -1490,6 +1673,14 @@ const MUNITION_TRANSLATIONS: Partial<
   bober: {
     uk: { name: 'БПЛА «Бобер» (UJ-26)', shortName: 'Бобер', category: 'Український БПЛА' },
     en: { name: 'Bober UAV (UJ-26)', shortName: 'Bober', category: 'UA Strike UAV' },
+  },
+  'recon-drone': {
+    uk: { name: 'Розвідник (БПЛА «Лелека-100»)', shortName: 'Розвідник', category: 'Розвідувальний БПЛА' },
+    en: { name: 'Recon UAV (Leleka-100)', shortName: 'Recon UAV', category: 'Reconnaissance UAV' },
+  },
+  'orlan-recon': {
+    uk: { name: 'Орлан-10 (Розвідник)', shortName: 'Орлан-10', category: 'Розвідувальний БПЛА' },
+    en: { name: 'Orlan-10 (Recon)', shortName: 'Orlan-10', category: 'Reconnaissance UAV' },
   },
   palyanytsya: {
     uk: { name: '«Паляниця» (дрон-ракета)', shortName: 'Паляниця', category: 'Реакт. БПЛА ЗСУ' },

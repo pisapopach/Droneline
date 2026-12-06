@@ -224,7 +224,7 @@ export function bakeMunitionMenu3DCanvas(id: MunitionId): HTMLCanvasElement | nu
     camera.position.set(2.15, 1.55, 4.15);
     camera.lookAt(0.04, 0.02, 0);
     model.rotation.set(0.08, -0.38, 0.05);
-  } else if (id === 'bober' || id === 'lyutyi') {
+  } else if (id === 'bober' || id === 'lyutyi' || id === 'recon-drone' || id === 'orlan-recon') {
     // Elevated 3/4 showcase revealing twin booms/winglets/gear or canards & exposed boxer engine
     camera.position.set(2.55, 1.85, 4.35);
     camera.lookAt(0, -0.04, 0);
@@ -239,6 +239,11 @@ export function bakeMunitionMenu3DCanvas(id: MunitionId): HTMLCanvasElement | nu
     camera.position.set(2.3, 2.55, 3.85);
     camera.lookAt(0, 0, 0);
     model.rotation.y = -0.35;
+  } else if (id === 'geran-5') {
+    // Showcase 3/4 view matching NV infographic (cylindrical fuselage, long straight wings, twin H-tail, dorsal pod & belly jet)
+    camera.position.set(2.45, 2.05, 4.15);
+    camera.lookAt(0, 0.03, 0);
+    model.rotation.set(0.08, -0.42, 0.04);
   } else if (id === 'heli-ammo') {
     // 3/4 showcase angle showing olive ammo box and linked brass cartridge belt
     camera.position.set(2.05, 1.45, 3.65);
@@ -276,10 +281,13 @@ export function bakeMunitionTopDown3DCanvas(id: MunitionId): HTMLCanvasElement |
   const aspect = W / H;
   const isWideWing =
     id === 'lyutyi' ||
+    id === 'recon-drone' ||
+    id === 'orlan-recon' ||
     id === 'bober' ||
     id === 'peklo' ||
     id === 'flamingo' ||
     id === 'palyanytsya' ||
+    id === 'geran-5' ||
     id === 'kh101' ||
     id === 'storm-shadow';
   const halfH = id === 'airstrike' || id === 'su57-kab' ? 2.65 : isWideWing ? 2.15 : 1.88;
@@ -607,9 +615,9 @@ const launcherAssemblyPool = new Map<string, THREE.Group>();
 function normalizeLauncherAmmoKey(id: MunitionId, ammo: number): number {
   const rounded = Math.max(0, Math.round(ammo));
   if (id === 'iskander' || id === 'sapsan' || id === 'flamingo') return Math.min(2, rounded);
-  if (id === 'neptune' || id === 'shahed-238' || id === 'palyanytsya') return Math.min(4, rounded);
+  if (id === 'neptune' || id === 'shahed-238' || id === 'geran-5' || id === 'palyanytsya') return Math.min(4, rounded);
   if (id === 'shahed-136' || id === 'peklo') return Math.min(5, rounded);
-  if (id === 'lyutyi' || id === 'bober') return Math.min(3, rounded);
+  if (id === 'lyutyi' || id === 'bober' || id === 'recon-drone' || id === 'orlan-recon') return Math.min(3, rounded);
   return Math.min(4, rounded);
 }
 

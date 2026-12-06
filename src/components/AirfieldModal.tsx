@@ -243,16 +243,16 @@ export function AirfieldModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-40 flex items-end md:items-center justify-center bg-slate-950/75 md:p-4"
+      className="fixed inset-0 z-40 flex items-end md:items-center justify-center bg-[#090D12]/80 md:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full md:max-w-2xl max-h-[86vh] md:max-h-[84vh] flex flex-col rounded-t-2xl md:rounded-lg border border-slate-700/90 bg-[#0A111C] text-slate-100 overflow-hidden shadow-2xl"
+        className="w-full md:max-w-2xl max-h-[86vh] md:max-h-[84vh] flex flex-col rounded-t-2xl md:rounded-lg border border-white/15 bg-[#0F151E] text-slate-100 overflow-hidden shadow-2xl"
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-slate-800 px-4 py-3 bg-[#080D16] shrink-0">
+        <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3 bg-[#090D12] shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-11 w-14 items-center justify-center rounded border border-slate-800 bg-[#070B12] shrink-0 overflow-hidden">
+            <div className="flex h-11 w-14 items-center justify-center rounded border border-white/10 bg-[#161F2C] shrink-0 overflow-hidden">
               <AirfieldIcon className="w-12 h-9" />
             </div>
             <div className="min-w-0">
@@ -276,14 +276,14 @@ export function AirfieldModal({
             type="button"
             onClick={onClose}
             aria-label={t.cancelBtn}
-            className="flex h-9 w-9 items-center justify-center rounded border border-slate-700 bg-[#0E1726] hover:border-slate-500 text-slate-300 hover:text-white transition-colors shrink-0 cursor-pointer"
+            className="flex h-9 w-9 items-center justify-center rounded border border-white/15 bg-[#161F2C] hover:border-white/30 text-slate-300 hover:text-white transition-colors shrink-0 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Top 3 Tabs */}
-        <div className="grid grid-cols-3 gap-2 px-4 py-2.5 border-b border-slate-800 bg-[#080D16]/70 shrink-0">
+        <div className="grid grid-cols-3 gap-2 px-4 py-2.5 border-b border-white/10 bg-[#090D12]/80 shrink-0">
           {(
             [
               { id: 'order', label: t.afTabOrder, icon: ShoppingCart },
@@ -301,7 +301,7 @@ export function AirfieldModal({
                 className={`flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   isActive
                     ? accentTabBg
-                    : 'border-slate-800 bg-[#0E1726] text-slate-300 hover:border-slate-700 hover:text-white'
+                    : 'border-white/10 bg-[#161F2C] text-slate-300 hover:border-white/25 hover:text-white'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -349,10 +349,10 @@ export function AirfieldModal({
                     return (
                       <div
                         key={ac.id}
-                        className="rounded-lg border border-slate-800 bg-[#0D1522] p-3 space-y-2.5"
+                        className="rounded-lg border border-white/10 bg-[#161F2C] p-3 space-y-2.5"
                       >
                         <div className="flex items-center gap-2.5">
-                          <div className="flex h-12 w-16 items-center justify-center rounded border border-slate-800 bg-[#070B12] shrink-0 overflow-hidden">
+                          <div className="flex h-12 w-16 items-center justify-center rounded border border-white/10 bg-[#090D12] shrink-0 overflow-hidden">
                             <RussianAircraftIcon id={ac.id} className="w-14 h-9" />
                           </div>
                           <div className="min-w-0 flex-1">
@@ -375,7 +375,7 @@ export function AirfieldModal({
                           {ac.roleType === 'interceptor' && !ac.isHelicopter && (
                             <div
                               title={mSpec.name}
-                              className="flex h-9 w-12 items-center justify-center rounded border border-slate-800/90 bg-[#070B12] shrink-0 overflow-hidden"
+                              className="flex h-9 w-12 items-center justify-center rounded border border-white/10 bg-[#090D12] shrink-0 overflow-hidden"
                             >
                               <MunitionIcon id={ac.missileId} className="w-10 h-6" />
                             </div>
@@ -487,10 +487,10 @@ export function AirfieldModal({
                       return (
                         <div
                           key={offer.missileId}
-                          className="rounded-lg border border-slate-800 bg-[#0D1522] p-3 space-y-2.5"
+                          className="rounded-lg border border-white/10 bg-[#161F2C] p-3 space-y-2.5"
                         >
                           <div className="flex items-center gap-2.5">
-                            <div className="flex h-12 w-16 items-center justify-center rounded border border-slate-800 bg-[#070B12] shrink-0 overflow-hidden">
+                            <div className="flex h-12 w-16 items-center justify-center rounded border border-white/10 bg-[#090D12] shrink-0 overflow-hidden">
                               <MunitionIcon id={offer.missileId} className="w-13 h-8" />
                             </div>
                             <div className="min-w-0 flex-1">
@@ -636,7 +636,7 @@ export function AirfieldModal({
                     }`}
                   >
                     <div className="flex items-center gap-3">
-                      <div className="flex h-12 w-16 items-center justify-center rounded border border-slate-800 bg-[#070B12] shrink-0 overflow-hidden">
+                      <div className="flex h-12 w-16 items-center justify-center rounded border border-white/10 bg-[#090D12] shrink-0 overflow-hidden">
                         <RussianAircraftIcon id={ac.id} className="w-14 h-9" />
                       </div>
                       <div className="min-w-0 flex-1">
@@ -684,7 +684,7 @@ export function AirfieldModal({
                     </div>
 
                     {readyCount <= 0 ? (
-                      <div className="flex items-center justify-between gap-2 rounded border border-slate-800/80 bg-[#080D16] px-3 py-2 text-xs text-slate-400">
+                      <div className="flex items-center justify-between gap-2 rounded border border-white/10 bg-[#090D12] px-3 py-2 text-xs text-slate-400">
                         <span>{t.afNoAircraftHint}</span>
                         <button
                           type="button"
@@ -695,7 +695,7 @@ export function AirfieldModal({
                         </button>
                       </div>
                     ) : stockCount <= 0 ? (
-                      <div className="flex items-center justify-between gap-2 rounded border border-slate-800/80 bg-[#080D16] px-3 py-2 text-xs text-slate-400">
+                      <div className="flex items-center justify-between gap-2 rounded border border-white/10 bg-[#090D12] px-3 py-2 text-xs text-slate-400">
                         <span>{t.afNoMissilesHint}</span>
                         <button
                           type="button"
@@ -720,7 +720,7 @@ export function AirfieldModal({
                                 className={`min-w-9 rounded border px-2 py-1 text-xs font-mono-tabular font-semibold transition-colors cursor-pointer ${
                                   active
                                     ? `${accentBorder} bg-slate-800 text-white`
-                                    : 'border-slate-800 bg-[#080D16] text-slate-300 hover:border-slate-700'
+                                    : 'border-white/10 bg-[#090D12] text-slate-300 hover:border-slate-700'
                                 }`}
                               >
                                 {cnt}×
@@ -764,7 +764,7 @@ export function AirfieldModal({
                 </div>
 
                 {friendlyTargets.length === 0 ? (
-                  <div className="rounded-lg border border-slate-800 bg-[#0D1522] p-3.5 text-xs text-slate-400">
+                  <div className="rounded-lg border border-white/10 bg-[#161F2C] p-3.5 text-xs text-slate-400">
                     {t.afNoOtherAirfields}
                   </div>
                 ) : (
@@ -779,7 +779,7 @@ export function AirfieldModal({
                           className={`rounded-md border px-3 py-1.5 text-xs font-semibold font-mono-tabular transition-colors whitespace-nowrap cursor-pointer ${
                             active
                               ? accentTabBg
-                              : 'border-slate-800 bg-[#0D1522] text-slate-300 hover:border-slate-700'
+                              : 'border-white/10 bg-[#161F2C] text-slate-300 hover:border-slate-700'
                           }`}
                         >
                           {dest.name} · {distanceKm} {t.kmShort}
@@ -796,11 +796,11 @@ export function AirfieldModal({
                   {t.afArrivedFerries}
                 </div>
                 {arrivedFerries.length === 0 && inTransitFerries.length === 0 ? (
-                  <div className="rounded-lg border border-slate-800 bg-[#0D1522] px-3.5 py-2.5 text-xs text-slate-400">
+                  <div className="rounded-lg border border-white/10 bg-[#161F2C] px-3.5 py-2.5 text-xs text-slate-400">
                     {t.afNoArrivedFerries}
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-[#0D1522] overflow-hidden">
+                  <div className="divide-y divide-slate-800 rounded-lg border border-white/10 bg-[#161F2C] overflow-hidden">
                     {inTransitFerries.map((tr) => {
                       const acSpec = RUSSIAN_AIRCRAFT_BY_ID[tr.aircraftId];
                       if (!acSpec) return null;
@@ -856,7 +856,7 @@ export function AirfieldModal({
                           <button
                             type="button"
                             onClick={() => onChangeTab('attack')}
-                            className="rounded-md border border-slate-700 bg-[#0E1726] hover:border-sky-500/70 hover:text-white px-2.5 py-1.5 text-[11px] font-semibold text-sky-300 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                            className="rounded-md border border-white/15 bg-[#161F2C] hover:border-sky-500/70 hover:text-white px-2.5 py-1.5 text-[11px] font-semibold text-sky-300 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                           >
                             {t.afUseInAttackBtn}
                           </button>
@@ -873,11 +873,11 @@ export function AirfieldModal({
                   {t.afAviationCol}
                 </div>
                 {hangarEntries.length === 0 ? (
-                  <div className="rounded-lg border border-slate-800 bg-[#0D1522] px-3.5 py-2.5 text-xs text-slate-400">
+                  <div className="rounded-lg border border-white/10 bg-[#161F2C] px-3.5 py-2.5 text-xs text-slate-400">
                     {t.afHangarEmpty}
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-[#0D1522] overflow-hidden">
+                  <div className="divide-y divide-slate-800 rounded-lg border border-white/10 bg-[#161F2C] overflow-hidden">
                     {hangarEntries.map(([acId, count]) => {
                       const acSpec = RUSSIAN_AIRCRAFT_BY_ID[acId];
                       if (!acSpec) return null;
@@ -930,11 +930,11 @@ export function AirfieldModal({
                   {t.afMissilesCol}
                 </div>
                 {stockEntries.length === 0 ? (
-                  <div className="rounded-lg border border-slate-800 bg-[#0D1522] px-3.5 py-2.5 text-xs text-slate-400">
+                  <div className="rounded-lg border border-white/10 bg-[#161F2C] px-3.5 py-2.5 text-xs text-slate-400">
                     {t.afStockEmpty}
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-[#0D1522] overflow-hidden">
+                  <div className="divide-y divide-slate-800 rounded-lg border border-white/10 bg-[#161F2C] overflow-hidden">
                     {stockEntries.map(([mId, count]) => {
                       if (!MUNITION_BY_ID[mId]) return null;
                       const mSpec = getMunitionLocalized(mId, lang);
@@ -963,7 +963,7 @@ export function AirfieldModal({
                                 selectedDest &&
                                 onTransferMissiles(airfield.id, selectedDest.id, mId, 1)
                               }
-                              className="rounded-md border border-slate-700 bg-[#0E1726] hover:border-slate-500 disabled:opacity-40 disabled:pointer-events-none px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 whitespace-nowrap cursor-pointer"
+                              className="rounded-md border border-white/15 bg-[#161F2C] hover:border-slate-500 disabled:opacity-40 disabled:pointer-events-none px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 whitespace-nowrap cursor-pointer"
                             >
                               {t.afSendMissileOne}
                             </button>
@@ -992,7 +992,7 @@ export function AirfieldModal({
         </div>
 
         {/* Footer Inventory Bar */}
-        <div className="flex items-center justify-between gap-3 border-t border-slate-800 bg-[#080D16] px-4 py-2 text-[11px] font-mono-tabular text-slate-400 shrink-0">
+        <div className="flex items-center justify-between gap-3 border-t border-white/10 bg-[#090D12] px-4 py-2 text-[11px] font-mono-tabular text-slate-400 shrink-0">
           <span>
             {t.afInHangar}: <strong className="text-slate-100">{totalHangarCount}</strong>
           </span>

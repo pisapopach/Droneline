@@ -11,13 +11,18 @@ import {
   ChevronRight,
   Clock,
   Coins,
+  Compass,
   Copy,
   Crosshair,
   Dices,
   Eye,
+  EyeOff,
+  Gift,
+  Joystick,
+  KeyRound,
   Layers,
+  Lock,
   LogOut,
-  Mail,
   Map as MapIcon,
   Menu,
   Minus,
@@ -43,6 +48,7 @@ import {
   Trash2,
   Trophy,
   Undo2,
+  UserPlus,
   Volume2,
   VolumeX,
   Wifi,
@@ -50,15 +56,6 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
-import {
-  FIREBASE_AUTH_SETTINGS_URL,
-  prewarmGoogleAuth,
-  promptGoogleOneTap,
-  signInWithGoogleAccount,
-  signOutGoogleAccount,
-  subscribeToAuthState,
-} from './firebase';
 import menuHeroSkyImg from './assets/images/menu_hero_sky_1796205659159.jpg';
 import modeSandboxMapImg from './assets/images/mode_sandbox_map_1796206078257.jpg';
 import modeAiDefenseImg from './assets/images/mode_ai_defense_1796206080584.jpg';
@@ -66,7 +63,9 @@ import {
   AirDefenseIcon,
   AirfieldIcon,
   BuildingIcon,
+  FlyingMunitionIcon,
   MunitionIcon,
+  RussianAircraftIcon,
   ShipIcon,
 } from './components/MunitionIcon';
 import {
@@ -80,8 +79,13 @@ import {
   type InTransitFerryItem,
 } from './components/AirfieldModal';
 import { MobileHud } from './components/MobileHud';
+import { ChristmasTreeModal } from './components/ChristmasTreeModal';
+import { ChristmasTreeStage } from './components/ChristmasTreeStage';
+import { MainMenuSnowfall } from './components/MainMenuSnowfall';
+import { isGeran5Unlocked } from './utils/holidayUnlock';
 import {
   TacticalMap,
+  type AiIntelPatch,
   type AirfieldOrderItem,
   type MapStats,
   type MapStyleId,
@@ -103,14 +107,19 @@ import {
   type RussianAircraftId,
 } from './data/airfields';
 import {
+  AI_DECOY_POP_BOUNTY,
+  AI_DECOY_PVO_COST,
   AI_LAUNCHER_KILL_BOUNTY,
   AI_PVO_KILL_BOUNTY,
   AI_STARTING_MONEY,
   getAiBuildingBounty,
   pickAiAirfieldCandidate,
   pickAiBuildingCandidate,
+  pickAiDecoyPvoCandidate,
   pickAiImmediateStrike,
+  pickAiReconSortie,
   pickAiRussianPvoCandidate,
+  pickRelocatedCoordsRu,
   planAiInterceptorSortie,
   type AiAirfieldSortieOrder,
   type AiWaveStrikeOrder,
@@ -135,6 +144,10 @@ import {
   type MunitionId,
 } from './data/munitions';
 import { isPointInOccupiedTerritory } from './utils/frontline2026';
+import {
+  buildThreateningPvoCircles,
+  computeAiEvadePvoRoute,
+} from './utils/aiRoutePlanner';
 import { getTerritoryAt } from './utils/geoBoundaries';
 import {
   APP_LANG_OPTIONS,
@@ -170,26 +183,23 @@ import {
   type SandboxSaveData,
 } from './utils/sandboxStorage';
 import {
-  createGuestPlayerId,
-  deleteCloudLeaderboardProfile,
-  deleteServerLeaderboardProfile,
-  deriveEmailAccountKey,
-  fetchCloudPlayerProfile,
+  deleteAuthenticatedAccount,
   fetchLeaderboardEntries,
-  fetchServerProfile,
+  fetchSessionLeaderboardProfile,
   formatPlayDuration,
   generateRandomNickname,
-  isValidEmailInput,
+  isValidPasswordInput,
   loadCachedLeaderboard,
+  loadEmptyPlayerProfile,
   loadLocalPlayerProfile,
-  mergeLeaderboardLists,
-  removeLocalLeaderboardEntry,
+  loginPasswordAccount,
+  logoutPasswordAccount,
+  registerPasswordAccount,
   sanitizeNicknameInput,
   saveLocalPlayerProfile,
-  subscribeLeaderboardEntries,
-  syncLeaderboardProfile,
-  syncServerLeaderboardProfile,
+  syncAuthenticatedPlaytime,
   upsertLocalLeaderboardEntry,
+  type AuthErrorCode,
   type LeaderboardEntry,
   type LocalPlayerProfile,
 } from './utils/leaderboard';
@@ -222,6 +232,16 @@ const MANUAL_UA_AIRFIELD_SQUADRONS: RussianAircraftId[][] = [
   ['mig29ua', 'su24m', 'f16-cap', 'mirage2000-cap', 'mi8-hunter'],
   ['f16am', 'mig29ua', 'f16-cap', 'mirage2000-cap', 'mi8-hunter'],
 ];
+
+function formatEtaSec(sec: number, lang: AppLang): string {
+  const s = Math.max(0, Math.round(sec));
+  const secUnit = lang === 'en' ? 's' : 'с';
+  const minUnit = lang === 'uk' ? 'хв' : lang === 'en' ? 'm' : 'м';
+  if (s < 60) return `${s} ${secUnit}`;
+  const mins = Math.floor(s / 60);
+  const remS = s % 60;
+  return `${mins}${minUnit} ${remS}${secUnit}`;
+}
 
 function detectMobileViewport(): boolean {
   if (typeof window === 'undefined') return false;
@@ -282,27 +302,26 @@ export default function App() {
   const [aiOutcome, setAiOutcome] = useState<'defeat' | 'victory'>('defeat');
   const [savedSandbox, setSavedSandbox] = useState<SandboxSaveData | null>(() => loadSandboxState());
   const [playerProfile, setPlayerProfile] = useState<LocalPlayerProfile>(() => loadLocalPlayerProfile());
-  const [nicknameDraft, setNicknameDraft] = useState<string>(() => loadLocalPlayerProfile().nickname);
-  const [emailDraft, setEmailDraft] = useState<string>(() => loadLocalPlayerProfile().linkedEmailLabel ?? '');
-  const [emailBusy, setEmailBusy] = useState<boolean>(false);
-  const [emailStatusMsg, setEmailStatusMsg] = useState<{ text: string; tone: 'ok' | 'warn' } | null>(null);
+  const [leaderboardSessionActive, setLeaderboardSessionActive] = useState<boolean>(false);
+  const [authMode, setAuthMode] = useState<'register' | 'login'>('register');
+  const [creatingAnotherAccount, setCreatingAnotherAccount] = useState<boolean>(false);
+  const [nicknameDraft, setNicknameDraft] = useState<string>('');
+  const [passwordDraft, setPasswordDraft] = useState<string>('');
+  const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState<boolean>(false);
   const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>(() => loadCachedLeaderboard());
   const [leaderboardLoading, setLeaderboardLoading] = useState<boolean>(false);
-  const [authReady, setAuthReady] = useState<boolean>(false);
-  const [authUser, setAuthUser] = useState<User | null>(null);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
-  const [authFeedback, setAuthFeedback] = useState<string | null>(null);
-  const [authUnauthorizedHost, setAuthUnauthorizedHost] = useState<string | null>(null);
-  const [domainCopiedFlash, setDomainCopiedFlash] = useState<boolean>(false);
-  const [nickSavedFlash, setNickSavedFlash] = useState<boolean>(false);
-  const [nickDeletedFlash, setNickDeletedFlash] = useState<boolean>(false);
+  const [authStatusMsg, setAuthStatusMsg] = useState<{
+    text: string;
+    tone: 'ok' | 'warn';
+    quickAction?: 'login' | 'register';
+  } | null>(null);
   const pendingPlaySyncSecRef = useRef<number>(0);
   const playerProfileRef = useRef<LocalPlayerProfile>(playerProfile);
   playerProfileRef.current = playerProfile;
-  const nicknameDraftRef = useRef<string>(nicknameDraft);
-  nicknameDraftRef.current = nicknameDraft;
-  const authUserRef = useRef<User | null>(authUser);
-  authUserRef.current = authUser;
+  const leaderboardSessionActiveRef = useRef<boolean>(leaderboardSessionActive);
+  leaderboardSessionActiveRef.current = leaderboardSessionActive;
   const [sandboxExitPromptOpen, setSandboxExitPromptOpen] = useState<boolean>(false);
   const [restoreStatsTrigger, setRestoreStatsTrigger] = useState<{
     seq: number;
@@ -311,13 +330,20 @@ export default function App() {
   const lastSavedFingerprintRef = useRef<string | null>(null);
 
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>('all');
+  const [geran5Unlocked, setGeran5UnlockedState] = useState<boolean>(() => isGeran5Unlocked());
+  const geran5UnlockedRef = useRef<boolean>(geran5Unlocked);
+  geran5UnlockedRef.current = geran5Unlocked;
+  const [holidayTreeOpen, setHolidayTreeOpen] = useState<boolean>(false);
   const [pendingPlacement, setPendingPlacement] = useState<PendingPlacement | null>(null);
   const [launchers, setLaunchers] = useState<PlacedLauncher[]>([]);
   const [airfields, setAirfields] = useState<PlacedAirfield[]>([]);
   const [airDefenses, setAirDefenses] = useState<PlacedAirDefense[]>([]);
   const [buildings, setBuildings] = useState<PlacedBuilding[]>([]);
 
-  const [selectedLauncherId, setSelectedLauncherId] = useState<string | null>(null);
+  const [selectedLauncherIds, setSelectedLauncherIds] = useState<string[]>([]);
+  const [isMobileMultiSelect, setIsMobileMultiSelect] = useState<boolean>(false);
+  const [aiEvadePvo, setAiEvadePvo] = useState<boolean>(false);
+  const selectedLauncherId = selectedLauncherIds[0] ?? null;
   const [selectedAirfieldId, setSelectedAirfieldId] = useState<string | null>(null);
   const [airfieldLaunchPoint, setAirfieldLaunchPoint] = useState<RoutePoint | null>(null);
   const [airfieldMissileWaypoints, setAirfieldMissileWaypoints] = useState<RoutePoint[]>([]);
@@ -337,6 +363,7 @@ export default function App() {
 
   const [isMobile, setIsMobile] = useState<boolean>(() => detectMobileViewport());
   const [mobileSteerDir, setMobileSteerDir] = useState<-1 | 0 | 1>(0);
+  const [desktopJoystickOpen, setDesktopJoystickOpen] = useState<boolean>(false);
 
   // Mid-flight dynamic route steering & Shahed nose follow-cam
   const [selectedFlight, setSelectedFlight] = useState<SelectedFlightInfo | null>(null);
@@ -456,7 +483,10 @@ export default function App() {
   const aiMoneyRef = useRef(AI_STARTING_MONEY);
   const aiDailyBuiltRef = useRef<{ day: number; count: number }>({ day: 1, count: 0 });
   const aiDirectorCooldownRef = useRef(1.8);
+  const aiDecoyCooldownRef = useRef(8.0);
+  const aiRelocateCooldownRef = useRef(12.0);
   const aiInterceptorCooldownRef = useRef(4.0);
+  const aiReconCooldownRef = useRef(8.0);
   const aiWaveNumberRef = useRef(aiWaveNumber);
   aiWaveNumberRef.current = aiWaveNumber;
   const aiWaveCountdownRef = useRef(aiWaveCountdownSec);
@@ -486,6 +516,7 @@ export default function App() {
   useEffect(() => {
     if (!selectedFlight) {
       setMobileSteerDir(0);
+      setDesktopJoystickOpen(false);
     }
   }, [selectedFlight]);
 
@@ -525,6 +556,13 @@ export default function App() {
     document.addEventListener('click', onButtonClick);
     return () => document.removeEventListener('click', onButtonClick);
   }, []);
+
+  useEffect(() => {
+    soundFx.setMenuMusicPlaying(gameScreen === 'menu');
+    return () => {
+      soundFx.setMenuMusicPlaying(false);
+    };
+  }, [gameScreen]);
 
   // Tick airfield production queues (aircraft 4.5s, missile batches 1.2s / single 0.5s concurrently)
   useEffect(() => {
@@ -600,500 +638,252 @@ export default function App() {
   const refreshLeaderboard = useCallback(async () => {
     setLeaderboardLoading(true);
     try {
-      const mergedRemote = await fetchLeaderboardEntries();
-      const prof = playerProfileRef.current;
-      const merged = prof.nickname && !prof.publicId && !authUserRef.current
-        ? upsertLocalLeaderboardEntry(mergedRemote, prof)
-        : mergedRemote;
-      setLeaderboardEntries(merged);
+      const entries = await fetchLeaderboardEntries();
+      setLeaderboardEntries(entries);
     } finally {
       setLeaderboardLoading(false);
     }
   }, []);
 
-  const flushPlaytimeSync = useCallback(async (forceNickname?: string, extraSeconds = 0) => {
+  const flushPlaytimeSync = useCallback(async () => {
+    if (!leaderboardSessionActiveRef.current) return;
     const prof = playerProfileRef.current;
-    const activeNick = sanitizeNicknameInput(forceNickname ?? prof.nickname);
-    if (!activeNick) return;
-    const pending = pendingPlaySyncSecRef.current + extraSeconds;
+    if (!prof.nickname || !prof.playerId) return;
+    const pending = pendingPlaySyncSecRef.current;
+    if (pending <= 0) return;
     pendingPlaySyncSecRef.current = 0;
-    const currentUser = authUserRef.current;
 
-    if (currentUser) {
-      const syncedCloud = await syncLeaderboardProfile({
-        uid: currentUser.uid,
-        nickname: activeNick,
-        addSeconds: pending,
-      });
-      const nextProfile: LocalPlayerProfile = {
-        ...prof,
-        playerId: currentUser.uid,
-        publicId: null,
-        nickname: syncedCloud?.nickname ?? activeNick,
-        totalSeconds: Math.max(prof.totalSeconds, syncedCloud?.totalSeconds ?? prof.totalSeconds),
-        boundUid: currentUser.uid,
-        linkedEmailLabel: currentUser.email ?? prof.linkedEmailLabel ?? null,
-      };
-      playerProfileRef.current = nextProfile;
-      setPlayerProfile(nextProfile);
-      saveLocalPlayerProfile(nextProfile);
-      setLeaderboardEntries((prev) => upsertLocalLeaderboardEntry(prev, nextProfile));
-      return;
-    }
-
-    const serverRes = await syncServerLeaderboardProfile({
-      accountKey: prof.playerId,
-      nickname: activeNick,
-      addSeconds: pending,
-      initialSeconds: prof.totalSeconds,
-    });
+    const serverRes = await syncAuthenticatedPlaytime(pending);
+    if (!serverRes) return;
 
     const nextProfile: LocalPlayerProfile = {
-      ...prof,
-      playerId: prof.playerId,
-      publicId: serverRes?.entry.playerId ?? prof.publicId ?? null,
-      nickname: serverRes?.entry.nickname ?? activeNick,
-      totalSeconds: Math.max(prof.totalSeconds, serverRes?.entry.totalSeconds ?? prof.totalSeconds),
-      boundUid: null,
+      playerId: serverRes.entry.playerId,
+      nickname: serverRes.entry.nickname,
+      totalSeconds: serverRes.entry.totalSeconds,
     };
-
     playerProfileRef.current = nextProfile;
     setPlayerProfile(nextProfile);
     saveLocalPlayerProfile(nextProfile);
-    setLeaderboardEntries((prev) =>
-      upsertLocalLeaderboardEntry(
-        serverRes ? mergeLeaderboardLists(prev, serverRes.entries) : prev,
-        nextProfile,
-      ),
+    setLeaderboardEntries(
+      serverRes.entries.length > 0
+        ? serverRes.entries
+        : upsertLocalLeaderboardEntry([], nextProfile),
     );
   }, []);
 
-  const handleSaveNickname = useCallback(
-    async (explicitNick?: string) => {
-      const cleaned = sanitizeNicknameInput(explicitNick ?? nicknameDraft);
-      if (!cleaned) return;
-      soundFx.playUiClick('confirm');
-      setAuthFeedback(null);
-      setEmailStatusMsg(null);
-      setNickDeletedFlash(false);
-      const prevProf = playerProfileRef.current;
-      const currentUser = authUserRef.current;
-      const updatedProfile: LocalPlayerProfile = {
-        ...prevProf,
-        playerId: currentUser?.uid ?? prevProf.playerId,
-        nickname: cleaned,
-        boundUid: currentUser?.uid ?? prevProf.boundUid ?? null,
-      };
-      playerProfileRef.current = updatedProfile;
-      setPlayerProfile(updatedProfile);
-      setNicknameDraft(cleaned);
-      saveLocalPlayerProfile(updatedProfile);
-      setLeaderboardEntries((prev) => upsertLocalLeaderboardEntry(prev, updatedProfile));
-
-      await flushPlaytimeSync(cleaned, 0);
-      setNickSavedFlash(true);
-      window.setTimeout(() => setNickSavedFlash(false), 2400);
+  const mapAuthErrorToMessage = useCallback(
+    (code: AuthErrorCode | undefined, nick: string): { text: string; quickAction?: 'login' | 'register' } => {
+      switch (code) {
+        case 'INVALID_NICKNAME':
+          return { text: t.errInvalidNick };
+        case 'INVALID_PASSWORD':
+          return { text: t.errInvalidPassword };
+        case 'NICKNAME_TAKEN':
+          return { text: t.errNicknameTaken(nick), quickAction: 'login' };
+        case 'ACCOUNT_NOT_FOUND':
+          return { text: t.errAccountNotFound(nick), quickAction: 'register' };
+        case 'WRONG_PASSWORD':
+          return { text: t.errWrongPassword };
+        case 'TOO_MANY_ATTEMPTS':
+          return { text: t.errTooManyAttempts };
+        default:
+          return { text: t.errAuthGeneric };
+      }
     },
-    [flushPlaytimeSync, nicknameDraft],
+    [t],
   );
 
-  const handleLinkOrRestoreEmail = useCallback(async () => {
-    const normalized = emailDraft.trim().toLowerCase();
-    if (!isValidEmailInput(normalized)) {
+  const handleSubmitPasswordAuth = useCallback(async () => {
+    const cleanedNick = sanitizeNicknameInput(nicknameDraft);
+    if (!cleanedNick) {
       soundFx.playUiClick('back');
-      setEmailStatusMsg({ text: t.emailInvalidMsg, tone: 'warn' });
+      setAuthStatusMsg({ text: t.errInvalidNick, tone: 'warn' });
       return;
     }
-    soundFx.playUiClick('confirm');
-    setEmailBusy(true);
-    setEmailStatusMsg(null);
-    setAuthFeedback(null);
-    try {
-      const emailKey = await deriveEmailAccountKey(normalized);
-      if (!emailKey) {
-        setEmailStatusMsg({ text: t.emailInvalidMsg, tone: 'warn' });
-        return;
-      }
-
-      const prevProf = playerProfileRef.current;
-      const existingServer = await fetchServerProfile(emailKey);
-
-      if (existingServer) {
-        const mergedTotal = Math.max(existingServer.totalSeconds, prevProf.totalSeconds);
-        const restoredProfile: LocalPlayerProfile = {
-          playerId: emailKey,
-          publicId: existingServer.playerId,
-          nickname: existingServer.nickname,
-          totalSeconds: mergedTotal,
-          boundUid: prevProf.boundUid ?? null,
-          linkedEmailLabel: normalized,
-        };
-        if (prevProf.playerId !== emailKey) {
-          void deleteServerLeaderboardProfile(prevProf.playerId);
-          setLeaderboardEntries((prev) =>
-            removeLocalLeaderboardEntry(
-              prev,
-              prevProf.publicId || prevProf.playerId,
-            ),
-          );
-        }
-        if (mergedTotal > existingServer.totalSeconds) {
-          await syncServerLeaderboardProfile({
-            accountKey: emailKey,
-            nickname: existingServer.nickname,
-            addSeconds: mergedTotal - existingServer.totalSeconds,
-            initialSeconds: existingServer.totalSeconds,
-          });
-        }
-        playerProfileRef.current = restoredProfile;
-        setPlayerProfile(restoredProfile);
-        setNicknameDraft(existingServer.nickname);
-        setEmailDraft(normalized);
-        saveLocalPlayerProfile(restoredProfile);
-        setLeaderboardEntries((prev) => upsertLocalLeaderboardEntry(prev, restoredProfile));
-        setEmailStatusMsg({ text: t.emailRestoredBadge, tone: 'ok' });
-        return;
-      }
-
-      // First time linking this email: migrate current local profile onto this email key
-      const currentNick = sanitizeNicknameInput(prevProf.nickname || nicknameDraftRef.current);
-      if (prevProf.playerId !== emailKey) {
-        void deleteServerLeaderboardProfile(prevProf.playerId);
-        setLeaderboardEntries((prev) =>
-          removeLocalLeaderboardEntry(prev, prevProf.publicId || prevProf.playerId),
-        );
-      }
-
-      let publicId: string | null = null;
-      if (currentNick) {
-        const synced = await syncServerLeaderboardProfile({
-          accountKey: emailKey,
-          nickname: currentNick,
-          addSeconds: 0,
-          initialSeconds: prevProf.totalSeconds,
-        });
-        if (synced) {
-          publicId = synced.entry.playerId;
-          setLeaderboardEntries((prev) => mergeLeaderboardLists(prev, synced.entries));
-        }
-      }
-
-      const boundProfile: LocalPlayerProfile = {
-        playerId: emailKey,
-        publicId,
-        nickname: currentNick,
-        totalSeconds: prevProf.totalSeconds,
-        boundUid: prevProf.boundUid ?? null,
-        linkedEmailLabel: normalized,
-      };
-      playerProfileRef.current = boundProfile;
-      setPlayerProfile(boundProfile);
-      if (currentNick) setNicknameDraft(currentNick);
-      setEmailDraft(normalized);
-      saveLocalPlayerProfile(boundProfile);
-      setEmailStatusMsg({ text: t.emailLinkedNote, tone: 'ok' });
-    } finally {
-      setEmailBusy(false);
+    if (!isValidPasswordInput(passwordDraft)) {
+      soundFx.playUiClick('back');
+      setAuthStatusMsg({ text: t.errInvalidPassword, tone: 'warn' });
+      return;
     }
-  }, [emailDraft, t.emailInvalidMsg, t.emailLinkedNote, t.emailRestoredBadge]);
 
-  const handleUnlinkEmail = useCallback(() => {
-    soundFx.playUiClick('back');
-    setEmailStatusMsg(null);
-    const prevProf = playerProfileRef.current;
-    const nextProf: LocalPlayerProfile = {
-      ...prevProf,
-      playerId: createGuestPlayerId(),
-      publicId: null,
-      linkedEmailLabel: null,
-    };
-    playerProfileRef.current = nextProf;
-    setPlayerProfile(nextProf);
-    setEmailDraft('');
-    saveLocalPlayerProfile(nextProf);
-  }, []);
-
-  const handleDeleteNickname = useCallback(async () => {
-    const prevProf = playerProfileRef.current;
-    if (!prevProf.nickname && !nicknameDraftRef.current.trim()) return;
-    soundFx.playUiClick('back');
-    setAuthFeedback(null);
-    setEmailStatusMsg(null);
-    setNickSavedFlash(false);
-    const currentUser = authUserRef.current;
-    const nextProfile: LocalPlayerProfile = {
-      playerId: currentUser?.uid ?? prevProf.playerId,
-      publicId: null,
-      nickname: '',
-      totalSeconds: 0,
-      boundUid: currentUser?.uid ?? prevProf.boundUid ?? null,
-      linkedEmailLabel: prevProf.linkedEmailLabel ?? null,
-    };
-    pendingPlaySyncSecRef.current = 0;
-    playerProfileRef.current = nextProfile;
-    setPlayerProfile(nextProfile);
-    setNicknameDraft('');
-    saveLocalPlayerProfile(nextProfile);
-    setLeaderboardEntries((prev) => {
-      let updated = removeLocalLeaderboardEntry(prev, prevProf.playerId);
-      if (prevProf.publicId) {
-        updated = removeLocalLeaderboardEntry(updated, prevProf.publicId);
-      }
-      if (currentUser?.uid && currentUser.uid !== prevProf.playerId) {
-        updated = removeLocalLeaderboardEntry(updated, currentUser.uid);
-      }
-      return updated;
-    });
-    try {
-      await deleteServerLeaderboardProfile(prevProf.playerId);
-      if (currentUser) {
-        if (currentUser.uid !== prevProf.playerId) {
-          await deleteServerLeaderboardProfile(currentUser.uid);
-        }
-        await deleteCloudLeaderboardProfile(currentUser.uid);
-      }
-      setNickDeletedFlash(true);
-      window.setTimeout(() => setNickDeletedFlash(false), 2200);
-    } catch (error) {
-      console.error('Failed to delete nickname from leaderboard:', error);
-      setAuthFeedback(t.authErrorGeneric);
-    }
-  }, [t.authErrorGeneric]);
-
-  const handleRandomNickname = useCallback(() => {
-    const randomNick = generateRandomNickname(lang);
-    setNicknameDraft(randomNick);
-    void handleSaveNickname(randomNick);
-  }, [handleSaveNickname, lang]);
-
-  const handleCopyUnauthorizedDomain = useCallback(async () => {
-    if (!authUnauthorizedHost || typeof navigator === 'undefined' || !navigator.clipboard) return;
-    soundFx.playUiClick('tap');
-    try {
-      await navigator.clipboard.writeText(authUnauthorizedHost);
-      setDomainCopiedFlash(true);
-      window.setTimeout(() => setDomainCopiedFlash(false), 2000);
-    } catch {
-      // Clipboard blocked in restricted context
-    }
-  }, [authUnauthorizedHost]);
-
-  const handleGoogleSignIn = useCallback(async () => {
-    // Invoke popup synchronously on click gesture before any sound/state side-effects
-    const signInPromise = signInWithGoogleAccount();
     soundFx.playUiClick('confirm');
     setAuthBusy(true);
-    setAuthFeedback(null);
-    setAuthUnauthorizedHost(null);
+    setAuthStatusMsg(null);
+    setDeleteConfirmOpen(false);
     try {
-      await signInPromise;
-    } catch (error) {
-      const code =
-        error && typeof error === 'object' && 'code' in error
-          ? String((error as { code?: unknown }).code)
-          : '';
-      if (code === 'auth/popup-blocked') {
-        setAuthFeedback(t.authPopupBlocked);
-      } else if (code === 'auth/unauthorized-domain') {
-        const currentHost =
-          typeof window !== 'undefined' && window.location.hostname
-            ? window.location.hostname
-            : 'unknown-host';
-        setAuthUnauthorizedHost(currentHost);
-        setAuthFeedback(t.authUnauthorizedDomain);
-      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setAuthFeedback(t.authPopupCancelled);
-      } else {
-        console.error('Google sign-in failed:', error);
-        setAuthFeedback(code ? `${t.authErrorGeneric} (${code})` : t.authErrorGeneric);
+      if (leaderboardSessionActiveRef.current && pendingPlaySyncSecRef.current > 0) {
+        await flushPlaytimeSync();
       }
+
+      const res =
+        authMode === 'register'
+          ? await registerPasswordAccount(cleanedNick, passwordDraft)
+          : await loginPasswordAccount(cleanedNick, passwordDraft);
+
+      if (!res.ok || !res.entry) {
+        const mapped = mapAuthErrorToMessage(res.error, cleanedNick);
+        setAuthStatusMsg({
+          text: mapped.text,
+          tone: 'warn',
+          quickAction: mapped.quickAction,
+        });
+        return;
+      }
+
+      const nextProfile: LocalPlayerProfile = {
+        playerId: res.entry.playerId,
+        nickname: res.entry.nickname,
+        totalSeconds: res.entry.totalSeconds,
+      };
+      pendingPlaySyncSecRef.current = 0;
+      leaderboardSessionActiveRef.current = true;
+      setLeaderboardSessionActive(true);
+      setCreatingAnotherAccount(false);
+      playerProfileRef.current = nextProfile;
+      setPlayerProfile(nextProfile);
+      saveLocalPlayerProfile(nextProfile);
+      setNicknameDraft('');
+      setPasswordDraft('');
+      setShowPassword(false);
+      if (res.entries && res.entries.length > 0) {
+        setLeaderboardEntries(res.entries);
+      } else {
+        setLeaderboardEntries((prev) => upsertLocalLeaderboardEntry(prev, nextProfile));
+      }
+      setAuthStatusMsg({
+        text: authMode === 'register' ? t.accountCreatedBadge : t.accountLoggedInBadge,
+        tone: 'ok',
+      });
     } finally {
       setAuthBusy(false);
     }
-  }, [t.authErrorGeneric, t.authPopupBlocked, t.authPopupCancelled, t.authUnauthorizedDomain]);
+  }, [
+    authMode,
+    flushPlaytimeSync,
+    mapAuthErrorToMessage,
+    nicknameDraft,
+    passwordDraft,
+    t.accountCreatedBadge,
+    t.accountLoggedInBadge,
+    t.errInvalidNick,
+    t.errInvalidPassword,
+  ]);
 
-  const handleGoogleSignOut = useCallback(async () => {
+  const handleLogoutPasswordAccount = useCallback(async () => {
     soundFx.playUiClick('back');
     setAuthBusy(true);
-    setAuthFeedback(null);
+    setAuthStatusMsg(null);
+    setDeleteConfirmOpen(false);
     try {
-      if (pendingPlaySyncSecRef.current > 0 && playerProfileRef.current.nickname && authUserRef.current) {
+      if (leaderboardSessionActiveRef.current && pendingPlaySyncSecRef.current > 0) {
         await flushPlaytimeSync();
       }
-      await signOutGoogleAccount();
-      const freshGuest: LocalPlayerProfile = {
-        playerId: createGuestPlayerId(),
-        publicId: null,
-        nickname: '',
-        totalSeconds: 0,
-        boundUid: null,
-        linkedEmailLabel: null,
-      };
+      await logoutPasswordAccount();
+      const emptyProf = loadEmptyPlayerProfile();
       pendingPlaySyncSecRef.current = 0;
-      playerProfileRef.current = freshGuest;
-      setPlayerProfile(freshGuest);
+      leaderboardSessionActiveRef.current = false;
+      setLeaderboardSessionActive(false);
+      setCreatingAnotherAccount(false);
+      playerProfileRef.current = emptyProf;
+      setPlayerProfile(emptyProf);
+      saveLocalPlayerProfile(emptyProf);
       setNicknameDraft('');
-      setEmailDraft('');
-      saveLocalPlayerProfile(freshGuest);
+      setPasswordDraft('');
+      setAuthMode('login');
     } finally {
       setAuthBusy(false);
     }
   }, [flushPlaytimeSync]);
 
-  // Listen to Google Auth state and restore/bind the player's cloud nickname by Chrome Google account UID
+  const handleDeletePasswordAccount = useCallback(async () => {
+    if (!leaderboardSessionActiveRef.current) return;
+    soundFx.playUiClick('back');
+    setAuthBusy(true);
+    setAuthStatusMsg(null);
+    try {
+      const res = await deleteAuthenticatedAccount();
+      if (!res.ok) {
+        setAuthStatusMsg({ text: t.errAuthGeneric, tone: 'warn' });
+        return;
+      }
+      const emptyProf = loadEmptyPlayerProfile();
+      pendingPlaySyncSecRef.current = 0;
+      leaderboardSessionActiveRef.current = false;
+      setLeaderboardSessionActive(false);
+      setCreatingAnotherAccount(false);
+      setDeleteConfirmOpen(false);
+      playerProfileRef.current = emptyProf;
+      setPlayerProfile(emptyProf);
+      saveLocalPlayerProfile(emptyProf);
+      setNicknameDraft('');
+      setPasswordDraft('');
+      setAuthMode('register');
+      if (res.entries) {
+        setLeaderboardEntries(res.entries);
+      }
+      setAuthStatusMsg({ text: t.accountDeletedBadge, tone: 'ok' });
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [t.accountDeletedBadge, t.errAuthGeneric]);
+
+  const handleRandomNickname = useCallback(() => {
+    soundFx.playUiClick('tap');
+    const randomNick = generateRandomNickname(lang);
+    setNicknameDraft(randomNick);
+    setAuthStatusMsg(null);
+  }, [lang]);
+
+  // Restore active password session (via HttpOnly session cookie) on startup
   useEffect(() => {
-    const fallbackTimer = window.setTimeout(() => setAuthReady(true), 1000);
-    let oneTapAttempted = false;
-    const unsubscribe = subscribeToAuthState(
-      (user) => {
-        window.clearTimeout(fallbackTimer);
-        setAuthUser(user);
-        authUserRef.current = user;
-        setAuthReady(true);
-
-        if (!user) {
-          if (!oneTapAttempted) {
-            oneTapAttempted = true;
-            void promptGoogleOneTap();
-          }
-          return;
-        }
-
-        void (async () => {
-          const cloudProfile = await fetchCloudPlayerProfile(user.uid);
-          const prevLocal = playerProfileRef.current;
-          const isSameAccount = prevLocal.boundUid === user.uid;
-          const isUnboundGuest = !prevLocal.boundUid;
-
-          // Clean up any prior guest server row so this Google account has a single canonical Firestore entry
-          if (prevLocal.playerId && prevLocal.playerId !== user.uid && isUnboundGuest && !prevLocal.linkedEmailLabel) {
-            void deleteServerLeaderboardProfile(prevLocal.playerId);
-            setLeaderboardEntries((prev) =>
-              removeLocalLeaderboardEntry(prev, prevLocal.publicId || prevLocal.playerId),
-            );
-          }
-
-          if (cloudProfile) {
-            const guestExtra = isUnboundGuest ? Math.min(86400, Math.max(0, prevLocal.totalSeconds)) : 0;
-            const offlineExtra = isSameAccount
-              ? Math.min(86400, Math.max(0, prevLocal.totalSeconds - cloudProfile.totalSeconds))
-              : 0;
-            const addDelta = guestExtra + offlineExtra;
-            const restored: LocalPlayerProfile = {
-              playerId: user.uid,
-              publicId: null,
-              nickname: cloudProfile.nickname,
-              totalSeconds: cloudProfile.totalSeconds + addDelta,
-              boundUid: user.uid,
-              linkedEmailLabel: user.email ?? prevLocal.linkedEmailLabel ?? null,
-            };
-            playerProfileRef.current = restored;
-            setPlayerProfile(restored);
-            setNicknameDraft(cloudProfile.nickname);
-            if (user.email) setEmailDraft(user.email);
-            saveLocalPlayerProfile(restored);
-
-            if (addDelta > 0) {
-              const synced = await syncLeaderboardProfile({
-                uid: user.uid,
-                nickname: cloudProfile.nickname,
-                addSeconds: addDelta,
-              });
-              if (synced) {
-                const finalized: LocalPlayerProfile = {
-                  ...restored,
-                  totalSeconds: synced.totalSeconds,
-                };
-                playerProfileRef.current = finalized;
-                setPlayerProfile(finalized);
-                saveLocalPlayerProfile(finalized);
-              }
-            }
-            pendingPlaySyncSecRef.current = 0;
-          } else {
-            const candidateNick = sanitizeNicknameInput(
-              isUnboundGuest || isSameAccount ? prevLocal.nickname || nicknameDraftRef.current : '',
-            );
-            const candidateSeconds =
-              isUnboundGuest || isSameAccount ? Math.max(0, prevLocal.totalSeconds) : 0;
-            const boundProfile: LocalPlayerProfile = {
-              playerId: user.uid,
-              publicId: null,
-              nickname: candidateNick,
-              totalSeconds: candidateSeconds,
-              boundUid: user.uid,
-              linkedEmailLabel: user.email ?? prevLocal.linkedEmailLabel ?? null,
-            };
-            playerProfileRef.current = boundProfile;
-            setPlayerProfile(boundProfile);
-            setNicknameDraft(candidateNick);
-            if (user.email) setEmailDraft(user.email);
-            saveLocalPlayerProfile(boundProfile);
-
-            if (candidateNick) {
-              await syncLeaderboardProfile({
-                uid: user.uid,
-                nickname: candidateNick,
-                addSeconds: candidateSeconds,
-              });
-              pendingPlaySyncSecRef.current = 0;
-            }
-          }
-        })();
-      },
-      (error) => {
-        console.error('Firebase Auth state error:', error);
-        window.clearTimeout(fallbackTimer);
-        setAuthReady(true);
-      },
-    );
+    let cancelled = false;
+    void (async () => {
+      const sessionRes = await fetchSessionLeaderboardProfile();
+      if (cancelled) return;
+      if (sessionRes.authenticated && sessionRes.entry) {
+        const nextProfile: LocalPlayerProfile = {
+          playerId: sessionRes.entry.playerId,
+          nickname: sessionRes.entry.nickname,
+          totalSeconds: sessionRes.entry.totalSeconds,
+        };
+        leaderboardSessionActiveRef.current = true;
+        setLeaderboardSessionActive(true);
+        playerProfileRef.current = nextProfile;
+        setPlayerProfile(nextProfile);
+        saveLocalPlayerProfile(nextProfile);
+      } else if (sessionRes.reachable) {
+        const emptyProf = loadEmptyPlayerProfile();
+        leaderboardSessionActiveRef.current = false;
+        setLeaderboardSessionActive(false);
+        playerProfileRef.current = emptyProf;
+        setPlayerProfile(emptyProf);
+        saveLocalPlayerProfile(emptyProf);
+      }
+    })();
     return () => {
-      window.clearTimeout(fallbackTimer);
-      unsubscribe();
+      cancelled = true;
     };
   }, []);
 
-  // Load/subscribe global leaderboard on menu title and Leaders screen
+  // Load/poll global leaderboard on menu title and Leaders screen
   useEffect(() => {
-    if (gameScreen === 'menu' && menuStep === 'leaders') {
-      prewarmGoogleAuth();
-      if (!authUser) {
-        void promptGoogleOneTap();
-      }
-    }
-    if (!authReady) return;
     if (gameScreen !== 'menu' || (menuStep !== 'title' && menuStep !== 'leaders')) return;
-
-    const pollId =
-      menuStep === 'leaders'
-        ? window.setInterval(() => {
-            void refreshLeaderboard();
-          }, 8000)
-        : null;
-
-    if (authUser) {
-      setLeaderboardLoading(true);
-      const unsubscribe = subscribeLeaderboardEntries((entries) => {
-        setLeaderboardEntries(entries);
-        setLeaderboardLoading(false);
-      });
-      return () => {
-        if (pollId !== null) window.clearInterval(pollId);
-        unsubscribe();
-      };
-    }
-
     void refreshLeaderboard();
-    return () => {
-      if (pollId !== null) window.clearInterval(pollId);
-    };
-  }, [authReady, authUser, gameScreen, menuStep, refreshLeaderboard]);
 
-  // Track real active time played in game and sync periodically
+    if (menuStep !== 'leaders') return;
+    const pollId = window.setInterval(() => {
+      void refreshLeaderboard();
+    }, 8000);
+    return () => window.clearInterval(pollId);
+  }, [gameScreen, menuStep, refreshLeaderboard]);
+
+  // Track real active time played in game and sync periodically for authenticated password accounts
   useEffect(() => {
     if (gameScreen !== 'playing') return;
     const id = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!leaderboardSessionActiveRef.current || !playerProfileRef.current.nickname) return;
+
       const nextProfile: LocalPlayerProfile = {
         ...playerProfileRef.current,
         totalSeconds: playerProfileRef.current.totalSeconds + 1,
@@ -1103,14 +893,14 @@ export default function App() {
       saveLocalPlayerProfile(nextProfile);
       pendingPlaySyncSecRef.current += 1;
 
-      if (pendingPlaySyncSecRef.current >= 10 && nextProfile.nickname) {
+      if (pendingPlaySyncSecRef.current >= 10) {
         void flushPlaytimeSync();
       }
     }, 1000);
 
     return () => {
       window.clearInterval(id);
-      if (pendingPlaySyncSecRef.current > 0 && playerProfileRef.current.nickname) {
+      if (pendingPlaySyncSecRef.current > 0 && leaderboardSessionActiveRef.current) {
         void flushPlaytimeSync();
       }
     };
@@ -1199,6 +989,7 @@ export default function App() {
                 maxHp: bSpec.maxHp,
                 level: 1,
                 isAi: true,
+                isRevealed: false,
               },
             ]);
             builtSomething = true;
@@ -1281,6 +1072,7 @@ export default function App() {
                 maxHp: pSpec.maxHp,
                 headingDeg: 225,
                 isAi: true,
+                isRevealed: false,
               },
             ]);
             builtSomething = true;
@@ -1313,8 +1105,83 @@ export default function App() {
                 availableAircraftIds: afCand.availableAircraftIds,
                 salvoCount: Math.min(2, acSpec.missileCount),
                 isAi: true,
+                isRevealed: false,
               },
             ]);
+          }
+        }
+      }
+
+      // 4. Periodically deploy cheap inflatable PVO decoys to bait strikes
+      aiDecoyCooldownRef.current -= simDt;
+      if (aiDecoyCooldownRef.current <= 0) {
+        aiDecoyCooldownRef.current = 15 + Math.random() * 9;
+        const existingAiPvos = airDefensesRef.current.filter((p) => Boolean(p.isAi));
+        const activeDecoys = existingAiPvos.filter(
+          (p) => p.isDecoy && !p.decoyPopped && p.hp > 0,
+        );
+        const aiAfsNow = airfieldsRef.current.filter((a) => Boolean(a.isAi));
+        if (activeDecoys.length < 3 && (currentAiBuildings.length > 0 || aiAfsNow.length > 0)) {
+          const decoyCand = pickAiDecoyPvoCandidate(
+            currentAiBuildings,
+            aiAfsNow,
+            existingAiPvos,
+            aiMoneyRef.current,
+          );
+          if (decoyCand) {
+            aiMoneyRef.current = Math.max(0, aiMoneyRef.current - decoyCand.cost);
+            setAirDefenses((prev) => [
+              ...prev,
+              {
+                id: `ai_decoy_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                airDefenseId: decoyCand.airDefenseId,
+                lat: decoyCand.lat,
+                lng: decoyCand.lng,
+                ammo: 0,
+                maxAmmo: 0,
+                hp: 1,
+                maxHp: 1,
+                headingDeg: Math.round(Math.random() * 359),
+                isAi: true,
+                isRevealed: false,
+                isDecoy: true,
+                decoyPopped: false,
+              },
+            ]);
+          }
+        }
+      }
+
+      // 5. Periodically relocate surviving non-decoy AI PVOs & unfired ground launchers (leave stale ghost at lastSeenLat/Lng)
+      aiRelocateCooldownRef.current -= simDt;
+      if (aiRelocateCooldownRef.current <= 0) {
+        aiRelocateCooldownRef.current = 20 + Math.random() * 10;
+        const relocPvos = airDefensesRef.current.filter(
+          (p) => p.isAi && p.hp > 0 && !p.isDecoy,
+        );
+        if (relocPvos.length > 0) {
+          const pickPvo = relocPvos[Math.floor(Math.random() * relocPvos.length)];
+          const nextPos = pickRelocatedCoordsRu(pickPvo.lat, pickPvo.lng);
+          if (nextPos) {
+            setAirDefenses((prev) =>
+              prev.map((p) =>
+                p.id === pickPvo.id ? { ...p, lat: nextPos.lat, lng: nextPos.lng } : p,
+              ),
+            );
+          }
+        }
+        const relocLaunchers = launchersRef.current.filter(
+          (l) => l.isAi && !l.isNavalShip && l.ammo > 0,
+        );
+        if (relocLaunchers.length > 0) {
+          const pickL = relocLaunchers[Math.floor(Math.random() * relocLaunchers.length)];
+          const nextPos = pickRelocatedCoordsRu(pickL.lat, pickL.lng);
+          if (nextPos) {
+            setLaunchers((prev) =>
+              prev.map((l) =>
+                l.id === pickL.id ? { ...l, lat: nextPos.lat, lng: nextPos.lng } : l,
+              ),
+            );
           }
         }
       }
@@ -1340,6 +1207,80 @@ export default function App() {
         }
       }
 
+      // Autonomous AI Orlan-10 Reconnaissance UAV Sorties (discovers player objects in AI mode)
+      aiReconCooldownRef.current -= simDt;
+      if (aiReconCooldownRef.current <= 0) {
+        const activeAiReconLauncher = launchersRef.current.some(
+          (l) => Boolean(l.isAi) && l.munitionId === 'orlan-recon',
+        );
+        const playerAssetsForRecon = [
+          ...currentPlayerBuildings.map((b) => ({
+            lat: b.lat,
+            lng: b.lng,
+            isRevealedToAi: Boolean(b.isRevealedToAi),
+          })),
+          ...airDefensesRef.current
+            .filter((p) => !p.isAi && p.hp > 0)
+            .map((p) => ({
+              lat: p.lat,
+              lng: p.lng,
+              isRevealedToAi: Boolean(p.isRevealedToAi),
+            })),
+          ...airfieldsRef.current
+            .filter((a) => !a.isAi)
+            .map((a) => ({
+              lat: a.lat,
+              lng: a.lng,
+              isRevealedToAi: Boolean(a.isRevealedToAi),
+            })),
+          ...launchersRef.current
+            .filter((l) => !l.isAi)
+            .map((l) => ({
+              lat: l.lat,
+              lng: l.lng,
+              isRevealedToAi: Boolean(l.isRevealedToAi),
+            })),
+        ];
+        const hasUnrevealedAssets = playerAssetsForRecon.some((a) => !a.isRevealedToAi);
+        const shouldSendRecon =
+          !activeAiReconLauncher &&
+          (currentAiBuildings.length >= 1 || aiMoneyRef.current >= 260) &&
+          (hasUnrevealedAssets || (currentAiBuildings.length >= 2 && aiMoneyRef.current >= 220));
+        if (shouldSendRecon) {
+          const reconPlan = pickAiReconSortie(
+            aiMoneyRef.current,
+            playerAssetsForRecon,
+            aiWaveNumberRef.current + 1,
+          );
+          if (reconPlan) {
+            aiMoneyRef.current = Math.max(0, aiMoneyRef.current - reconPlan.cost);
+            aiReconCooldownRef.current = 24 + Math.random() * 10;
+            const rl = reconPlan.launcher;
+            setLaunchers((prev) => [
+              ...prev,
+              {
+                id: rl.id,
+                munitionId: rl.munitionId,
+                lat: rl.lat,
+                lng: rl.lng,
+                ammo: rl.ammo,
+                maxAmmo: rl.ammo,
+                lastLaunchAt: 0,
+                headingDeg: rl.headingDeg,
+                isAi: true,
+                isRevealed: false,
+              },
+            ]);
+            setPendingAiWaveOrders((prev) => [...prev, ...reconPlan.orders]);
+            setAiWaveSignal((n) => n + 1);
+          } else {
+            aiReconCooldownRef.current = 4.5;
+          }
+        } else {
+          aiReconCooldownRef.current = activeAiReconLauncher ? 12.0 : 5.0;
+        }
+      }
+
       // Autonomous AI Immediate Strike Purchases & Launches
       aiWaveCountdownRef.current -= simDt;
       if (aiWaveCountdownRef.current <= 0) {
@@ -1347,9 +1288,13 @@ export default function App() {
           .filter((p) => !p.isAi && p.hp > 0)
           .map((p) => ({
             id: p.id,
+            airDefenseId: p.airDefenseId,
             lat: p.lat,
             lng: p.lng,
+            hp: p.hp,
+            ammo: p.ammo,
             isRadar: Boolean(AIR_DEFENSE_BY_ID[p.airDefenseId].isRadar),
+            isRevealedToAi: Boolean(p.isRevealedToAi),
           }));
 
         // Allow AI to build a couple buildings first before spending on first strike, unless it already has surplus funds
@@ -1392,6 +1337,7 @@ export default function App() {
                 headingDeg: wl.headingDeg,
                 isAi: true,
                 isNavalShip: wl.isNavalShip,
+                isRevealed: false,
               },
             ]);
             setPendingAiWaveOrders((prev) => [...prev, ...strikePlan.orders]);
@@ -1448,7 +1394,9 @@ export default function App() {
     setBuildings([]);
     setAirfields([]);
     setPendingPlacement(null);
-    setSelectedLauncherId(null);
+    setSelectedLauncherIds([]);
+    setIsMobileMultiSelect(false);
+    setAiEvadePvo(false);
     setSelectedAirfieldId(null);
     setSelectedFlight(null);
     setMobileSteerDir(0);
@@ -1489,7 +1437,10 @@ export default function App() {
       dailyBuiltRef.current = { day: 1, count: 0 };
       aiDailyBuiltRef.current = { day: 1, count: 0 };
       aiDirectorCooldownRef.current = 1.4;
+      aiDecoyCooldownRef.current = 8.0;
+      aiRelocateCooldownRef.current = 12.0;
       aiInterceptorCooldownRef.current = 4.0;
+      aiReconCooldownRef.current = 8.0;
       aiWaveNumberRef.current = 0;
       setAiWaveNumber(0);
       aiWaveCountdownRef.current = 12;
@@ -1524,8 +1475,13 @@ export default function App() {
     dailyBuiltRef.current = { day: 1, count: 0 };
     aiDailyBuiltRef.current = { day: 1, count: 0 };
     aiMoneyRef.current = AI_STARTING_MONEY;
+    aiDecoyCooldownRef.current = 8.0;
+    aiRelocateCooldownRef.current = 12.0;
+    aiReconCooldownRef.current = 8.0;
     setPendingPlacement(null);
-    setSelectedLauncherId(null);
+    setSelectedLauncherIds([]);
+    setIsMobileMultiSelect(false);
+    setAiEvadePvo(false);
     setSelectedAirfieldId(null);
     setSelectedFlight(null);
     setMobileSteerDir(0);
@@ -1674,7 +1630,9 @@ export default function App() {
     setAiOutcome('defeat');
     setSandboxExitPromptOpen(false);
     setPendingPlacement(null);
-    setSelectedLauncherId(null);
+    setSelectedLauncherIds([]);
+    setIsMobileMultiSelect(false);
+    setAiEvadePvo(false);
     setSelectedAirfieldId(null);
     setSelectedFlight(null);
     setMobileSteerDir(0);
@@ -1789,8 +1747,9 @@ export default function App() {
           setSelectedAirfieldId(null);
         } else if (su57DropPoint) {
           setSu57DropPoint(null);
-        } else if (selectedLauncherId) {
-          setSelectedLauncherId(null);
+        } else if (selectedLauncherIds.length > 0) {
+          setSelectedLauncherIds([]);
+          setAiEvadePvo(false);
         } else if (selectedTelegramOblast) {
           setSelectedTelegramOblast(null);
         } else if (telegramOpen) {
@@ -1834,7 +1793,7 @@ export default function App() {
     airfieldLaunchPoint,
     selectedAirfieldId,
     su57DropPoint,
-    selectedLauncherId,
+    selectedLauncherIds.length,
     selectedTelegramOblast,
     telegramOpen,
     toggleMute,
@@ -1842,7 +1801,9 @@ export default function App() {
   ]);
 
   const clearSelectionModes = () => {
-    setSelectedLauncherId(null);
+    setSelectedLauncherIds([]);
+    setIsMobileMultiSelect(false);
+    setAiEvadePvo(false);
     setSelectedAirfieldId(null);
     setSelectedFlight(null);
     setMobileSteerDir(0);
@@ -1858,6 +1819,13 @@ export default function App() {
   };
 
   const handleSelectStrikeCatalog = (id: MunitionId) => {
+    if (id === 'geran-5' && !geran5UnlockedRef.current) {
+      soundFx.playBlocked();
+      showWarning(t.holidayGiftLockedHint);
+      setPendingPlacement(null);
+      setHolidayTreeOpen(true);
+      return;
+    }
     const spec = MUNITION_BY_ID[id];
     const isAlreadyPending = pendingPlacement?.kind === 'strike' && pendingPlacement.id === id;
     if (gameMode === 'ai') {
@@ -1999,10 +1967,12 @@ export default function App() {
       lastLaunchAt: 0,
       headingDeg: 0,
       isNavalShip: true,
+      isRevealedToAi: false,
     };
     setLaunchers((prev) => [...prev, newShip]);
     setPendingPlacement(null);
-    setSelectedLauncherId(null);
+    setSelectedLauncherIds([]);
+    setAiEvadePvo(false);
   }, []);
 
   const handleDeployPresetAirbase = (preset: RussianAirbasePreset) => {
@@ -2052,6 +2022,7 @@ export default function App() {
       hangarAircraft: {},
       missileStock: {},
       productionQueue: [],
+      isRevealedToAi: false,
     };
     setAirfields((prev) => [...prev, newAirfield]);
     setFocusCoords({ lat: preset.lat, lng: preset.lng, zoom: 6 });
@@ -2103,11 +2074,13 @@ export default function App() {
             hangarAircraft: {},
             missileStock: {},
             productionQueue: [],
+            isRevealedToAi: false,
           },
         ];
       });
       setPendingPlacement(null);
-      setSelectedLauncherId(null);
+      setSelectedLauncherIds([]);
+      setAiEvadePvo(false);
       setSelectedFlight(null);
       setIsPlottingFlightRoute(false);
       setFlightRouteWaypoints([]);
@@ -2122,7 +2095,9 @@ export default function App() {
 
   const handleSelectAirfield = useCallback((id: string | null) => {
     setPendingPlacement(null);
-    setSelectedLauncherId(null);
+    setSelectedLauncherIds([]);
+    setIsMobileMultiSelect(false);
+    setAiEvadePvo(false);
     setSelectedFlight(null);
     setIsPlottingFlightRoute(false);
     setFlightRouteWaypoints([]);
@@ -2160,7 +2135,9 @@ export default function App() {
   const handleSelectFlight = useCallback((info: SelectedFlightInfo | null) => {
     if (info) {
       setPendingPlacement(null);
-      setSelectedLauncherId(null);
+      setSelectedLauncherIds([]);
+      setIsMobileMultiSelect(false);
+      setAiEvadePvo(false);
       setSelectedAirfieldId(null);
       setAirfieldLaunchPoint(null);
       setAirfieldMissileWaypoints([]);
@@ -2538,6 +2515,13 @@ export default function App() {
 
   const handlePlaceStrikeLauncher = useCallback(
     (munitionId: MunitionId, lat: number, lng: number) => {
+      if (munitionId === 'geran-5' && !geran5UnlockedRef.current) {
+        soundFx.playBlocked();
+        showWarning(getUiText(langRef.current).holidayGiftLockedHint);
+        setPendingPlacement(null);
+        setHolidayTreeOpen(true);
+        return;
+      }
       const spec = MUNITION_BY_ID[munitionId];
       if (gameModeRef.current === 'ai') {
         const strikeCost = spec.cost ?? 0;
@@ -2566,10 +2550,12 @@ export default function App() {
         maxAmmo: spec.maxAmmo,
         lastLaunchAt: 0,
         headingDeg: 45,
+        isRevealedToAi: false,
       };
       setLaunchers((prev) => [...prev, newLauncher]);
       setPendingPlacement(null);
-      setSelectedLauncherId(null);
+      setSelectedLauncherIds([]);
+      setAiEvadePvo(false);
     },
     [showWarning],
   );
@@ -2607,6 +2593,7 @@ export default function App() {
         hp: spec.maxHp,
         maxHp: spec.maxHp,
         headingDeg: 0,
+        isRevealedToAi: false,
       };
       setAirDefenses((prev) => [...prev, newPvo]);
       setPendingPlacement(null);
@@ -2652,6 +2639,7 @@ export default function App() {
         hp: spec.maxHp,
         maxHp: spec.maxHp,
         level: 1,
+        isRevealedToAi: false,
       };
       setBuildings((prev) => [...prev, newBuilding]);
       setPendingPlacement(null);
@@ -2673,8 +2661,74 @@ export default function App() {
     setRouteWaypoints([]);
     setRouteLaunchCount(1);
     setRouteRadiusKm(0);
-    setSelectedLauncherId(id);
+    if (!id) {
+      setSelectedLauncherIds([]);
+      setAiEvadePvo(false);
+    } else {
+      setSelectedLauncherIds([id]);
+    }
   }, []);
+
+  const handleSelectLaunchers = useCallback((ids: string[]) => {
+    const unique = Array.from(new Set(ids));
+    setPendingPlacement(null);
+    setSelectedAirfieldId(null);
+    setSelectedFlight(null);
+    setIsPlottingFlightRoute(false);
+    setFlightRouteWaypoints([]);
+    setAirfieldLaunchPoint(null);
+    setAirfieldMissileWaypoints([]);
+    setAirfieldModalTab(null);
+    setSu57DropPoint(null);
+    setIsPlottingRoute(false);
+    setRouteWaypoints([]);
+    setRouteLaunchCount(1);
+    setRouteRadiusKm(0);
+    setSelectedLauncherIds(unique);
+    if (unique.length === 0) {
+      setAiEvadePvo(false);
+    }
+  }, []);
+
+  const handleToggleSelectLauncher = useCallback((id: string) => {
+    setPendingPlacement(null);
+    setSelectedAirfieldId(null);
+    setSelectedFlight(null);
+    setIsPlottingFlightRoute(false);
+    setFlightRouteWaypoints([]);
+    setAirfieldLaunchPoint(null);
+    setAirfieldMissileWaypoints([]);
+    setAirfieldModalTab(null);
+    setSu57DropPoint(null);
+    setIsPlottingRoute(false);
+    setRouteWaypoints([]);
+    setRouteLaunchCount(1);
+    setRouteRadiusKm(0);
+    setSelectedLauncherIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
+      if (next.length === 0) {
+        setAiEvadePvo(false);
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    setSelectedLauncherIds((prev) => {
+      if (prev.length === 0) return prev;
+      const aliveIds = new Set(launchers.filter((l) => !l.isAi).map((l) => l.id));
+      const next = prev.filter((id) => aliveIds.has(id));
+      if (next.length === prev.length) return prev;
+      if (next.length === 0) {
+        setIsPlottingRoute(false);
+        setRouteWaypoints([]);
+        setRouteLaunchCount(1);
+        setRouteRadiusKm(0);
+        setAiEvadePvo(false);
+      }
+      return next;
+    });
+  }, [launchers]);
 
   const handleLaunchStarted = useCallback((launcherId: string, headingDeg: number) => {
     const now = Date.now();
@@ -2715,15 +2769,17 @@ export default function App() {
       }
     }
     setLaunchers((prev) => prev.filter((l) => !(l.id === id && !l.isAi)));
-    setSelectedLauncherId((prev) => {
-      if (prev === id) {
+    setSelectedLauncherIds((prev) => {
+      if (!prev.includes(id)) return prev;
+      const next = prev.filter((item) => item !== id);
+      if (next.length === 0) {
         setIsPlottingRoute(false);
         setRouteWaypoints([]);
         setRouteLaunchCount(1);
         setRouteRadiusKm(0);
-        return null;
+        setAiEvadePvo(false);
       }
-      return prev;
+      return next;
     });
   }, []);
 
@@ -2909,13 +2965,13 @@ export default function App() {
         }
       }
       setLaunchers((prev) => prev.filter((l) => !removed.has(l.id)));
-      setSelectedLauncherId((prevSelected) => {
-        if (prevSelected && removed.has(prevSelected)) {
+      setSelectedLauncherIds((prevSelected) => {
+        const next = prevSelected.filter((id) => !removed.has(id));
+        if (next.length !== prevSelected.length && next.length === 0) {
           setIsPlottingRoute(false);
           setRouteWaypoints([]);
-          return null;
         }
-        return prevSelected;
+        return next;
       });
     }
   }, []);
@@ -2927,7 +2983,7 @@ export default function App() {
       if (gameModeRef.current === 'ai') {
         let pvoBounty = 0;
         for (const p of airDefensesRef.current) {
-          if (!p.isAi || p.hp <= 0) continue;
+          if (!p.isAi || p.hp <= 0 || p.isDecoy) continue;
           const nextHp = updateMap.get(p.id);
           if (nextHp !== undefined && nextHp <= 0) {
             pvoBounty += AI_PVO_KILL_BOUNTY;
@@ -2946,6 +3002,124 @@ export default function App() {
     },
     [],
   );
+
+  const handleDecoyPopped = useCallback((pvoId: string) => {
+    setAirDefenses((prev) =>
+      prev.map((p) =>
+        p.id === pvoId ? { ...p, hp: 0, ammo: 0, decoyPopped: true } : p,
+      ),
+    );
+    if (gameModeRef.current === 'ai') {
+      setMoney((prev) => prev + AI_DECOY_POP_BOUNTY);
+    }
+  }, []);
+
+  const handleAiIntelSync = useCallback((patch: AiIntelPatch) => {
+    if (
+      (patch.buildings && patch.buildings.length > 0) ||
+      (patch.playerBuildings && patch.playerBuildings.length > 0)
+    ) {
+      const byId = new Map((patch.buildings ?? []).map((u) => [u.id, u]));
+      const byPlayerId = new Map((patch.playerBuildings ?? []).map((u) => [u.id, u]));
+      setBuildings((prev) =>
+        prev.map((b) => {
+          const u = byId.get(b.id);
+          const pu = byPlayerId.get(b.id);
+          if (!u && !pu) return b;
+          return {
+            ...b,
+            ...(u
+              ? {
+                  isRevealed: u.isRevealed,
+                  lastSeenLat: u.lastSeenLat,
+                  lastSeenLng: u.lastSeenLng,
+                  lastSeenAtSimMin: u.lastSeenAtSimMin,
+                }
+              : {}),
+            ...(pu ? { isRevealedToAi: pu.isRevealedToAi } : {}),
+          };
+        }),
+      );
+    }
+    if (
+      (patch.airDefenses && patch.airDefenses.length > 0) ||
+      (patch.playerAirDefenses && patch.playerAirDefenses.length > 0)
+    ) {
+      const byId = new Map((patch.airDefenses ?? []).map((u) => [u.id, u]));
+      const byPlayerId = new Map((patch.playerAirDefenses ?? []).map((u) => [u.id, u]));
+      setAirDefenses((prev) =>
+        prev.map((p) => {
+          const u = byId.get(p.id);
+          const pu = byPlayerId.get(p.id);
+          if (!u && !pu) return p;
+          return {
+            ...p,
+            ...(u
+              ? {
+                  isRevealed: u.isRevealed,
+                  lastSeenLat: u.lastSeenLat,
+                  lastSeenLng: u.lastSeenLng,
+                  lastSeenAtSimMin: u.lastSeenAtSimMin,
+                }
+              : {}),
+            ...(pu ? { isRevealedToAi: pu.isRevealedToAi } : {}),
+          };
+        }),
+      );
+    }
+    if (
+      (patch.airfields && patch.airfields.length > 0) ||
+      (patch.playerAirfields && patch.playerAirfields.length > 0)
+    ) {
+      const byId = new Map((patch.airfields ?? []).map((u) => [u.id, u]));
+      const byPlayerId = new Map((patch.playerAirfields ?? []).map((u) => [u.id, u]));
+      setAirfields((prev) =>
+        prev.map((a) => {
+          const u = byId.get(a.id);
+          const pu = byPlayerId.get(a.id);
+          if (!u && !pu) return a;
+          return {
+            ...a,
+            ...(u
+              ? {
+                  isRevealed: u.isRevealed,
+                  lastSeenLat: u.lastSeenLat,
+                  lastSeenLng: u.lastSeenLng,
+                  lastSeenAtSimMin: u.lastSeenAtSimMin,
+                }
+              : {}),
+            ...(pu ? { isRevealedToAi: pu.isRevealedToAi } : {}),
+          };
+        }),
+      );
+    }
+    if (
+      (patch.launchers && patch.launchers.length > 0) ||
+      (patch.playerLaunchers && patch.playerLaunchers.length > 0)
+    ) {
+      const byId = new Map((patch.launchers ?? []).map((u) => [u.id, u]));
+      const byPlayerId = new Map((patch.playerLaunchers ?? []).map((u) => [u.id, u]));
+      setLaunchers((prev) =>
+        prev.map((l) => {
+          const u = byId.get(l.id);
+          const pu = byPlayerId.get(l.id);
+          if (!u && !pu) return l;
+          return {
+            ...l,
+            ...(u
+              ? {
+                  isRevealed: u.isRevealed,
+                  lastSeenLat: u.lastSeenLat,
+                  lastSeenLng: u.lastSeenLng,
+                  lastSeenAtSimMin: u.lastSeenAtSimMin,
+                }
+              : {}),
+            ...(pu ? { isRevealedToAi: pu.isRevealedToAi } : {}),
+          };
+        }),
+      );
+    }
+  }, []);
 
   const handleBuildingsDamaged = useCallback(
     (updates: Array<{ id: string; hp: number }>) => {
@@ -3148,12 +3322,32 @@ export default function App() {
   const pendingAirfieldUa = pendingPlacement?.kind === 'airfield-ua';
   const pendingShip = pendingPlacement?.kind === 'ship';
 
-  const selectedLauncher = selectedLauncherId
-    ? launchers.find((l) => l.id === selectedLauncherId) ?? null
-    : null;
+  const selectedLaunchers = useMemo(
+    () =>
+      selectedLauncherIds
+        .map((id) => launchers.find((l) => l.id === id))
+        .filter((l): l is PlacedLauncher => Boolean(l)),
+    [selectedLauncherIds, launchers],
+  );
+  const selectedLauncher = selectedLaunchers[0] ?? null;
   const selectedSpec = selectedLauncher
     ? getMunitionLocalized(selectedLauncher.munitionId, lang)
     : null;
+  const maxSelectedLauncherAmmo = useMemo(
+    () =>
+      selectedLaunchers.length > 0
+        ? Math.max(1, ...selectedLaunchers.map((l) => l.ammo))
+        : 1,
+    [selectedLaunchers],
+  );
+  const totalSelectedLauncherAmmo = useMemo(
+    () => selectedLaunchers.reduce((sum, l) => sum + l.ammo, 0),
+    [selectedLaunchers],
+  );
+  const anySelectedCanFlyLow = useMemo(
+    () => selectedLaunchers.some((l) => MUNITION_BY_ID[l.munitionId].canFlyLow),
+    [selectedLaunchers],
+  );
   const selectedAirfield = selectedAirfieldId
     ? airfields.find((a) => a.id === selectedAirfieldId) ?? null
     : null;
@@ -3164,18 +3358,61 @@ export default function App() {
     ? getMunitionLocalized(selectedAircraftSpec.missileId, lang)
     : null;
   const effectiveRouteLaunchCount = selectedLauncher
-    ? Math.max(1, Math.min(routeLaunchCount, Math.max(1, selectedLauncher.ammo)))
+    ? Math.max(1, Math.min(routeLaunchCount, maxSelectedLauncherAmmo))
     : 1;
+
+  const handleAiEvadePvoAction = useCallback(() => {
+    const primary = selectedLaunchers[0];
+    if (!primary) return;
+    const text = getUiText(langRef.current);
+    if (isPlottingRoute && routeWaypoints.length > 0) {
+      const circles = buildThreateningPvoCircles(
+        primary,
+        airDefensesRef.current,
+        gameModeRef.current,
+      );
+      const maxKm = MUNITION_BY_ID[primary.munitionId].maxRangeKm;
+      const result = computeAiEvadePvoRoute(
+        { lat: primary.lat, lng: primary.lng },
+        routeWaypoints,
+        circles,
+        maxKm,
+      );
+      setRouteWaypoints(result.waypoints);
+      setAiEvadePvo(true);
+      soundFx.playUiClick('confirm');
+      showWarning(result.clearOfPvo ? text.aiRouteClearMsg : text.aiRouteDirectMsg);
+      return;
+    }
+    setAiEvadePvo((prev) => {
+      const next = !prev;
+      soundFx.playUiClick('toggle');
+      if (next) {
+        showWarning(text.aiEvadePvoAutoOn);
+      }
+      return next;
+    });
+  }, [selectedLaunchers, isPlottingRoute, routeWaypoints, showWarning]);
   const playerAirfields = airfields.filter((a) => !a.isAi);
   const playerLaunchers = launchers.filter((l) => !l.isAi);
   const playerAirDefenses = airDefenses.filter((p) => !p.isAi);
   const alivePlayerAirDefenses = playerAirDefenses.filter((p) => p.hp > 0);
-  const aiEnemyPvo = airDefenses.filter((p) => Boolean(p.isAi));
+  const aiEnemyPvo = airDefenses.filter(
+    (p) => Boolean(p.isAi) && (gameMode !== 'ai' || (Boolean(p.isRevealed) && !p.decoyPopped)),
+  );
   const aliveAiEnemyPvo = aiEnemyPvo.filter((p) => p.hp > 0);
   const playerBuildings = buildings.filter((b) => !b.isAi);
   const alivePlayerBuildings = playerBuildings.filter((b) => b.hp > 0);
-  const aiEnemyBuildings = buildings.filter((b) => Boolean(b.isAi));
+  const aiEnemyBuildings = buildings.filter(
+    (b) => Boolean(b.isAi) && (gameMode !== 'ai' || Boolean(b.isRevealed)),
+  );
   const aliveAiEnemyBuildings = aiEnemyBuildings.filter((b) => b.hp > 0);
+  const visibleAiAirfields = airfields.filter(
+    (a) => Boolean(a.isAi) && (gameMode !== 'ai' || Boolean(a.isRevealed)),
+  );
+  const visibleAiLaunchers = launchers.filter(
+    (l) => Boolean(l.isAi) && (gameMode !== 'ai' || Boolean(l.isRevealed)),
+  );
 
   const currentGameDay = Math.floor(Math.max(0, simTimeMinutes) / 1440) + 1;
   const dailyBuildingsUsed = dailyBuilt.day === currentGameDay ? dailyBuilt.count : 0;
@@ -3241,33 +3478,27 @@ export default function App() {
   });
 
   if (gameScreen === 'menu') {
-    const activePlayerId = authUser?.uid ?? playerProfile.playerId;
-    const myRankIndex = playerProfile.nickname
-      ? leaderboardEntries.findIndex(
-          (entry) =>
-            entry.playerId === activePlayerId ||
-            (Boolean(playerProfile.publicId) && entry.playerId === playerProfile.publicId),
-        )
-      : -1;
+    const activePlayerId = leaderboardSessionActive ? playerProfile.playerId : '';
+    const myRankIndex =
+      leaderboardSessionActive && playerProfile.nickname
+        ? leaderboardEntries.findIndex((entry) => entry.playerId === activePlayerId)
+        : -1;
 
     return (
-      <div
-        className={`relative flex w-screen flex-col items-center justify-center bg-[#090E16] text-[#F1F5F9] select-none px-4 py-6 sm:py-10 ${
-          isMobile ? 'min-h-[100dvh] overflow-y-auto' : 'h-screen overflow-hidden'
-        }`}
-      >
-        {/* Atmospheric Night Satellite & Radar Sweep Backdrop */}
+      <div className="relative flex h-[100dvh] w-screen flex-col items-center overflow-y-auto overflow-x-hidden bg-[#090D12] text-[#F1F5F9] select-none px-4 pt-16 pb-8 lg:py-8 touch-pan-y">
+        {/* Atmospheric Night Winter Sky, Warm Upper-Right Glow & Video-Style Snowfall */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0"
+          className="pointer-events-none fixed inset-0"
           style={{
             background:
-              'radial-gradient(ellipse at 52% 38%, rgba(30, 48, 72, 0.52) 0%, rgba(15, 23, 36, 0.86) 52%, rgba(7, 11, 18, 0.98) 100%)',
+              'radial-gradient(circle at 92% 8%, rgba(244, 184, 118, 0.30) 0%, rgba(168, 120, 76, 0.10) 26%, rgba(15, 23, 36, 0) 56%), radial-gradient(ellipse at 48% 42%, rgba(32, 54, 82, 0.56) 0%, rgba(13, 22, 36, 0.90) 55%, rgba(7, 11, 18, 0.98) 100%)',
           }}
         />
+        <MainMenuSnowfall />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden opacity-35"
+          className="pointer-events-none fixed inset-0 flex items-center justify-center overflow-hidden opacity-25"
         >
           <div
             className="menu-radar-sweep h-[135vmax] w-[135vmax] rounded-full"
@@ -3279,7 +3510,7 @@ export default function App() {
         </div>
         <svg
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full opacity-55"
+          className="pointer-events-none fixed inset-0 h-full w-full opacity-55"
           viewBox="0 0 1440 900"
           preserveAspectRatio="xMidYMid slice"
           fill="none"
@@ -3369,129 +3600,147 @@ export default function App() {
           </div>
         </div>
 
+        <div className="relative z-10 w-full flex flex-col items-center my-auto">
         {menuStep === 'title' ? (
-          <div className="relative z-10 w-full max-w-[740px] rounded-2xl border border-white/12 bg-[#111722]/95 shadow-[0_30px_80px_rgba(0,0,0,0.75)] overflow-hidden">
-            {/* Hero Key-Art Banner with Contrast Scrim */}
-            <div className="relative h-[200px] sm:h-[250px] w-full overflow-hidden bg-gradient-to-br from-[#1C273B] via-[#131C2B] to-[#0B1019]">
-              <img
-                src={menuHeroSkyImg}
-                alt={t.appName}
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-cover object-center"
-              />
+          <div className="relative z-10 w-full max-w-[1160px] grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-center">
+            {/* Desktop Left / Mobile & Tablet Bottom: Free-Standing Christmas Tree with Drones & Gifts */}
+            <div className="order-2 lg:order-1 lg:col-span-5 relative flex flex-col items-center justify-center px-2 py-2">
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-t from-[#111722] via-[#111722]/55 to-black/15"
+                className="pointer-events-none absolute top-1/2 left-1/2 h-80 w-80 -translate-x-1/2 -translate-y-1/2 rounded-full bg-emerald-500/10 blur-3xl"
               />
-
-              <div className="absolute inset-x-0 bottom-0 px-6 pb-5 pt-10 flex flex-col justify-end">
-                <h1
-                  className="font-display text-3xl sm:text-5xl font-bold uppercase tracking-wide text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.75)]"
-                  style={{ textWrap: 'balance' }}
-                >
-                  {t.appName}
-                </h1>
-                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                  <p className="max-w-xl text-xs sm:text-sm leading-relaxed text-[#CBD5E1]">
-                    {t.tagline}
-                  </p>
-                  {playerProfile.nickname && (
-                    <span className="text-xs font-mono-tabular text-[#EAB308] whitespace-nowrap shrink-0">
-                      {playerProfile.nickname} · {formatPlayDuration(playerProfile.totalSeconds, lang)}
-                    </span>
-                  )}
-                </div>
-              </div>
+              <ChristmasTreeStage
+                lang={lang}
+                unlocked={geran5Unlocked}
+                onUnlockGeran5={() => setGeran5UnlockedState(true)}
+                compact
+              />
             </div>
 
-            {/* Three Clean Tactical Actions: Играть, Лидеры, Наш Telegram-канал */}
-            <div className="p-5 sm:p-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {/* Primary Action 1: Играть */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundFx.playUiClick('confirm');
-                    setMenuStep('modes');
-                  }}
-                  className="group sm:col-span-2 flex items-center justify-between gap-4 rounded-xl bg-gradient-to-r from-[#FACC15] via-[#EAB308] to-[#D97706] hover:from-[#FDE047] hover:via-[#FACC15] hover:to-[#EAB308] px-5 py-4 text-left text-[#111410] shadow-[0_12px_30px_rgba(234,179,8,0.22)] transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                >
-                  <div className="flex items-center gap-4 min-w-0">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-[#111410]/15 border border-[#111410]/15 shrink-0 transition-transform duration-200 group-hover:scale-105">
-                      <Play className="h-5 w-5 translate-x-[1px] text-[#111410] fill-[#111410]" />
-                    </div>
-                    <div className="min-w-0">
-                      <span className="block font-display text-2xl sm:text-[26px] font-bold uppercase tracking-wide leading-none text-[#111410]">
-                        {t.playBtn}
-                      </span>
-                      <span className="mt-1 block text-xs font-medium text-[#1F241C]/85 truncate">
-                        {t.playSub}
-                      </span>
-                    </div>
-                  </div>
+            {/* Desktop Right / Mobile & Tablet Top: Main Menu (Играть, Лидеры, Наш Telegram-канал) */}
+            <div className="order-1 lg:order-2 lg:col-span-7 rounded-2xl border border-white/12 bg-[#111722]/92 shadow-[0_30px_80px_rgba(0,0,0,0.75)] backdrop-blur-sm overflow-hidden">
+              {/* Hero Key-Art Banner with Contrast Scrim */}
+              <div className="relative h-[185px] sm:h-[225px] w-full overflow-hidden bg-gradient-to-br from-[#1C273B] via-[#131C2B] to-[#0B1019]">
+                <img
+                  src={menuHeroSkyImg}
+                  alt={t.appName}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover object-center"
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-gradient-to-t from-[#111722] via-[#111722]/55 to-black/15"
+                />
 
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    {savedSandbox && (
-                      <span className="hidden sm:inline text-[11px] font-mono-tabular font-semibold text-[#111410]/80 whitespace-nowrap">
-                        {t.sandboxTitle}
+                <div className="absolute inset-x-0 bottom-0 px-6 pb-5 pt-10 flex flex-col justify-end">
+                  <h1
+                    className="font-display text-3xl sm:text-5xl font-bold uppercase tracking-wide text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.75)]"
+                    style={{ textWrap: 'balance' }}
+                  >
+                    {t.appName}
+                  </h1>
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                    <p className="max-w-xl text-xs sm:text-sm leading-relaxed text-[#CBD5E1]">
+                      {t.tagline}
+                    </p>
+                    {leaderboardSessionActive && playerProfile.nickname && (
+                      <span className="text-xs font-mono-tabular text-[#EAB308] whitespace-nowrap shrink-0">
+                        {playerProfile.nickname} · {formatPlayDuration(playerProfile.totalSeconds, lang)}
                       </span>
                     )}
-                    <ChevronRight className="h-5 w-5 text-[#111410] transition-transform duration-200 group-hover:translate-x-1" />
                   </div>
-                </button>
+                </div>
+              </div>
 
-                {/* Secondary Action 2: Лидеры */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundFx.playUiClick('confirm');
-                    setMenuStep('leaders');
-                  }}
-                  className="group flex items-center justify-between gap-3.5 rounded-xl border border-white/10 bg-[#171F2C] hover:bg-[#1C2636] hover:border-[#EAB308]/45 px-4 py-4 text-left transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EAB308]"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 bg-[#212B3B] shrink-0 transition-transform duration-200 group-hover:scale-105">
-                      <Trophy className="h-5 w-5 text-[#EAB308]" />
+              {/* Three Clean Tactical Actions: Играть, Лидеры, Наш Telegram-канал */}
+              <div className="p-5 sm:p-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {/* Primary Action 1: Играть */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFx.playUiClick('confirm');
+                      setMenuStep('modes');
+                    }}
+                    className="group sm:col-span-2 flex items-center justify-between gap-4 rounded-xl bg-gradient-to-r from-[#FACC15] via-[#EAB308] to-[#D97706] hover:from-[#FDE047] hover:via-[#FACC15] hover:to-[#EAB308] px-5 py-4 text-left text-[#111410] shadow-[0_12px_30px_rgba(234,179,8,0.22)] transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  >
+                    <div className="flex items-center gap-4 min-w-0">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-[#111410]/15 border border-[#111410]/15 shrink-0 transition-transform duration-200 group-hover:scale-105">
+                        <Play className="h-5 w-5 translate-x-[1px] text-[#111410] fill-[#111410]" />
+                      </div>
+                      <div className="min-w-0">
+                        <span className="block font-display text-2xl sm:text-[26px] font-bold uppercase tracking-wide leading-none text-[#111410]">
+                          {t.playBtn}
+                        </span>
+                        <span className="mt-1 block text-xs font-medium text-[#1F241C]/85 truncate">
+                          {t.playSub}
+                        </span>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <span className="block text-base font-bold tracking-tight text-white truncate">
-                        {t.leadersTitle}
-                      </span>
-                      <span className="mt-0.5 block text-xs text-[#94A3B8] truncate">
-                        {t.leadersSub}
-                      </span>
-                    </div>
-                  </div>
-                  <ChevronRight className="h-4 w-4 text-[#64748B] group-hover:text-[#EAB308] transition-all duration-200 group-hover:translate-x-0.5 shrink-0" />
-                </button>
 
-                {/* Secondary Action 3: Наш Telegram-канал */}
-                <a
-                  href="https://t.me/dronelines"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => soundFx.playUiClick('confirm')}
-                  className="group flex items-center justify-between gap-3.5 rounded-xl border border-white/10 bg-[#171F2C] hover:bg-[#1C2636] hover:border-sky-400/45 px-4 py-4 text-left transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-sky-400/20 bg-[#16273B] shrink-0 transition-transform duration-200 group-hover:scale-105">
-                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#229ED9] text-white">
-                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 -translate-x-[0.5px] fill-current" aria-hidden="true">
-                          <path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z" />
-                        </svg>
-                      </span>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      {savedSandbox && (
+                        <span className="hidden sm:inline text-[11px] font-mono-tabular font-semibold text-[#111410]/80 whitespace-nowrap">
+                          {t.sandboxTitle}
+                        </span>
+                      )}
+                      <ChevronRight className="h-5 w-5 text-[#111410] transition-transform duration-200 group-hover:translate-x-1" />
                     </div>
-                    <div className="min-w-0">
-                      <span className="block text-base font-bold tracking-tight text-white truncate">
-                        {t.telegramChannelTitle}
-                      </span>
-                      <span className="mt-0.5 block text-xs text-[#94A3B8] truncate">
-                        {t.telegramChannelSub}
-                      </span>
+                  </button>
+
+                  {/* Secondary Action 2: Лидеры */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFx.playUiClick('confirm');
+                      setMenuStep('leaders');
+                    }}
+                    className="group flex items-center justify-between gap-3.5 rounded-xl border border-white/10 bg-[#171F2C] hover:bg-[#1C2636] hover:border-[#EAB308]/45 px-4 py-4 text-left transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EAB308]"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 bg-[#212B3B] shrink-0 transition-transform duration-200 group-hover:scale-105">
+                        <Trophy className="h-5 w-5 text-[#EAB308]" />
+                      </div>
+                      <div className="min-w-0">
+                        <span className="block text-base font-bold tracking-tight text-white truncate">
+                          {t.leadersTitle}
+                        </span>
+                        <span className="mt-0.5 block text-xs text-[#94A3B8] truncate">
+                          {t.leadersSub}
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                  <ArrowUpRight className="h-4 w-4 text-[#64748B] group-hover:text-sky-400 transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0" />
-                </a>
+                    <ChevronRight className="h-4 w-4 text-[#64748B] group-hover:text-[#EAB308] transition-all duration-200 group-hover:translate-x-0.5 shrink-0" />
+                  </button>
+
+                  {/* Secondary Action 3: Наш Telegram-канал */}
+                  <a
+                    href="https://t.me/dronelines"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => soundFx.playUiClick('confirm')}
+                    className="group flex items-center justify-between gap-3.5 rounded-xl border border-white/10 bg-[#171F2C] hover:bg-[#1C2636] hover:border-sky-400/45 px-4 py-4 text-left transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-sky-400/20 bg-[#16273B] shrink-0 transition-transform duration-200 group-hover:scale-105">
+                        <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#229ED9] text-white">
+                          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 -translate-x-[0.5px] fill-current" aria-hidden="true">
+                            <path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z" />
+                          </svg>
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <span className="block text-base font-bold tracking-tight text-white truncate">
+                          {t.telegramChannelTitle}
+                        </span>
+                        <span className="mt-0.5 block text-xs text-[#94A3B8] truncate">
+                          {t.telegramChannelSub}
+                        </span>
+                      </div>
+                    </div>
+                    <ArrowUpRight className="h-4 w-4 text-[#64748B] group-hover:text-sky-400 transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0" />
+                  </a>
+                </div>
               </div>
             </div>
           </div>
@@ -3540,270 +3789,298 @@ export default function App() {
             </div>
 
             <div className="p-6 space-y-4">
-              {/* Nickname Input & Random Nick Generator — Primary Instant Shared Card */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleSaveNickname();
-                }}
-                className="rounded-xl border border-white/10 bg-[#151C28] p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                  <div className="flex items-center gap-2">
-                    <label
-                      htmlFor="leaderboard-nickname-input"
-                      className="text-xs font-semibold text-slate-200"
-                    >
-                      {t.nicknameLabel}
-                    </label>
-                    {nickSavedFlash && (
-                      <span className="text-[11px] font-mono-tabular font-semibold text-emerald-400">
-                        ✓ {t.nickSavedBadge}
-                      </span>
-                    )}
-                    {nickDeletedFlash && (
-                      <span className="text-[11px] font-mono-tabular font-semibold text-rose-400">
-                        ✓ {t.nickDeletedBadge}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1.5 text-xs text-[#94A3B8] font-mono-tabular">
-                    <Clock className="h-3.5 w-3.5 text-[#EAB308] shrink-0" />
-                    <span>{t.yourPlaytimeLabel}:</span>
-                    <strong className="text-white">
-                      {formatPlayDuration(playerProfile.totalSeconds, lang)}
-                    </strong>
-                  </div>
-                </div>
-
-                <div className="flex flex-col sm:flex-row gap-2.5">
-                  <input
-                    id="leaderboard-nickname-input"
-                    type="text"
-                    maxLength={24}
-                    value={nicknameDraft}
-                    onChange={(e) => setNicknameDraft(e.target.value)}
-                    placeholder={t.nicknamePlaceholder}
-                    className="flex-1 min-w-0 rounded-xl border border-white/10 bg-[#0D131D] px-3.5 py-2.5 text-sm text-white placeholder:text-[#64748B] focus:border-[#EAB308]/60 focus:outline-none"
-                  />
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={handleRandomNickname}
-                      className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#1D2736] hover:bg-[#243043] px-3.5 py-2.5 text-xs font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <Dices className="h-4 w-4 text-[#EAB308] shrink-0" />
-                      <span>{t.randomNickBtn}</span>
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={!sanitizeNicknameInput(nicknameDraft)}
-                      className="flex items-center justify-center gap-1.5 rounded-xl bg-[#EAB308] hover:bg-[#FACC15] disabled:opacity-45 disabled:pointer-events-none px-4 py-2.5 text-xs font-bold text-[#111410] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <Check className="h-4 w-4 shrink-0" />
-                      <span>{t.saveNickBtn}</span>
-                    </button>
-                    {playerProfile.nickname && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteNickname()}
-                        title={t.deleteNickBtn}
-                        className="flex items-center justify-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 px-3.5 py-2.5 text-xs font-semibold text-rose-300 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        <Trash2 className="h-4 w-4 shrink-0" />
-                        <span>{t.deleteNickBtn}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <p className="mt-2 text-[11px] text-[#7D8A99]">
-                  {t.leadersHint}
-                </p>
-              </form>
-
-              {/* Optional Email Restore / Google Binding Bar (no login required to share nicknames) */}
-              <div className="rounded-xl border border-white/10 bg-[#151C28]/75 p-4 space-y-2.5">
-                {authUser ? (
+              {/* Password Account Panel (Create / Login / Active Switch) — No Email Required */}
+              {leaderboardSessionActive && playerProfile.nickname && !creatingAnotherAccount ? (
+                <div className="rounded-xl border border-white/10 bg-[#151C28] p-4 space-y-3.5">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-400/25 bg-emerald-500/10 shrink-0">
-                        <Mail className="h-4 w-4 text-emerald-400" />
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-400/25 bg-emerald-500/10 shrink-0">
+                        <Lock className="h-4 w-4 text-emerald-400" />
                       </div>
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-xs font-semibold text-white truncate">
-                            {authUser.email}
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <span className="text-base font-bold text-white truncate">
+                            {playerProfile.nickname}
                           </span>
-                          <span className="text-[10px] font-mono-tabular font-semibold text-emerald-400 whitespace-nowrap shrink-0">
-                            · {t.googleAccountLinkedLabel}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 text-[11px] text-[#94A3B8]">
-                          {t.googleAccountRestoredNote}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={authBusy}
-                      onClick={() => void handleGoogleSignOut()}
-                      className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#1D2736] hover:bg-[#243043] disabled:opacity-50 px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <LogOut className="h-3.5 w-3.5 text-slate-300 shrink-0" />
-                      <span>{t.googleSignOutBtn}</span>
-                    </button>
-                  </div>
-                ) : playerProfile.linkedEmailLabel ? (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-400/25 bg-emerald-500/10 shrink-0">
-                        <Mail className="h-4 w-4 text-emerald-400" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-xs font-semibold text-white truncate">
-                            {playerProfile.linkedEmailLabel}
-                          </span>
-                          <span className="text-[10px] font-mono-tabular font-semibold text-emerald-400 whitespace-nowrap shrink-0">
-                            · {t.googleAccountLinkedLabel}
+                          <span className="text-[11px] font-mono-tabular font-semibold text-emerald-400 whitespace-nowrap shrink-0">
+                            · {t.passwordProtectedBadge}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-[11px] text-[#94A3B8]">
-                          {t.emailLinkedNote}
-                        </p>
+                        <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[#94A3B8] font-mono-tabular">
+                          <Clock className="h-3.5 w-3.5 text-[#EAB308] shrink-0" />
+                          <span>{t.yourPlaytimeLabel}:</span>
+                          <strong className="text-white">
+                            {formatPlayDuration(playerProfile.totalSeconds, lang)}
+                          </strong>
+                        </div>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleUnlinkEmail}
-                      className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#1D2736] hover:bg-[#243043] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <LogOut className="h-3.5 w-3.5 text-slate-300 shrink-0" />
-                      <span>{t.emailUnlinkBtn}</span>
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] text-[#94A3B8]">
-                        {t.emailLinkLabel}
-                      </span>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <button
                         type="button"
                         disabled={authBusy}
-                        onClick={() => void handleGoogleSignIn()}
-                        className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#1D2736] hover:bg-[#243043] disabled:opacity-50 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        onClick={() => {
+                          soundFx.playUiClick('confirm');
+                          setAuthStatusMsg(null);
+                          setDeleteConfirmOpen(false);
+                          setNicknameDraft('');
+                          setPasswordDraft('');
+                          setAuthMode('register');
+                          setCreatingAnotherAccount(true);
+                        }}
+                        className="flex items-center justify-center gap-1.5 rounded-xl bg-[#EAB308] hover:bg-[#FACC15] disabled:opacity-45 px-3.5 py-2 text-xs font-bold text-[#111410] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                       >
-                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
-                          <path
-                            fill="#4285F4"
-                            d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                          />
-                          <path
-                            fill="#34A853"
-                            d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.09.73-2.48 1.16-4.22 1.16-3.24 0-5.99-2.19-6.97-5.13H1.02v3.14C3.05 21.2 7.21 24 12 24Z"
-                          />
-                          <path
-                            fill="#FBBC05"
-                            d="M5.03 14.02A7.2 7.2 0 0 1 4.65 12c0-.7.13-1.38.38-2.02V6.84H1.02A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.02 5.16l4.01-3.14Z"
-                          />
-                          <path
-                            fill="#EA4335"
-                            d="M12 4.75c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.05 2.8 1.02 6.84l4.01 3.14C6.01 6.94 8.76 4.75 12 4.75Z"
-                          />
-                        </svg>
-                        <span>{authBusy ? t.googleSigningInBtn : t.googleSignInBtn}</span>
+                        <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                        <span>{t.switchOrCreateNickBtn}</span>
                       </button>
-                    </div>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="email"
-                        maxLength={160}
-                        value={emailDraft}
-                        onChange={(e) => {
-                          setEmailDraft(e.target.value);
-                          if (emailStatusMsg) setEmailStatusMsg(null);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            void handleLinkOrRestoreEmail();
-                          }
-                        }}
-                        placeholder={t.emailLinkPlaceholder}
-                        className="flex-1 min-w-0 rounded-lg border border-white/10 bg-[#0D131D] px-3 py-2 text-xs text-white placeholder:text-[#64748B] focus:border-[#EAB308]/50 focus:outline-none"
-                      />
+
                       <button
                         type="button"
-                        disabled={emailBusy || !emailDraft.trim()}
-                        onClick={() => void handleLinkOrRestoreEmail()}
-                        className="flex items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-[#1D2736] hover:bg-[#243043] disabled:opacity-45 px-3.5 py-2 text-xs font-semibold text-slate-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        disabled={authBusy}
+                        onClick={() => void handleLogoutPasswordAccount()}
+                        className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#1D2736] hover:bg-[#243043] disabled:opacity-45 px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                       >
-                        <Mail className="h-3.5 w-3.5 text-[#EAB308] shrink-0" />
-                        <span>{t.emailLinkBtn}</span>
+                        <LogOut className="h-3.5 w-3.5 text-slate-300 shrink-0" />
+                        <span>{t.logoutBtn}</span>
                       </button>
+
+                      {!deleteConfirmOpen ? (
+                        <button
+                          type="button"
+                          disabled={authBusy}
+                          onClick={() => {
+                            soundFx.playUiClick('tap');
+                            setDeleteConfirmOpen(true);
+                          }}
+                          title={t.deleteAccountBtn}
+                          aria-label={t.deleteAccountBtn}
+                          className="flex items-center justify-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-45 px-3 py-2 text-xs font-semibold text-rose-300 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>{t.deleteAccountBtn}</span>
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5">
+                          <span className="text-[11px] font-medium text-rose-200 whitespace-nowrap">
+                            {t.deleteConfirmPrompt(playerProfile.nickname)}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={authBusy}
+                            onClick={() => void handleDeletePasswordAccount()}
+                            className="rounded-lg bg-rose-500 hover:bg-rose-400 px-2.5 py-1 text-[11px] font-bold text-white transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            {t.deleteConfirmYes}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={authBusy}
+                            onClick={() => setDeleteConfirmOpen(false)}
+                            className="rounded-lg border border-white/10 bg-[#171F2C] hover:bg-[#212B3B] px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            {t.deleteConfirmCancel}
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  </>
-                )}
-                {emailStatusMsg && (
-                  <p
-                    className={`text-[11px] ${
-                      emailStatusMsg.tone === 'ok' ? 'text-emerald-400' : 'text-[#FACC15]'
-                    }`}
-                  >
-                    {emailStatusMsg.text}
+                  </div>
+
+                  <p className="text-[11px] leading-relaxed text-[#8A98AA]">
+                    {t.activeAccountNote}
                   </p>
-                )}
-                {authFeedback && (
-                  <p className="text-[11px] text-[#FACC15]">
-                    {authFeedback}
-                  </p>
-                )}
-                {authUnauthorizedHost && !authUser && (
-                  <div className="rounded-lg border border-amber-400/25 bg-[#0D131D] p-3 space-y-2">
-                    <p className="text-[11px] leading-relaxed text-[#CBD5E1]">
-                      {t.authUnauthorizedSteps}
+
+                  {authStatusMsg && (
+                    <p
+                      className={`text-xs font-medium ${
+                        authStatusMsg.tone === 'ok' ? 'text-emerald-400' : 'text-[#FACC15]'
+                      }`}
+                    >
+                      {authStatusMsg.text}
                     </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <code className="flex-1 min-w-0 truncate rounded-md border border-white/10 bg-[#151C28] px-2.5 py-1.5 font-mono-tabular text-[11px] text-[#FACC15] select-all">
-                        {authUnauthorizedHost}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyUnauthorizedDomain()}
-                        className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1D2736] hover:bg-[#243043] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        {domainCopiedFlash ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5 text-slate-300" />
+                  )}
+                </div>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSubmitPasswordAuth();
+                  }}
+                  className="rounded-xl border border-white/10 bg-[#151C28] p-4 space-y-3"
+                >
+                  {/* Keep old account info banner when creating/logging into another account */}
+                  {creatingAnotherAccount && playerProfile.nickname && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-3 py-2">
+                      <span className="text-[11px] leading-relaxed text-emerald-200">
+                        {t.keepOldAccountNote(
+                          playerProfile.nickname,
+                          formatPlayDuration(playerProfile.totalSeconds, lang),
                         )}
-                        <span>{domainCopiedFlash ? t.authDomainCopiedBadge : t.authCopyDomainBtn}</span>
-                      </button>
-                      <a
-                        href={FIREBASE_AUTH_SETTINGS_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center gap-1 rounded-md border border-sky-400/30 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <span>{t.authOpenFirebaseSettingsBtn}</span>
-                        <ArrowUpRight className="h-3.5 w-3.5" />
-                      </a>
+                      </span>
                       <button
                         type="button"
                         onClick={() => {
-                          soundFx.playUiClick('tap');
-                          window.location.reload();
+                          soundFx.playUiClick('back');
+                          setCreatingAnotherAccount(false);
+                          setAuthStatusMsg(null);
                         }}
-                        className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1D2736] hover:bg-[#243043] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        className="rounded-lg border border-white/15 bg-[#171F2C] hover:bg-[#212B3B] px-2.5 py-1 text-[11px] font-semibold text-slate-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                       >
-                        <RefreshCw className="h-3 w-3" />
-                        <span>{t.authRefreshAfterDomainBtn}</span>
+                        {t.cancelCreateAnotherBtn}
                       </button>
                     </div>
+                  )}
+
+                  {/* Mode Switcher: Create Account vs Sign In */}
+                  <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#0D131D] p-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playUiClick('tap');
+                        setAuthMode('register');
+                        setAuthStatusMsg(null);
+                      }}
+                      className={`flex-1 flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                        authMode === 'register'
+                          ? 'bg-[#EAB308] text-[#111410] font-bold'
+                          : 'text-[#94A3B8] hover:text-white hover:bg-white/5'
+                      }`}
+                    >
+                      <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                      <span>{t.authTabRegister}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playUiClick('tap');
+                        setAuthMode('login');
+                        setAuthStatusMsg(null);
+                      }}
+                      className={`flex-1 flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                        authMode === 'login'
+                          ? 'bg-[#EAB308] text-[#111410] font-bold'
+                          : 'text-[#94A3B8] hover:text-white hover:bg-white/5'
+                      }`}
+                    >
+                      <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                      <span>{t.authTabLogin}</span>
+                    </button>
                   </div>
-                )}
-              </div>
+
+                  {/* Nickname + Password Fields */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="leaderboard-nickname-input"
+                        className="block text-xs font-semibold text-slate-200"
+                      >
+                        {t.nicknameLabel}
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          id="leaderboard-nickname-input"
+                          type="text"
+                          maxLength={24}
+                          autoComplete="username"
+                          value={nicknameDraft}
+                          onChange={(e) => {
+                            setNicknameDraft(e.target.value);
+                            if (authStatusMsg) setAuthStatusMsg(null);
+                          }}
+                          placeholder={t.nicknamePlaceholder}
+                          className="flex-1 min-w-0 rounded-xl border border-white/10 bg-[#0D131D] px-3.5 py-2.5 text-sm text-white placeholder:text-[#64748B] focus:border-[#EAB308]/60 focus:outline-none"
+                        />
+                        {authMode === 'register' && (
+                          <button
+                            type="button"
+                            onClick={handleRandomNickname}
+                            title={t.randomNickBtn}
+                            aria-label={t.randomNickBtn}
+                            className="flex items-center justify-center rounded-xl border border-white/10 bg-[#1D2736] hover:bg-[#243043] px-3 py-2.5 text-xs font-semibold text-slate-200 transition-colors cursor-pointer shrink-0"
+                          >
+                            <Dices className="h-4 w-4 text-[#EAB308]" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="leaderboard-password-input"
+                        className="block text-xs font-semibold text-slate-200"
+                      >
+                        {t.passwordLabel}
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="leaderboard-password-input"
+                          type={showPassword ? 'text' : 'password'}
+                          maxLength={64}
+                          autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
+                          value={passwordDraft}
+                          onChange={(e) => {
+                            setPasswordDraft(e.target.value);
+                            if (authStatusMsg) setAuthStatusMsg(null);
+                          }}
+                          placeholder={t.passwordPlaceholder}
+                          className="w-full rounded-xl border border-white/10 bg-[#0D131D] pl-3.5 pr-10 py-2.5 text-sm text-white placeholder:text-[#64748B] focus:border-[#EAB308]/60 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-lg text-[#94A3B8] hover:text-white transition-colors cursor-pointer"
+                        >
+                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-0.5">
+                    <p className="text-[11px] text-[#7D8A99]">
+                      {authMode === 'register' ? t.passwordHint : t.clickRowHint}
+                    </p>
+                    <button
+                      type="submit"
+                      disabled={authBusy || !sanitizeNicknameInput(nicknameDraft) || !isValidPasswordInput(passwordDraft)}
+                      className="flex items-center justify-center gap-1.5 rounded-xl bg-[#EAB308] hover:bg-[#FACC15] disabled:opacity-45 disabled:pointer-events-none px-4 py-2.5 text-xs font-bold text-[#111410] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      {authMode === 'register' ? (
+                        <Check className="h-4 w-4 shrink-0" />
+                      ) : (
+                        <KeyRound className="h-4 w-4 shrink-0" />
+                      )}
+                      <span>{authMode === 'register' ? t.registerBtn : t.loginBtn}</span>
+                    </button>
+                  </div>
+
+                  {authStatusMsg && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0D131D] px-3 py-2">
+                      <p
+                        className={`text-xs font-medium ${
+                          authStatusMsg.tone === 'ok' ? 'text-emerald-400' : 'text-[#FACC15]'
+                        }`}
+                      >
+                        {authStatusMsg.text}
+                      </p>
+                      {authStatusMsg.quickAction && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFx.playUiClick('tap');
+                            setAuthMode(authStatusMsg.quickAction!);
+                            setAuthStatusMsg(null);
+                          }}
+                          className="text-xs font-bold text-[#EAB308] hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          {authStatusMsg.quickAction === 'login' ? t.goToLoginAction : t.goToRegisterAction}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </form>
+              )}
 
               {/* Leaderboard Table */}
               <div className="rounded-xl border border-white/10 bg-[#151C28] overflow-hidden">
@@ -3820,9 +4097,7 @@ export default function App() {
                 ) : (
                   <div className="max-h-[280px] overflow-y-auto tac-scroll divide-y divide-white/5">
                     {leaderboardEntries.map((entry, idx) => {
-                      const isMe =
-                        entry.playerId === activePlayerId ||
-                        (Boolean(playerProfile.publicId) && entry.playerId === playerProfile.publicId);
+                      const isMe = Boolean(activePlayerId) && entry.playerId === activePlayerId;
                       const rankColor =
                         idx === 0
                           ? 'text-[#FACC15]'
@@ -3831,11 +4106,23 @@ export default function App() {
                             : idx === 2
                               ? 'text-amber-500'
                               : 'text-[#64748B]';
+                      const canSelectForLogin = !leaderboardSessionActive || creatingAnotherAccount;
                       return (
                         <div
                           key={entry.playerId}
+                          onClick={() => {
+                            if (!canSelectForLogin) return;
+                            soundFx.playUiClick('tap');
+                            setAuthMode('login');
+                            setNicknameDraft(entry.nickname);
+                            setAuthStatusMsg(null);
+                          }}
                           className={`grid grid-cols-[48px_1fr_auto] items-center gap-3 px-4 py-3 text-sm transition-colors ${
-                            isMe ? 'bg-[#EAB308]/10' : 'hover:bg-white/[0.03]'
+                            isMe
+                              ? 'bg-[#EAB308]/10'
+                              : canSelectForLogin
+                                ? 'hover:bg-white/[0.05] cursor-pointer'
+                                : 'hover:bg-white/[0.03]'
                           }`}
                         >
                           <span className={`font-mono-tabular font-bold ${rankColor}`}>
@@ -3851,22 +4138,9 @@ export default function App() {
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="font-mono-tabular text-xs sm:text-sm font-semibold text-slate-200 text-right whitespace-nowrap shrink-0">
-                              {formatPlayDuration(entry.totalSeconds, lang)}
-                            </span>
-                            {isMe && (
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteNickname()}
-                                aria-label={t.deleteNickBtn}
-                                title={t.deleteNickBtn}
-                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/25 text-rose-300 transition-colors cursor-pointer shrink-0"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                          </div>
+                          <span className="font-mono-tabular text-xs sm:text-sm font-semibold text-slate-200 text-right whitespace-nowrap shrink-0">
+                            {formatPlayDuration(entry.totalSeconds, lang)}
+                          </span>
                         </div>
                       );
                     })}
@@ -3880,6 +4154,10 @@ export default function App() {
                   <span>#{myRankIndex + 1} · {formatPlayDuration(playerProfile.totalSeconds, lang)}</span>
                 </div>
               )}
+
+              <p className="text-[11px] text-[#7D8A99] px-0.5">
+                {t.leadersHint}
+              </p>
             </div>
           </div>
         ) : (
@@ -4070,6 +4348,14 @@ export default function App() {
             </div>
           </div>
         )}
+        </div>
+        <ChristmasTreeModal
+          open={holidayTreeOpen}
+          lang={lang}
+          unlocked={geran5Unlocked}
+          onUnlockGeran5={() => setGeran5UnlockedState(true)}
+          onClose={() => setHolidayTreeOpen(false)}
+        />
       </div>
     );
   }
@@ -4084,9 +4370,9 @@ export default function App() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="sandbox-exit-modal-title"
-        className="w-full max-w-md rounded border border-slate-700 bg-[#0A111C] shadow-2xl overflow-hidden text-slate-100"
+        className="w-full max-w-md rounded-lg border border-white/15 bg-[#0F151E] shadow-2xl overflow-hidden text-slate-100"
       >
-        <div className="flex items-center justify-between gap-2 border-b border-slate-800 bg-[#070B12] px-4 py-3">
+        <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#090D12] px-4 py-3">
           <div className="flex items-center gap-2 min-w-0">
             <Save className="h-4 w-4 text-emerald-400 shrink-0" />
             <h2
@@ -4100,7 +4386,7 @@ export default function App() {
             type="button"
             onClick={() => setSandboxExitPromptOpen(false)}
             aria-label={t.cancelBtn}
-            className="flex h-7 w-7 items-center justify-center rounded border border-slate-800 bg-[#0E1726] text-slate-400 hover:text-white cursor-pointer"
+            className="flex h-7 w-7 items-center justify-center rounded border border-white/10 bg-[#161F2C] text-slate-400 hover:text-white cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -4111,7 +4397,7 @@ export default function App() {
             {t.exitModalBody}
           </p>
 
-          <div className="grid grid-cols-2 gap-2 rounded border border-slate-800 bg-[#070B12] px-3 py-2.5 text-xs font-mono-tabular text-slate-300">
+          <div className="grid grid-cols-2 gap-2 rounded border border-white/10 bg-[#090D12] px-3 py-2.5 text-xs font-mono-tabular text-slate-300">
             <span>
               {t.launchersShort}: <strong className="text-slate-100">{playerLaunchers.length}</strong>
             </span>
@@ -4183,7 +4469,7 @@ export default function App() {
 
   if (isMobile) {
     return (
-      <div className="flex h-[100dvh] w-screen flex-col bg-[#070B12] text-slate-100 select-none overflow-hidden">
+      <div className="flex h-[100dvh] w-screen flex-col bg-[#090D12] text-slate-100 select-none overflow-hidden">
         <main className="relative flex-1 min-w-0 h-full">
           <TacticalMap
             isMobile={true}
@@ -4195,6 +4481,10 @@ export default function App() {
             buildings={buildings}
             pendingPlacement={pendingPlacement}
             selectedLauncherId={selectedLauncherId}
+            selectedLauncherIds={selectedLauncherIds}
+            isMobileMultiSelect={isMobileMultiSelect}
+            aiEvadePvo={aiEvadePvo}
+            lang={lang}
             selectedAirfieldId={selectedAirfieldId}
             selectedFlightId={selectedFlight?.id ?? null}
             airfieldLaunchPoint={airfieldLaunchPoint}
@@ -4236,6 +4526,8 @@ export default function App() {
             onPlaceAirDefense={handlePlaceAirDefense}
             onPlaceBuilding={handlePlaceBuilding}
             onSelectLauncher={handleSelectLauncher}
+            onSelectLaunchers={handleSelectLaunchers}
+            onToggleSelectLauncher={handleToggleSelectLauncher}
             onSelectAirfield={handleSelectAirfield}
             onSelectFlight={handleSelectFlight}
             onFollowCamChange={setFollowCamActive}
@@ -4265,6 +4557,8 @@ export default function App() {
             onAirfieldAircraftReturned={handleAirfieldAircraftReturned}
             ferryOrder={ferryOrder}
             onStatsChange={setStats}
+            onAiIntelSync={handleAiIntelSync}
+            onDecoyPopped={handleDecoyPopped}
           />
           {airfieldModalNode}
           <MobileHud
@@ -4321,6 +4615,20 @@ export default function App() {
             onStartManualUaAirfieldPlacement={handleStartManualUaAirfieldPlacement}
             onDeployPresetAirbase={handleDeployPresetAirbase}
             selectedLauncher={selectedLauncher}
+            selectedLaunchers={selectedLaunchers}
+            selectedLauncherIds={selectedLauncherIds}
+            maxSelectedLauncherAmmo={maxSelectedLauncherAmmo}
+            totalSelectedLauncherAmmo={totalSelectedLauncherAmmo}
+            anySelectedCanFlyLow={anySelectedCanFlyLow}
+            isMobileMultiSelect={isMobileMultiSelect}
+            onToggleMobileMultiSelect={() => {
+              soundFx.playUiClick('toggle');
+              setIsMobileMultiSelect((v) => !v);
+            }}
+            onSelectLaunchers={handleSelectLaunchers}
+            onToggleSelectLauncher={handleToggleSelectLauncher}
+            aiEvadePvo={aiEvadePvo}
+            onAiEvadePvoClick={handleAiEvadePvoAction}
             selectedSpec={selectedSpec}
             onSelectLauncher={handleSelectLauncher}
             onRemoveLauncher={handleRemoveLauncher}
@@ -4431,17 +4739,26 @@ export default function App() {
             eventLog={eventLog}
             onClearEventLog={() => setEventLog([])}
             warning={warning}
+            geran5Unlocked={geran5Unlocked}
+            onOpenHolidayTree={() => setHolidayTreeOpen(true)}
           />
           {sandboxExitModal}
+          <ChristmasTreeModal
+            open={holidayTreeOpen}
+            lang={lang}
+            unlocked={geran5Unlocked}
+            onUnlockGeran5={() => setGeran5UnlockedState(true)}
+            onClose={() => setHolidayTreeOpen(false)}
+          />
         </main>
       </div>
     );
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col bg-[#070B12] text-slate-100 select-none overflow-hidden">
+    <div className="flex h-screen w-screen flex-col bg-[#090D12] text-slate-100 select-none overflow-hidden">
       {/* Top Command Bar */}
-      <header className="flex h-12 items-center justify-between gap-2 border-b border-slate-800 bg-[#0A111C] px-2.5 lg:px-3 shrink-0 z-30 overflow-hidden">
+      <header className="flex h-12 items-center justify-between gap-2 border-b border-white/10 bg-[#0F151E] px-2.5 lg:px-3 shrink-0 z-30 overflow-hidden">
         <div className="flex flex-1 items-center gap-2 min-w-0 overflow-hidden">
           <button
             type="button"
@@ -4450,7 +4767,7 @@ export default function App() {
               setSidebarOpen((v) => !v);
             }}
             aria-label={t.tabTech}
-            className="flex h-8 w-8 items-center justify-center rounded border border-slate-800 bg-[#0E1726] text-slate-300 hover:border-slate-700 hover:text-white transition-colors shrink-0 cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded border border-white/10 bg-[#161F2C] text-slate-300 hover:border-white/20 hover:text-white transition-colors shrink-0 cursor-pointer"
           >
             {sidebarOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
@@ -4461,7 +4778,7 @@ export default function App() {
               soundFx.playUiClick('back');
               handleRequestReturnToMenu();
             }}
-            className="flex h-8 items-center gap-1.5 rounded border border-slate-800 bg-[#0E1726] hover:border-slate-700 hover:text-white px-2.5 text-xs font-medium text-slate-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex h-8 items-center gap-1.5 rounded border border-white/10 bg-[#161F2C] hover:border-white/20 hover:text-white px-2.5 text-xs font-medium text-slate-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <span>{t.menuBtn}</span>
           </button>
@@ -4532,7 +4849,7 @@ export default function App() {
 
         <div className="flex items-center gap-1 lg:gap-1.5 shrink-0">
           <div
-            className="hidden sm:flex items-center rounded border border-slate-800 bg-[#080D16] p-0.5"
+            className="hidden sm:flex items-center rounded border border-white/10 bg-[#090D12] p-0.5"
             role="group"
             aria-label={t.tempoWord}
           >
@@ -4565,7 +4882,7 @@ export default function App() {
             className={`flex h-8 items-center gap-1.5 rounded border px-2 xl:px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               showFrontline
                 ? 'border-red-500/60 bg-red-500/12 text-rose-200'
-                : 'border-slate-800 bg-[#0E1726] text-slate-300 hover:border-slate-700'
+                : 'border-white/10 bg-[#161F2C] text-slate-300 hover:border-white/25'
             }`}
           >
             <Swords className="h-3.5 w-3.5 shrink-0" />
@@ -4582,7 +4899,7 @@ export default function App() {
             className={`flex h-8 items-center gap-1.5 rounded border px-2 xl:px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               showRaions
                 ? 'border-amber-500/55 bg-amber-500/10 text-amber-200'
-                : 'border-slate-800 bg-[#0E1726] text-slate-300 hover:border-slate-700'
+                : 'border-white/10 bg-[#161F2C] text-slate-300 hover:border-white/25'
             }`}
           >
             <MapIcon className="h-3.5 w-3.5 shrink-0" />
@@ -4599,7 +4916,7 @@ export default function App() {
             className={`flex h-8 items-center gap-1.5 rounded border px-2 xl:px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               showLabels
                 ? 'border-sky-500/55 bg-sky-500/10 text-sky-200'
-                : 'border-slate-800 bg-[#0E1726] text-slate-300 hover:border-slate-700'
+                : 'border-white/10 bg-[#161F2C] text-slate-300 hover:border-white/25'
             }`}
           >
             <Layers className="h-3.5 w-3.5 shrink-0" />
@@ -4639,7 +4956,7 @@ export default function App() {
             className={`flex h-8 items-center gap-1.5 rounded border px-2 xl:px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               catalogFilter === 'settings' && sidebarOpen
                 ? 'border-rose-500/55 bg-rose-500/12 text-rose-200'
-                : 'border-slate-800 bg-[#0E1726] text-slate-300 hover:border-slate-700'
+                : 'border-white/10 bg-[#161F2C] text-slate-300 hover:border-white/25'
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
@@ -4654,7 +4971,7 @@ export default function App() {
               handleChangeLang(nextOpt.id);
             }}
             title={t.languageLabel}
-            className="flex h-8 items-center rounded border border-slate-800 bg-[#0E1726] hover:border-sky-500/55 px-2 font-mono-tabular text-[11px] font-bold text-sky-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex h-8 items-center rounded border border-white/10 bg-[#161F2C] hover:border-sky-500/55 px-2 font-mono-tabular text-[11px] font-bold text-sky-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {APP_LANG_OPTIONS.find((o) => o.id === lang)?.short ?? 'RU'}
           </button>
@@ -4667,7 +4984,7 @@ export default function App() {
             }}
             title={muted ? t.mutedBtn : t.soundBtn}
             aria-label={muted ? t.mutedBtn : t.soundBtn}
-            className="flex h-8 items-center gap-1.5 rounded border border-slate-800 bg-[#0E1726] hover:border-slate-700 px-2 xl:px-2.5 text-xs font-medium text-slate-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex h-8 items-center gap-1.5 rounded border border-white/10 bg-[#161F2C] hover:border-white/25 px-2 xl:px-2.5 text-xs font-medium text-slate-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {muted ? <VolumeX className="h-3.5 w-3.5 text-red-400 shrink-0" /> : <Volume2 className="h-3.5 w-3.5 shrink-0" />}
             <span className="hidden 2xl:inline">{muted ? t.mutedBtn : t.soundBtn}</span>
@@ -4697,7 +5014,7 @@ export default function App() {
               handleClearAll();
             }}
             title={gameMode === 'ai' ? t.restartTitle : t.clearTitle}
-            className="flex h-8 items-center gap-1.5 rounded border border-slate-800 bg-[#0E1726] hover:border-red-700 hover:text-red-200 px-2 xl:px-2.5 text-xs font-medium text-slate-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex h-8 items-center gap-1.5 rounded border border-white/10 bg-[#161F2C] hover:border-red-700 hover:text-red-200 px-2 xl:px-2.5 text-xs font-medium text-slate-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RotateCcw className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden xl:inline">{gameMode === 'ai' ? t.restartBtn : t.clearBtn}</span>
@@ -4722,7 +5039,7 @@ export default function App() {
                 ? 'border-sky-500/65 bg-sky-500/15 text-sky-200'
                 : totalTelegramUnread > 0
                   ? 'border-amber-500/55 bg-amber-500/10 text-amber-200 hover:border-amber-400'
-                  : 'border-slate-800 bg-[#0E1726] text-slate-300 hover:border-slate-700'
+                  : 'border-white/10 bg-[#161F2C] text-slate-300 hover:border-white/25'
             }`}
           >
             <Smartphone className="h-3.5 w-3.5 shrink-0" />
@@ -4748,7 +5065,7 @@ export default function App() {
             className={`flex h-8 items-center gap-1.5 rounded border px-2 xl:px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               eventDrawerOpen
                 ? 'border-sky-500/65 bg-sky-500/15 text-sky-200'
-                : 'border-slate-800 bg-[#0E1726] text-slate-300 hover:border-slate-700'
+                : 'border-white/10 bg-[#161F2C] text-slate-300 hover:border-white/25'
             }`}
           >
             <BarChart3 className="h-3.5 w-3.5 shrink-0" />
@@ -4767,12 +5084,12 @@ export default function App() {
         <aside
           className={`${
             sidebarOpen ? 'translate-x-0 w-76 sm:w-80' : '-translate-x-full w-0 border-r-0'
-          } absolute md:relative inset-y-0 left-0 z-30 flex flex-col border-r border-slate-800 bg-[#0A111C] transition-all duration-200 overflow-hidden shrink-0`}
+          } absolute md:relative inset-y-0 left-0 z-30 flex flex-col border-r border-white/10 bg-[#0F151E] transition-all duration-200 overflow-hidden shrink-0`}
         >
           {/* Category Filter Tabs (Flat operational command strip) */}
-          <div className="border-b border-slate-800 bg-[#070B12] shrink-0">
+          <div className="border-b border-white/10 bg-[#090D12] shrink-0">
             <div
-              className={`grid divide-x divide-slate-800/80 ${
+              className={`grid divide-x divide-white/10 ${
                 gameMode === 'ai' ? 'grid-cols-5' : 'grid-cols-6'
               }`}
             >
@@ -4803,8 +5120,8 @@ export default function App() {
                   }}
                   className={`py-2.5 px-1 text-[10.5px] font-semibold tracking-tight transition-colors whitespace-nowrap truncate cursor-pointer ${
                     catalogFilter === tab.id
-                      ? 'bg-[#101A2B] text-white border-b-2 border-sky-400'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-[#0B121E]'
+                      ? 'bg-[#161F2C] text-white border-b-2 border-[#38BDF8]'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-[#121924]'
                   }`}
                 >
                   {tab.label}
@@ -4961,7 +5278,7 @@ export default function App() {
                 </div>
 
                 {/* Acoustic Channels */}
-                <div className="border border-slate-800 rounded bg-[#080D16] p-3 space-y-3">
+                <div className="border border-white/10 rounded bg-[#0F151E] p-3 space-y-3">
                   <div className="text-xs font-semibold text-slate-100">{t.targetAndPvoVolume}</div>
 
                   <div className="space-y-1">
@@ -5004,7 +5321,7 @@ export default function App() {
                 </div>
 
                 {/* Alert Holdover Delay */}
-                <div className="border border-slate-800 rounded bg-[#080D16] p-3 space-y-2">
+                <div className="border border-white/10 rounded bg-[#0F151E] p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-slate-100">
                       {t.alertHoldover}
@@ -5032,7 +5349,7 @@ export default function App() {
                         className={`py-1 text-[11px] font-mono-tabular font-medium transition-colors cursor-pointer ${
                           alertHoldoverSec === sec
                             ? 'bg-amber-500/20 text-amber-200'
-                            : 'bg-[#0A111C] text-slate-400 hover:text-slate-200'
+                            : 'bg-[#0F151E] text-slate-400 hover:text-slate-200'
                         }`}
                       >
                         {sec}{t.secShort}
@@ -5045,7 +5362,7 @@ export default function App() {
                 </div>
 
                 {/* Alert Trigger Radius */}
-                <div className="border border-slate-800 rounded bg-[#080D16] p-3 space-y-2">
+                <div className="border border-white/10 rounded bg-[#0F151E] p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-slate-100">
                       {t.alertRadius}
@@ -5073,7 +5390,7 @@ export default function App() {
                         className={`py-1 text-[11px] font-mono-tabular font-medium transition-colors cursor-pointer ${
                           alertRadiusKm === km
                             ? 'bg-sky-500/20 text-sky-200'
-                            : 'bg-[#0A111C] text-slate-400 hover:text-slate-200'
+                            : 'bg-[#0F151E] text-slate-400 hover:text-slate-200'
                         }`}
                       >
                         {km} {t.kmShort}
@@ -5102,14 +5419,14 @@ export default function App() {
                         <span className="text-[10.5px] font-mono-tabular text-amber-300">{t.krKabBadge}</span>
                       </div>
 
-                      <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
+                      <div className="border border-white/10 rounded bg-[#161F2C] divide-y divide-white/10 overflow-hidden">
                         <button
                           type="button"
                           onClick={() => {
                             soundFx.playUiClick('toggle');
                             setAirfieldMenuOpen((v) => !v);
                           }}
-                          className="w-full flex items-center gap-2.5 px-2.5 py-2 text-left hover:bg-[#0D1522] transition-colors cursor-pointer"
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 text-left hover:bg-[#1D2838] transition-colors cursor-pointer"
                         >
                           <AirfieldIcon className="w-12 h-8 shrink-0" />
                           <div className="min-w-0 flex-1">
@@ -5125,7 +5442,7 @@ export default function App() {
                         </button>
 
                         {airfieldMenuOpen && (
-                          <div className="bg-[#06090F] divide-y divide-slate-800/70">
+                          <div className="bg-[#090D12] divide-y divide-white/10">
                             {RUSSIAN_AIRBASE_PRESETS.map((preset) => {
                               const isPlaced = airfields.some((a) => a.presetId === preset.id);
                               const aircraft = getAircraftLocalized(preset.defaultAircraftId, lang);
@@ -5135,7 +5452,7 @@ export default function App() {
                                   type="button"
                                   onClick={() => handleDeployPresetAirbase(preset)}
                                   className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer ${
-                                    isPlaced ? 'bg-amber-500/12' : 'hover:bg-[#0D1522]'
+                                    isPlaced ? 'bg-amber-500/12' : 'hover:bg-[#1D2838]'
                                   }`}
                                 >
                                   <div className="min-w-0 flex-1 flex items-center gap-1.5">
@@ -5167,7 +5484,7 @@ export default function App() {
                               className={`w-full px-3 py-2 text-left text-[11px] font-semibold transition-colors cursor-pointer ${
                                 pendingAirfield
                                   ? 'bg-amber-500/18 text-amber-200'
-                                  : 'text-slate-300 hover:bg-[#0D1522] hover:text-amber-200'
+                                  : 'text-slate-300 hover:bg-[#1D2838] hover:text-amber-200'
                               }`}
                             >
                               {pendingAirfield ? t.clickRuOrOccupied : t.placeCustomRuAirfield}
@@ -5179,7 +5496,7 @@ export default function App() {
                           type="button"
                           onClick={handleStartNavalShipPlacement}
                           className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-left transition-colors cursor-pointer ${
-                            pendingShip ? 'bg-sky-500/16' : 'hover:bg-[#0D1522]'
+                            pendingShip ? 'bg-sky-500/16' : 'hover:bg-[#1D2838]'
                           }`}
                         >
                           <ShipIcon className="w-12 h-8 shrink-0" />
@@ -5209,41 +5526,80 @@ export default function App() {
                         <span className="text-[10.5px] font-mono-tabular text-rose-300">{t.groundLaunchersTag}</span>
                       </div>
 
-                      <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
-                        {MUNITIONS.filter((m) => m.faction !== 'UA' && !m.airLaunchedOnly && !m.seaLaunchedOnly).map((rawItem) => {
+                      <div className="border border-white/10 rounded bg-[#161F2C] divide-y divide-white/10 overflow-hidden">
+                        {MUNITIONS.filter(
+                          (m) =>
+                            m.faction !== 'UA' &&
+                            !m.aiOnly &&
+                            !m.airLaunchedOnly &&
+                            !m.seaLaunchedOnly,
+                        ).map((rawItem) => {
                           const item = getMunitionLocalized(rawItem.id, lang);
+                          const isLockedGift = rawItem.id === 'geran-5' && !geran5Unlocked;
                           const isPending =
-                            pendingPlacement?.kind === 'strike' && pendingPlacement.id === item.id;
+                            !isLockedGift &&
+                            pendingPlacement?.kind === 'strike' &&
+                            pendingPlacement.id === item.id;
                           return (
                             <button
                               key={item.id}
                               type="button"
                               onClick={() => handleSelectStrikeCatalog(item.id)}
                               className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-left transition-colors cursor-pointer ${
-                                isPending ? 'bg-amber-500/14' : 'hover:bg-[#0D1522]'
+                                isLockedGift
+                                  ? 'opacity-75 hover:bg-[#192334]'
+                                  : isPending
+                                    ? 'bg-amber-500/14'
+                                    : 'hover:bg-[#1D2838]'
                               }`}
                             >
-                              <MunitionIcon id={item.id} className="w-12 h-8 shrink-0" />
+                              <div className="relative w-12 h-8 shrink-0">
+                                <MunitionIcon
+                                  id={item.id}
+                                  className={`w-12 h-8 ${isLockedGift ? 'grayscale opacity-50' : ''}`}
+                                />
+                                {isLockedGift && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="absolute inset-0 flex items-center justify-center rounded bg-slate-950/55"
+                                  >
+                                    <Lock className="h-3.5 w-3.5 text-amber-300" />
+                                  </span>
+                                )}
+                              </div>
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-xs font-semibold text-slate-100 truncate">
                                     {item.name}
                                   </span>
-                                  <span
-                                    className={`font-mono-tabular text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                                      isPending ? 'text-amber-300' : 'text-rose-300'
-                                    }`}
-                                  >
-                                    {isPending ? t.onMapWord : `-${item.damage} HP`}
-                                  </span>
+                                  {isLockedGift ? (
+                                    <span className="inline-flex items-center gap-1 font-mono-tabular text-[10.5px] font-semibold text-amber-300 whitespace-nowrap shrink-0">
+                                      <Gift className="h-3 w-3" />
+                                      {t.holidayLockedBadge}
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className={`font-mono-tabular text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                                        isPending ? 'text-amber-300' : 'text-rose-300'
+                                      }`}
+                                    >
+                                      {isPending ? t.onMapWord : `-${item.damage} HP`}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="mt-0.5 text-[10.5px] font-mono-tabular text-slate-400 truncate">
-                                  {item.category} · {item.realSpeedKmh} {t.kmhShort} · {t.ammoShort} {item.maxAmmo}
-                                  {item.maxRangeKm
-                                    ? ` · ≤${item.maxRangeKm} ${t.kmShort}`
-                                    : item.kabMaxRangeKm
-                                      ? ` · ≤${item.kabMaxRangeKm} ${t.kmShort}`
-                                      : ''}
+                                  {isLockedGift ? (
+                                    <span className="text-amber-200/85">{t.holidayGiftLockedHint}</span>
+                                  ) : (
+                                    <>
+                                      {item.category} · {item.realSpeedKmh} {t.kmhShort} · {t.ammoShort} {item.maxAmmo}
+                                      {item.maxRangeKm
+                                        ? ` · ≤${item.maxRangeKm} ${t.kmShort}`
+                                        : item.kabMaxRangeKm
+                                          ? ` · ≤${item.kabMaxRangeKm} ${t.kmShort}`
+                                          : ''}
+                                    </>
+                                  )}
                                 </div>
                               </div>
                             </button>
@@ -5271,14 +5627,14 @@ export default function App() {
                     </span>
                   </div>
 
-                  <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
+                  <div className="border border-white/10 rounded bg-[#161F2C] divide-y divide-white/10 overflow-hidden">
                     <button
                       type="button"
                       onClick={() => {
                         soundFx.playUiClick('toggle');
                         setUaAirfieldMenuOpen((v) => !v);
                       }}
-                      className="w-full flex items-center gap-2.5 px-2.5 py-2 text-left hover:bg-[#0D1522] transition-colors cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 text-left hover:bg-[#1D2838] transition-colors cursor-pointer"
                     >
                       <AirfieldIcon className="w-12 h-8 shrink-0" />
                       <div className="min-w-0 flex-1">
@@ -5298,7 +5654,7 @@ export default function App() {
                     </button>
 
                     {uaAirfieldMenuOpen && (
-                      <div className="bg-[#06090F] divide-y divide-slate-800/70">
+                      <div className="bg-[#090D12] divide-y divide-white/10">
                         {UKRAINIAN_AIRBASE_PRESETS.map((preset) => {
                           const isPlaced = airfields.some((a) => a.presetId === preset.id);
                           const aircraft = getAircraftLocalized(preset.defaultAircraftId, lang);
@@ -5312,8 +5668,8 @@ export default function App() {
                                 isPlaced
                                   ? 'bg-sky-500/14'
                                   : cantAffordAf
-                                    ? 'opacity-50 hover:bg-[#0D1522]'
-                                    : 'hover:bg-[#0D1522]'
+                                    ? 'opacity-50 hover:bg-[#1D2838]'
+                                    : 'hover:bg-[#1D2838]'
                               }`}
                             >
                               <div className="min-w-0 flex-1 flex items-center gap-1.5">
@@ -5356,8 +5712,8 @@ export default function App() {
                             pendingAirfieldUa
                               ? 'bg-sky-500/20 text-sky-200'
                               : gameMode === 'ai' && money < UA_AIRFIELD_AI_COST
-                                ? 'opacity-50 text-slate-400 hover:bg-[#0D1522]'
-                                : 'text-slate-300 hover:bg-[#0D1522] hover:text-sky-200'
+                                ? 'opacity-50 text-slate-400 hover:bg-[#1D2838]'
+                                : 'text-slate-300 hover:bg-[#1D2838] hover:text-sky-200'
                           }`}
                         >
                           <span className="truncate">
@@ -5376,7 +5732,9 @@ export default function App() {
                       </div>
                     )}
 
-                    {MUNITIONS.filter((m) => m.faction === 'UA' && !m.airLaunchedOnly).map((rawItem) => {
+                    {MUNITIONS.filter(
+                      (m) => m.faction === 'UA' && !m.aiOnly && !m.airLaunchedOnly,
+                    ).map((rawItem) => {
                       const item = getMunitionLocalized(rawItem.id, lang);
                       const isPending =
                         pendingPlacement?.kind === 'strike' && pendingPlacement.id === item.id;
@@ -5391,8 +5749,8 @@ export default function App() {
                             isPending
                               ? 'bg-sky-500/16'
                               : cantAfford
-                                ? 'opacity-50 hover:bg-[#0D1522]'
-                                : 'hover:bg-[#0D1522]'
+                                ? 'opacity-50 hover:bg-[#1D2838]'
+                                : 'hover:bg-[#1D2838]'
                           }`}
                         >
                           <MunitionIcon id={item.id} className="w-12 h-8 shrink-0" />
@@ -5413,6 +5771,10 @@ export default function App() {
                                 >
                                   ${itemCost}
                                 </span>
+                              ) : rawItem.isRecon ? (
+                                <span className="font-mono-tabular text-[11px] font-semibold text-cyan-300 whitespace-nowrap shrink-0">
+                                  R {rawItem.reconRadiusKm ?? 65} {t.kmShort}
+                                </span>
                               ) : (
                                 <span className="font-mono-tabular text-[11px] font-semibold text-rose-300 whitespace-nowrap shrink-0">
                                   -{item.damage} HP
@@ -5421,7 +5783,11 @@ export default function App() {
                             </div>
                             <div className="mt-0.5 text-[10.5px] font-mono-tabular text-slate-400 truncate">
                               {item.category} · {item.realSpeedKmh} {t.kmhShort} · {t.ammoShort} {item.maxAmmo}
-                              {gameMode === 'ai' ? ` · -${item.damage} HP` : ''}
+                              {gameMode === 'ai'
+                                ? rawItem.isRecon
+                                  ? ` · ${t.reconDescBadge}`
+                                  : ` · -${item.damage} HP`
+                                : ''}
                             </div>
                           </div>
                         </button>
@@ -5457,7 +5823,7 @@ export default function App() {
                         {group.title}
                       </div>
                     )}
-                    <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
+                    <div className="border border-white/10 rounded bg-[#161F2C] divide-y divide-white/10 overflow-hidden">
                       {group.items.map((rawPvo) => {
                         const pvo = getPvoLocalized(rawPvo.id, lang);
                         const isPending =
@@ -5478,8 +5844,8 @@ export default function App() {
                               isPending
                                 ? 'bg-emerald-500/14'
                                 : cantAfford
-                                  ? 'opacity-50 hover:bg-[#0D1522]'
-                                  : 'hover:bg-[#0D1522]'
+                                  ? 'opacity-50 hover:bg-[#1D2838]'
+                                  : 'hover:bg-[#1D2838]'
                             }`}
                           >
                             <AirDefenseIcon id={pvo.id} className="w-12 h-8 shrink-0" />
@@ -5560,7 +5926,7 @@ export default function App() {
                         className={`py-1 text-[10.5px] font-mono-tabular font-medium transition-colors cursor-pointer ${
                           Math.abs(buildingScale - preset) < 0.02
                             ? 'bg-sky-500/20 text-sky-200'
-                            : 'bg-[#0A111C] text-slate-400 hover:text-slate-200'
+                            : 'bg-[#0F151E] text-slate-400 hover:text-slate-200'
                         }`}
                       >
                         {Math.round(preset * 100)}%
@@ -5579,7 +5945,7 @@ export default function App() {
                       <span className="text-slate-400">{BUILDINGS.length}</span>
                     </div>
 
-                    <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
+                    <div className="border border-white/10 rounded bg-[#161F2C] divide-y divide-white/10 overflow-hidden">
                       {BUILDINGS.map((rawBldg) => {
                         const bldg = getBuildingLocalized(rawBldg.id, lang);
                         const isPending =
@@ -5595,8 +5961,8 @@ export default function App() {
                               isPending
                                 ? 'bg-sky-500/14'
                                 : cantAfford || limitReached
-                                  ? 'opacity-50 hover:bg-[#0D1522]'
-                                  : 'hover:bg-[#0D1522]'
+                                  ? 'opacity-50 hover:bg-[#1D2838]'
+                                  : 'hover:bg-[#1D2838]'
                             }`}
                           >
                             <BuildingIcon id={bldg.id} className="w-12 h-8 shrink-0" />
@@ -5630,7 +5996,7 @@ export default function App() {
 
                     {/* Friendly Defended Objects */}
                     {playerBuildings.length > 0 && (
-                      <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
+                      <div className="border border-white/10 rounded bg-[#161F2C] divide-y divide-white/10 overflow-hidden">
                         {playerBuildings.map((b, idx) => {
                           const spec = getBuildingLocalized(b.buildingId, lang);
                           const isDead = b.hp <= 0;
@@ -5794,7 +6160,7 @@ export default function App() {
                       <Zap className="h-3.5 w-3.5 text-sky-300 shrink-0" />
                       <span>Развернуть энергосистему Украины</span>
                     </button>
-                    <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
+                    <div className="border border-white/10 rounded bg-[#161F2C] divide-y divide-white/10 overflow-hidden">
                       {BUILDINGS.map((rawBldg) => {
                         const bldg = getBuildingLocalized(rawBldg.id, lang);
                         const isPending =
@@ -5805,7 +6171,7 @@ export default function App() {
                             type="button"
                             onClick={() => handleSelectInfraCatalog(bldg.id)}
                             className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-left transition-colors cursor-pointer ${
-                              isPending ? 'bg-sky-500/14' : 'hover:bg-[#0D1522]'
+                              isPending ? 'bg-sky-500/14' : 'hover:bg-[#1D2838]'
                             }`}
                           >
                             <BuildingIcon id={bldg.id} className="w-12 h-8 shrink-0" />
@@ -5856,7 +6222,7 @@ export default function App() {
                     {t.emptyMapHint}
                   </p>
                 ) : (
-                  <div className="border border-slate-800/90 rounded divide-y divide-slate-800/80 overflow-hidden bg-[#070B12]">
+                  <div className="border border-white/10 rounded divide-y divide-white/10 overflow-hidden bg-[#161F2C]">
                     {playerAirfields.map((af) => {
                       const acSpec = getAircraftLocalized(af.selectedAircraftId, lang);
                       const isSelected = selectedAirfieldId === af.id;
@@ -5925,7 +6291,8 @@ export default function App() {
 
                     {playerLaunchers.map((l, idx) => {
                       const spec = getMunitionLocalized(l.munitionId, lang);
-                      const isSelected = selectedLauncherId === l.id;
+                      const selPos = selectedLauncherIds.indexOf(l.id);
+                      const isSelected = selPos >= 0;
                       const territory = getTerritoryAt(l.lat, l.lng);
                       const occupied = territory === 'UA' && isPointInOccupiedTerritory(l.lat, l.lng);
                       const launcherCost = spec.cost ?? 0;
@@ -5934,15 +6301,19 @@ export default function App() {
                         <div
                           key={l.id}
                           className={`px-2.5 py-2 space-y-1.5 transition-colors ${
-                            isSelected ? 'bg-sky-500/12' : 'hover:bg-[#0D1624]'
+                            isSelected ? 'bg-[#161F2C] ring-1 ring-inset ring-amber-400/45' : 'hover:bg-[#131B27]'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center justify-between gap-1.5">
                             <button
                               type="button"
-                              onClick={() => {
-                                handleSelectLauncher(l.id);
-                                setFocusCoords({ lat: l.lat, lng: l.lng });
+                              onClick={(e) => {
+                                if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                                  handleToggleSelectLauncher(l.id);
+                                } else {
+                                  handleSelectLauncher(l.id);
+                                  setFocusCoords({ lat: l.lat, lng: l.lng });
+                                }
                                 soundFx.playSelectLauncher();
                               }}
                               className="flex flex-1 items-center gap-2 min-w-0 text-left cursor-pointer"
@@ -5994,6 +6365,22 @@ export default function App() {
                                       : t.ammoEmpty}
                                 </div>
                               </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundFx.playSelectLauncher();
+                                handleToggleSelectLauncher(l.id);
+                              }}
+                              title={t.mobileMultiSelectHint}
+                              className={`flex h-7 min-w-7 items-center justify-center rounded border px-1 font-mono-tabular text-[10px] font-bold transition-colors shrink-0 cursor-pointer ${
+                                isSelected
+                                  ? 'border-amber-400/75 bg-amber-500/20 text-amber-200'
+                                  : 'border-white/10 bg-[#161F2C] text-slate-400 hover:text-white hover:border-white/25'
+                              }`}
+                            >
+                              {isSelected ? `#${selPos + 1}` : '+'}
                             </button>
 
                             <button
@@ -6264,7 +6651,7 @@ export default function App() {
                     })}
                   </div>
                 )}
-                {gameMode === 'ai' && (airfields.some((a) => a.isAi) || launchers.some((l) => l.isAi) || aiEnemyPvo.length > 0) && (
+                {gameMode === 'ai' && (visibleAiAirfields.length > 0 || visibleAiLaunchers.length > 0 || aiEnemyPvo.length > 0) && (
                   <div className="space-y-2 pt-1">
                     <div className="flex items-baseline justify-between">
                       <h3 className="text-[10.5px] font-semibold uppercase tracking-wider text-rose-300/90">
@@ -6275,14 +6662,12 @@ export default function App() {
                             : 'Техника ИИ (на карте)'}
                       </h3>
                       <span className="font-mono-tabular text-[10.5px] font-semibold text-rose-300">
-                        {airfields.filter((a) => a.isAi).length + launchers.filter((l) => l.isAi).length + aliveAiEnemyPvo.length} {t.unitsShort}
+                        {visibleAiAirfields.length + visibleAiLaunchers.length + aliveAiEnemyPvo.length} {t.unitsShort}
                       </span>
                     </div>
 
                     <div className="border border-rose-500/30 rounded divide-y divide-slate-800/80 overflow-hidden bg-[#070B12]">
-                      {airfields
-                        .filter((af) => af.isAi)
-                        .map((af) => {
+                      {visibleAiAirfields.map((af) => {
                           const acSpec = getAircraftLocalized(af.selectedAircraftId, lang);
                           const mSpec = getMunitionLocalized(acSpec.missileId, lang);
                           return (
@@ -6312,9 +6697,7 @@ export default function App() {
                           );
                         })}
 
-                      {launchers
-                        .filter((l) => l.isAi)
-                        .map((l, idx) => {
+                      {visibleAiLaunchers.map((l, idx) => {
                           const spec = getMunitionLocalized(l.munitionId, lang);
                           return (
                             <button
@@ -6382,6 +6765,7 @@ export default function App() {
         {/* Satellite Map Viewport */}
         <main className="relative flex-1 min-w-0 h-full">
           <TacticalMap
+            mobileSteerDir={mobileSteerDir}
             gameMode={gameMode}
             launchers={launchers}
             airfields={airfields}
@@ -6389,6 +6773,10 @@ export default function App() {
             buildings={buildings}
             pendingPlacement={pendingPlacement}
             selectedLauncherId={selectedLauncherId}
+            selectedLauncherIds={selectedLauncherIds}
+            isMobileMultiSelect={false}
+            aiEvadePvo={aiEvadePvo}
+            lang={lang}
             selectedAirfieldId={selectedAirfieldId}
             selectedFlightId={selectedFlight?.id ?? null}
             airfieldLaunchPoint={airfieldLaunchPoint}
@@ -6430,6 +6818,8 @@ export default function App() {
             onPlaceAirDefense={handlePlaceAirDefense}
             onPlaceBuilding={handlePlaceBuilding}
             onSelectLauncher={handleSelectLauncher}
+            onSelectLaunchers={handleSelectLaunchers}
+            onToggleSelectLauncher={handleToggleSelectLauncher}
             onSelectAirfield={handleSelectAirfield}
             onSelectFlight={handleSelectFlight}
             onFollowCamChange={setFollowCamActive}
@@ -6459,12 +6849,15 @@ export default function App() {
             onAirfieldAircraftReturned={handleAirfieldAircraftReturned}
             ferryOrder={ferryOrder}
             onStatsChange={setStats}
+            onAiIntelSync={handleAiIntelSync}
+            onDecoyPopped={handleDecoyPopped}
           />
 
-          {/* Floating Command Bar */}
-          <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex justify-center">
-            <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded border border-slate-700 bg-[#0A111C]/96 px-3 py-1.5 text-xs text-slate-200 max-w-4xl">
-              {pendingShip ? (
+          {/* Floating Command Bar (hidden on Desktop while tracking an airborne target) */}
+          {(pendingPlacement || !selectedFlight) && (
+            <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex justify-center">
+              <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-lg border border-white/15 bg-[#0F151E]/95 shadow-2xl px-3 py-1.5 text-xs text-slate-200 max-w-4xl">
+                {pendingShip ? (
                 <>
                   <span className="font-medium">
                     {lang === 'uk' ? (
@@ -6487,7 +6880,7 @@ export default function App() {
                       soundFx.playUiClick('back');
                       setPendingPlacement(null);
                     }}
-                    className="rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="rounded border border-white/15 bg-[#161F2C] hover:border-white/25 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {t.cancelBtn}
                   </button>
@@ -6515,7 +6908,7 @@ export default function App() {
                       soundFx.playUiClick('back');
                       setPendingPlacement(null);
                     }}
-                    className="rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="rounded border border-white/15 bg-[#161F2C] hover:border-white/25 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {t.cancelBtn}
                   </button>
@@ -6543,7 +6936,7 @@ export default function App() {
                       soundFx.playUiClick('back');
                       setPendingPlacement(null);
                     }}
-                    className="rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="rounded border border-white/15 bg-[#161F2C] hover:border-white/25 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {t.cancelBtn}
                   </button>
@@ -6559,9 +6952,15 @@ export default function App() {
                     >
                       {lang === 'ru' ? pendingStrikeSpec.launcherName : pendingStrikeSpec.name}
                     </strong>{' '}
-                    <span className="text-rose-300 font-mono-tabular">
-                      (-{pendingStrikeSpec.damage} HP)
-                    </span>{' '}
+                    {pendingStrikeSpec.isRecon ? (
+                      <span className="text-cyan-300 font-mono-tabular">
+                        ({t.reconDescBadge})
+                      </span>
+                    ) : (
+                      <span className="text-rose-300 font-mono-tabular">
+                        (-{pendingStrikeSpec.damage} HP)
+                      </span>
+                    )}{' '}
                     —{' '}
                     {pendingStrikeSpec.faction === 'UA'
                       ? t.clickControlledUa
@@ -6570,7 +6969,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setPendingPlacement(null)}
-                    className="rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="rounded border border-white/15 bg-[#161F2C] hover:border-white/25 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {t.cancelBtn}
                   </button>
@@ -6609,7 +7008,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setPendingPlacement(null)}
-                    className="rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="rounded border border-white/15 bg-[#161F2C] hover:border-white/25 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {t.cancelBtn}
                   </button>
@@ -6629,300 +7028,31 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setPendingPlacement(null)}
-                    className="rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="rounded border border-white/15 bg-[#161F2C] hover:border-white/25 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {t.cancelBtn}
                   </button>
                 </>
-              ) : selectedFlight ? (
-                (() => {
-                  const fltName = selectedFlight.carrierAircraftId
-                    ? getAircraftLocalized(selectedFlight.carrierAircraftId, lang).shortName
-                    : getMunitionLocalized(selectedFlight.munitionId, lang).shortName;
-                  const fltAccent = selectedFlight.carrierAircraftId
-                    ? RUSSIAN_AIRCRAFT_BY_ID[selectedFlight.carrierAircraftId].accentColor
-                    : MUNITION_BY_ID[selectedFlight.munitionId].accentColor;
-                  const fltSpec = MUNITION_BY_ID[selectedFlight.munitionId];
-                  const isAiReadOnly = gameMode === 'ai' && Boolean(selectedFlight.isAiStrike);
-                  const isSteerable =
-                    !isAiReadOnly &&
-                    !selectedFlight.carrierAircraftId &&
-                    fltSpec.profile !== 'airstrike';
-                  const canAdjustAlt = Boolean(
-                    !isAiReadOnly && !selectedFlight.carrierAircraftId && fltSpec.canFlyLow,
-                  );
-                  const obsHeightLabel =
-                    selectedFlight.altitudeMode === 'ultra-low'
-                      ? lang === 'uk'
-                        ? 'Дуже низько (поза РЛС)'
-                        : lang === 'en'
-                          ? 'Ultra-low (stealth)'
-                          : 'Очень низко (вне РЛС)'
-                      : selectedFlight.altitudeMode === 'low'
-                        ? lang === 'uk'
-                          ? 'Низько (РЛС)'
-                          : lang === 'en'
-                            ? 'Low (Radar)'
-                            : 'Низко (РЛС)'
-                        : lang === 'uk'
-                          ? 'Звичайна'
-                          : lang === 'en'
-                            ? 'Normal'
-                            : 'Обычная';
-                  const altLabel =
-                    selectedFlight.altitudeMode === 'ultra-low'
-                      ? lang === 'uk'
-                        ? ' · Дуже низько (поза РЛС)'
-                        : lang === 'en'
-                          ? ' · Ultra-low (stealth)'
-                          : ' · Очень низко (вне РЛС)'
-                      : selectedFlight.altitudeMode === 'low'
-                        ? lang === 'uk'
-                          ? ' · Низько (РЛС)'
-                          : lang === 'en'
-                            ? ' · Low (Radar)'
-                            : ' · Низко (РЛС)'
-                        : '';
-                  const altOptNormal = lang === 'uk' ? 'Звичайна' : lang === 'en' ? 'Normal' : 'Обычная';
-                  const altOptLow = lang === 'uk' ? 'Низько' : lang === 'en' ? 'Low' : 'Низко';
-                  const altOptUltra = lang === 'uk' ? 'Дуже низько' : lang === 'en' ? 'Ultra-low' : 'Очень низко';
-                  const exitCamLabel = lang === 'uk' ? 'Вийти з камери' : lang === 'en' ? 'Exit Cam' : 'Выйти из камеры';
-                  const deselectLabel = lang === 'uk' ? 'Зняти вибір' : lang === 'en' ? 'Deselect' : 'Снять выбор';
-
-                  if (isAiReadOnly) {
-                    return (
-                      <>
-                        <span className="font-medium flex items-center gap-1.5">
-                          <Eye className="h-3.5 w-3.5 text-sky-300 shrink-0" />
-                          <span>
-                            {lang === 'uk' ? 'Спостереження ШІ:' : lang === 'en' ? 'AI Track:' : 'Наблюдение ИИ:'}{' '}
-                            <strong style={{ color: fltAccent }}>{fltName}</strong>{' '}
-                            <span className="font-mono-tabular text-slate-300">
-                              (~{Math.round(selectedFlight.remainingKm)} {t.kmShort} · {lang === 'uk' ? 'Висота' : lang === 'en' ? 'Alt' : 'Высота'}: {obsHeightLabel})
-                            </span>
-                          </span>
-                        </span>
-
-                        {followCamActive && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              soundFx.playUiClick('back');
-                              setExitFollowCamSignal((n) => n + 1);
-                            }}
-                            className="rounded border border-sky-400/60 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1 text-[11px] font-semibold text-sky-200 whitespace-nowrap shrink-0 cursor-pointer"
-                          >
-                            {exitCamLabel}
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundFx.playUiClick('back');
-                            if (followCamActive) {
-                              setExitFollowCamSignal((n) => n + 1);
-                            }
-                            setFollowCamActive(false);
-                            setSelectedFlight(null);
-                            setIsPlottingFlightRoute(false);
-                            setFlightRouteWaypoints([]);
-                          }}
-                          className="rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          {deselectLabel}
-                        </button>
-                      </>
-                    );
-                  }
-                  return isPlottingFlightRoute ? (
-                    <>
-                      <span className="font-medium flex items-center gap-1.5">
-                        <Navigation className="h-3.5 w-3.5 text-amber-300 shrink-0" />
-                        <span>
-                          {lang === 'uk' ? 'Новий курс' : lang === 'en' ? 'New course' : 'Новый курс'} (<strong style={{ color: fltAccent }}>{fltName}</strong>) · {lang === 'uk' ? 'Точок' : lang === 'en' ? 'Points' : 'Точек'}:{' '}
-                          <strong className="font-mono-tabular text-white">
-                            {flightRouteWaypoints.length}
-                          </strong>
-                        </span>
-                      </span>
-
-                      <button
-                        type="button"
-                        disabled={flightRouteWaypoints.length === 0}
-                        onClick={() => {
-                          soundFx.playUiClick('confirm');
-                          setApplyFlightRouteSignal((n) => n + 1);
-                        }}
-                        className="flex items-center gap-1 rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-45 disabled:pointer-events-none px-2.5 py-1 text-[11px] font-semibold text-slate-950 whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Play className="h-3 w-3" />
-                        <span>{lang === 'uk' ? 'Застосувати курс' : lang === 'en' ? 'Apply Course' : 'Применить курс'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={flightRouteWaypoints.length === 0}
-                        onClick={() => {
-                          soundFx.playUiClick('back');
-                          setFlightRouteWaypoints((prev) => prev.slice(0, -1));
-                        }}
-                        className="flex items-center gap-1 rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 disabled:opacity-40 disabled:pointer-events-none px-2 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Undo2 className="h-3 w-3" />
-                        <span>{t.back}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFx.playUiClick('back');
-                          setIsPlottingFlightRoute(false);
-                          setFlightRouteWaypoints([]);
-                        }}
-                        className="rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 px-2 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        {t.cancelBtn}
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <span className="font-medium flex items-center gap-1.5">
-                        <Navigation className="h-3.5 w-3.5 text-sky-300 shrink-0" />
-                        <span>
-                          {lang === 'uk' ? 'Ціль у повітрі:' : lang === 'en' ? 'Airborne Track:' : 'Цель в воздухе:'}{' '}
-                          <strong style={{ color: fltAccent }}>{fltName}</strong>{' '}
-                          <span className="font-mono-tabular text-slate-400">
-                            (~{Math.round(selectedFlight.remainingKm)} {t.kmShort}{altLabel})
-                          </span>
-                          {isSteerable ? (
-                            <span className="ml-1.5 text-cyan-300">
-                              · <kbd className="font-mono-tabular text-white">←</kbd>/<kbd className="font-mono-tabular text-white">→</kbd>{' '}
-                              {lang === 'uk' ? 'або' : lang === 'en' ? 'or' : 'или'}{' '}
-                              <kbd className="font-mono-tabular text-white">A</kbd>/<kbd className="font-mono-tabular text-white">D</kbd> ·{' '}
-                              <kbd className="font-mono-tabular text-white">{lang === 'en' ? 'Space' : lang === 'uk' ? 'Пробіл' : 'Пробел'}</kbd>{' '}
-                              {lang === 'uk' ? 'підрив' : lang === 'en' ? 'detonate' : 'подрыв'}
-                            </span>
-                          ) : (
-                            lang === 'uk'
-                              ? ' — натисніть на мапу для зміни курсу'
-                              : lang === 'en'
-                                ? ' — click map to redirect'
-                                : ' — кликните на карту для смены курса'
-                          )}
-                        </span>
-                      </span>
-
-                      {canAdjustAlt && (
-                        <div className="flex items-center gap-1 rounded border border-slate-700 bg-[#080D16] px-1.5 py-0.5 shrink-0">
-                          <span className="text-[10px] text-slate-400 mr-0.5">
-                            {lang === 'uk' ? 'Висота:' : lang === 'en' ? 'Alt:' : 'Высота:'}
-                          </span>
-                          {(
-                            [
-                              { id: 'normal', label: altOptNormal },
-                              { id: 'low', label: altOptLow },
-                              { id: 'ultra-low', label: altOptUltra },
-                            ] as Array<{ id: AltitudeMode; label: string }>
-                          ).map((opt) => {
-                            const curAlt: AltitudeMode =
-                              selectedFlight.altitudeMode ??
-                              (selectedFlight.lowAltitude ? 'low' : 'normal');
-                            const active = curAlt === opt.id;
-                            return (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() =>
-                                  setFlightAltitudeCommand((prev) => ({
-                                    id: selectedFlight.id,
-                                    altitudeMode: opt.id,
-                                    seq: (prev?.seq ?? 0) + 1,
-                                  }))
-                                }
-                                className={`rounded-xs px-1.5 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                                  active
-                                    ? opt.id === 'ultra-low'
-                                      ? 'bg-emerald-500 text-slate-950'
-                                      : opt.id === 'low'
-                                        ? 'bg-cyan-500 text-slate-950'
-                                        : 'bg-sky-500 text-slate-950'
-                                    : 'text-slate-300 hover:bg-slate-800'
-                                }`}
-                              >
-                                {opt.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {followCamActive && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundFx.playUiClick('back');
-                            setExitFollowCamSignal((n) => n + 1);
-                          }}
-                          className="rounded border border-sky-400/60 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1 text-[11px] font-semibold text-sky-200 whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          {exitCamLabel}
-                        </button>
-                      )}
-
-                      {isSteerable && (
-                        <button
-                          type="button"
-                          onClick={() => setDetonateFlightSignal((n) => n + 1)}
-                          className="rounded border border-rose-500/65 bg-rose-500/20 hover:bg-rose-500/30 px-2.5 py-1 text-[11px] font-semibold text-rose-200 whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          {lang === 'uk' ? 'Підрив зараз' : lang === 'en' ? 'Detonate Now' : 'Подрыв сейчас'}
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFx.playUiClick('tap');
-                          setIsPlottingFlightRoute(true);
-                          setFlightRouteWaypoints([]);
-                        }}
-                        className="flex items-center gap-1 rounded border border-amber-400/60 bg-amber-500/15 hover:bg-amber-500/25 px-2.5 py-1 text-[11px] font-semibold text-amber-200 whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Route className="h-3.5 w-3.5" />
-                        <span>{lang === 'uk' ? 'Маршрут по точках' : lang === 'en' ? 'Waypoint Route' : 'Маршрут по точкам'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFx.playUiClick('back');
-                          if (followCamActive) {
-                            setExitFollowCamSignal((n) => n + 1);
-                          }
-                          setFollowCamActive(false);
-                          setSelectedFlight(null);
-                          setIsPlottingFlightRoute(false);
-                          setFlightRouteWaypoints([]);
-                        }}
-                        className="rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        {deselectLabel}
-                      </button>
-                    </>
-                  );
-                })()
               ) : selectedSpec && selectedLauncher ? (
                 isPlottingRoute ? (
                   <>
+                    {selectedLaunchers.length > 1 && (
+                      <span className="rounded border border-amber-400/55 bg-amber-500/15 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-amber-200 whitespace-nowrap shrink-0">
+                        {t.multiLaunchersLabel(selectedLaunchers.length)} · {totalSelectedLauncherAmmo}
+                      </span>
+                    )}
                     <span className="font-medium">
                       {lang === 'en' ? 'Route' : 'Маршрут'} (<strong style={{ color: selectedSpec.accentColor }}>{selectedSpec.shortName}</strong> ·{' '}
-                      <span className="text-rose-300 font-mono-tabular">-{selectedSpec.damage} HP</span>) · {lang === 'uk' ? 'Точок' : lang === 'en' ? 'Points' : 'Точек'}:{' '}
+                      {selectedSpec.isRecon ? (
+                        <span className="text-cyan-300 font-mono-tabular">{t.reconDescBadge}</span>
+                      ) : (
+                        <span className="text-rose-300 font-mono-tabular">-{selectedSpec.damage} HP</span>
+                      )}) · {lang === 'uk' ? 'Точок' : lang === 'en' ? 'Points' : 'Точек'}:{' '}
                       <strong className="font-mono-tabular text-white">{routeWaypoints.length}</strong>
                     </span>
 
-                    {selectedLauncher.ammo > 1 && (
-                      <div className="flex items-center gap-1 rounded border border-slate-700 bg-[#080D16] px-1.5 py-0.5">
+                    {maxSelectedLauncherAmmo > 1 && (
+                      <div className="flex items-center gap-1 rounded border border-white/10 bg-[#090D12] px-1.5 py-0.5">
                         <span className="text-[11px] text-slate-400 mr-0.5">
                           {lang === 'uk' ? 'Цілей:' : lang === 'en' ? 'Salvo:' : 'Целей:'}
                         </span>
@@ -6931,31 +7061,31 @@ export default function App() {
                           onClick={() => setRouteLaunchCount((c) => Math.max(1, c - 1))}
                           disabled={effectiveRouteLaunchCount <= 1}
                           aria-label="-"
-                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-[#161F2C] hover:bg-[#1E293B] disabled:opacity-35 text-slate-200 cursor-pointer"
                         >
                           <Minus className="h-3 w-3" />
                         </button>
                         <span className="font-mono-tabular text-[11px] font-bold text-amber-300 min-w-6 text-center">
-                          {effectiveRouteLaunchCount}/{selectedLauncher.ammo}
+                          {effectiveRouteLaunchCount}/{maxSelectedLauncherAmmo}
                         </span>
                         <button
                           type="button"
                           onClick={() =>
-                            setRouteLaunchCount((c) => Math.min(selectedLauncher.ammo, c + 1))
+                            setRouteLaunchCount((c) => Math.min(maxSelectedLauncherAmmo, c + 1))
                           }
-                          disabled={effectiveRouteLaunchCount >= selectedLauncher.ammo}
+                          disabled={effectiveRouteLaunchCount >= maxSelectedLauncherAmmo}
                           aria-label="+"
-                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-[#161F2C] hover:bg-[#1E293B] disabled:opacity-35 text-slate-200 cursor-pointer"
                         >
                           <Plus className="h-3 w-3" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => setRouteLaunchCount(selectedLauncher.ammo)}
-                          className={`ml-0.5 rounded-xs px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
-                            effectiveRouteLaunchCount === selectedLauncher.ammo
+                          onClick={() => setRouteLaunchCount(maxSelectedLauncherAmmo)}
+                          className={`ml-0.5 rounded-xs px-1.5 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            effectiveRouteLaunchCount === maxSelectedLauncherAmmo
                               ? 'bg-amber-500/25 text-amber-200'
-                              : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                              : 'bg-[#161F2C] text-slate-300 hover:bg-[#1E293B]'
                           }`}
                         >
                           {t.filterAll}
@@ -6963,8 +7093,8 @@ export default function App() {
                       </div>
                     )}
 
-                    {selectedLauncher.ammo > 1 && effectiveRouteLaunchCount > 1 && (
-                      <div className="flex items-center gap-1 rounded border border-slate-700 bg-[#080D16] px-1.5 py-0.5">
+                    {maxSelectedLauncherAmmo > 1 && effectiveRouteLaunchCount > 1 && (
+                      <div className="flex items-center gap-1 rounded border border-white/10 bg-[#090D12] px-1.5 py-0.5">
                         <span className="text-[11px] text-slate-400 mr-0.5">
                           {lang === 'uk' ? 'Коло:' : lang === 'en' ? 'Circle:' : 'Круг:'}
                         </span>
@@ -6973,7 +7103,7 @@ export default function App() {
                           onClick={() => setRouteRadiusKm((r) => stepCircleRadiusKm(r, -1))}
                           disabled={routeRadiusKm <= 0}
                           aria-label="-"
-                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-[#161F2C] hover:bg-[#1E293B] disabled:opacity-35 text-slate-200 cursor-pointer"
                         >
                           <Minus className="h-3 w-3" />
                         </button>
@@ -6993,15 +7123,15 @@ export default function App() {
                           onClick={() => setRouteRadiusKm((r) => stepCircleRadiusKm(r, 1))}
                           disabled={routeRadiusKm >= CIRCLE_RADIUS_STEPS[CIRCLE_RADIUS_STEPS.length - 1]}
                           aria-label="+"
-                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-[#161F2C] hover:bg-[#1E293B] disabled:opacity-35 text-slate-200 cursor-pointer"
                         >
                           <Plus className="h-3 w-3" />
                         </button>
                       </div>
                     )}
 
-                    {selectedSpec.canFlyLow && (
-                      <div className="flex items-center rounded border border-slate-700 bg-[#080D16] divide-x divide-slate-800 overflow-hidden shrink-0">
+                    {anySelectedCanFlyLow && (
+                      <div className="flex items-center rounded border border-white/10 bg-[#090D12] divide-x divide-white/10 overflow-hidden shrink-0">
                         {(
                           [
                             { id: 'normal', label: lang === 'uk' ? 'Звичайна' : lang === 'en' ? 'Normal' : 'Обычная' },
@@ -7013,10 +7143,10 @@ export default function App() {
                             key={opt.id}
                             type="button"
                             onClick={() => setRouteAltitudeMode(opt.id)}
-                            className={`px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                            className={`px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                               routeAltitudeMode === opt.id
                                 ? opt.id === 'ultra-low'
-                                  ? 'bg-violet-500/25 text-violet-200'
+                                  ? 'bg-emerald-500/25 text-emerald-200'
                                   : opt.id === 'low'
                                     ? 'bg-cyan-500/25 text-cyan-200'
                                     : 'bg-slate-700 text-white'
@@ -7031,9 +7161,23 @@ export default function App() {
 
                     <button
                       type="button"
-                      disabled={routeWaypoints.length === 0 || selectedLauncher.ammo <= 0}
+                      onClick={handleAiEvadePvoAction}
+                      title={t.aiEvadePvoTitle}
+                      className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        aiEvadePvo
+                          ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                          : 'border-sky-400/50 bg-[#161F2C] hover:bg-sky-500/15 text-sky-300'
+                      }`}
+                    >
+                      <Compass className="h-3.5 w-3.5 shrink-0" />
+                      <span>{t.aiEvadePvoBtn}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={routeWaypoints.length === 0 || totalSelectedLauncherAmmo <= 0}
                       onClick={() => setLaunchRouteSignal((n) => n + 1)}
-                      className="flex items-center gap-1.5 rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-45 disabled:pointer-events-none px-3 py-1 text-[11px] font-semibold text-slate-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className="flex items-center gap-1.5 rounded bg-[#E5A93B] hover:bg-amber-400 disabled:opacity-45 disabled:pointer-events-none px-3 py-1 text-[11px] font-bold text-slate-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Play className="h-3 w-3" />
                       <span>
@@ -7051,7 +7195,7 @@ export default function App() {
                       type="button"
                       disabled={routeWaypoints.length === 0}
                       onClick={() => setRouteWaypoints((prev) => prev.slice(0, -1))}
-                      className="flex items-center gap-1 rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 disabled:opacity-40 disabled:pointer-events-none px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="flex items-center gap-1 rounded border border-white/10 bg-[#161F2C] hover:border-white/25 disabled:opacity-40 disabled:pointer-events-none px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Undo2 className="h-3 w-3" />
                       <span>{t.back}</span>
@@ -7065,95 +7209,116 @@ export default function App() {
                         setRouteLaunchCount(1);
                         setRouteRadiusKm(0);
                       }}
-                      className="rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="rounded border border-white/10 bg-[#161F2C] hover:border-white/25 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       {t.cancelBtn}
                     </button>
                   </>
                 ) : (
                   <>
-                    <span className="font-medium">
-                      {selectedLauncher.ammo > 0 ? (
-                        selectedSpec.id === 'airstrike' ? (
-                          lang === 'uk' ? (
-                            <>
-                              Авіаудар (<strong style={{ color: selectedSpec.accentColor }}>1 виліт · 6 бомб · -{selectedSpec.damage} HP</strong>) — оберіть ціль або прокладіть маршрут
-                            </>
-                          ) : lang === 'en' ? (
-                            <>
-                              Airstrike (<strong style={{ color: selectedSpec.accentColor }}>1 sortie · 6 bombs · -{selectedSpec.damage} HP</strong>) — pick target or plot route
-                            </>
-                          ) : (
-                            <>
-                              Авиаудар (<strong style={{ color: selectedSpec.accentColor }}>1 вылет · 6 бомб · -{selectedSpec.damage} HP/бомба</strong>) — выберите цель или проложите маршрут
-                            </>
-                          )
-                        ) : selectedSpec.id === 'su57-kab' ? (
-                          su57DropPoint ? (
-                            <>
-                              {lang === 'en' ? 'Su-57 → drop point set' : 'Су-57 → точка сброса задана'} ·{' '}
-                              <strong className="text-rose-300">
+                    {selectedLaunchers.length > 1 ? (
+                      <span className="font-medium flex items-center gap-2">
+                        <span className="rounded border border-amber-400/55 bg-amber-500/15 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-amber-200 whitespace-nowrap shrink-0">
+                          {t.multiLaunchersLabel(selectedLaunchers.length)} · {totalSelectedLauncherAmmo} {t.ammoShort}
+                        </span>
+                        <span className="text-slate-300">
+                          {lang === 'uk'
+                            ? 'оберіть ціль для спільного пуску'
+                            : lang === 'en'
+                              ? 'select target for synchronized strike'
+                              : 'выберите цель для совместного пуска'}
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="font-medium">
+                        {selectedLauncher.ammo > 0 ? (
+                          selectedSpec.id === 'airstrike' ? (
+                            lang === 'uk' ? (
+                              <>
+                                Авіаудар (<strong style={{ color: selectedSpec.accentColor }}>1 виліт · 6 бомб · -{selectedSpec.damage} HP</strong>) — оберіть ціль або прокладіть маршрут
+                              </>
+                            ) : lang === 'en' ? (
+                              <>
+                                Airstrike (<strong style={{ color: selectedSpec.accentColor }}>1 sortie · 6 bombs · -{selectedSpec.damage} HP</strong>) — pick target or plot route
+                              </>
+                            ) : (
+                              <>
+                                Авиаудар (<strong style={{ color: selectedSpec.accentColor }}>1 вылет · 6 бомб · -{selectedSpec.damage} HP/бомба</strong>) — выберите цель или проложите маршрут
+                              </>
+                            )
+                          ) : selectedSpec.id === 'su57-kab' ? (
+                            su57DropPoint ? (
+                              <>
+                                {lang === 'en' ? 'Su-57 → drop point set' : 'Су-57 → точка сброса задана'} ·{' '}
+                                <strong className="text-rose-300">
+                                  {lang === 'uk'
+                                    ? `Крок 2: оберіть ціль у радіусі ${selectedSpec.kabMaxRangeKm} км`
+                                    : lang === 'en'
+                                      ? `Step 2: select target within ${selectedSpec.kabMaxRangeKm} km`
+                                      : `Шаг 2: выберите цель в радиусе ${selectedSpec.kabMaxRangeKm} км`}
+                                </strong>
+                              </>
+                            ) : (
+                              <>
+                                {lang === 'en' ? 'Su-57' : 'Су-57'} (
+                                <strong style={{ color: selectedSpec.accentColor }}>
+                                  {selectedLauncher.ammo}/{selectedLauncher.maxAmmo} · -{selectedSpec.damage} HP
+                                </strong>
+                                ) —{' '}
                                 {lang === 'uk'
-                                  ? `Крок 2: оберіть ціль у радіусі ${selectedSpec.kabMaxRangeKm} км`
+                                  ? 'Крок 1: точка скидання КАБ на мапі'
                                   : lang === 'en'
-                                    ? `Step 2: select target within ${selectedSpec.kabMaxRangeKm} km`
-                                    : `Шаг 2: выберите цель в радиусе ${selectedSpec.kabMaxRangeKm} км`}
-                              </strong>
-                            </>
-                          ) : (
+                                    ? 'Step 1: set KAB drop point on map'
+                                    : 'Шаг 1: точка сброса КАБ на карте'}
+                              </>
+                            )
+                          ) : selectedSpec.id === 'kab' ? (
                             <>
-                              {lang === 'en' ? 'Su-57' : 'Су-57'} (
+                              {selectedSpec.shortName} (
                               <strong style={{ color: selectedSpec.accentColor }}>
-                                {selectedLauncher.ammo}/{selectedLauncher.maxAmmo} · -{selectedSpec.damage} HP
+                                {selectedLauncher.ammo}/{selectedLauncher.maxAmmo} · ≤{selectedSpec.maxRangeKm} {t.kmShort}
                               </strong>
                               ) —{' '}
                               {lang === 'uk'
-                                ? 'Крок 1: точка скидання КАБ на мапі'
+                                ? 'оберіть ціль усередині червоного кільця'
                                 : lang === 'en'
-                                  ? 'Step 1: set KAB drop point on map'
-                                  : 'Шаг 1: точка сброса КАБ на карте'}
+                                  ? 'select target inside red ring'
+                                  : 'выберите цель внутри красного кольца'}
+                            </>
+                          ) : (
+                            <>
+                              {t.launcherLabel} (
+                              <strong style={{ color: selectedSpec.accentColor }}>
+                                {selectedSpec.shortName} · {selectedLauncher.ammo}/{selectedLauncher.maxAmmo}
+                              </strong>{' '}
+                              ·{' '}
+                              {selectedSpec.isRecon ? (
+                                <span className="text-cyan-300 font-mono-tabular">{t.reconDescBadge}</span>
+                              ) : (
+                                <span className="text-rose-300 font-mono-tabular">-{selectedSpec.damage} HP</span>
+                              )}
+                              ) —{' '}
+                              {lang === 'uk'
+                                ? 'оберіть ціль або маршрут'
+                                : lang === 'en'
+                                  ? 'click target or plot route'
+                                  : 'выберите цель или маршрут'}
                             </>
                           )
-                        ) : selectedSpec.id === 'kab' ? (
-                          <>
-                            {selectedSpec.shortName} (
-                            <strong style={{ color: selectedSpec.accentColor }}>
-                              {selectedLauncher.ammo}/{selectedLauncher.maxAmmo} · ≤{selectedSpec.maxRangeKm} {t.kmShort}
-                            </strong>
-                            ) —{' '}
-                            {lang === 'uk'
-                              ? 'оберіть ціль усередині червоного кільця'
-                              : lang === 'en'
-                                ? 'select target inside red ring'
-                                : 'выберите цель внутри красного кольца'}
-                          </>
                         ) : (
                           <>
-                            {t.launcherLabel} (
-                            <strong style={{ color: selectedSpec.accentColor }}>
-                              {selectedSpec.shortName} · {selectedLauncher.ammo}/{selectedLauncher.maxAmmo}
-                            </strong>{' '}
-                            · <span className="text-rose-300 font-mono-tabular">-{selectedSpec.damage} HP</span>) —{' '}
-                            {lang === 'uk'
-                              ? 'оберіть ціль або маршрут'
-                              : lang === 'en'
-                                ? 'click target or plot route'
-                                : 'выберите цель или маршрут'}
+                            {t.ammoShort} (
+                            <strong className="text-red-400">
+                              {selectedSpec.shortName} · 0/{selectedLauncher.maxAmmo}
+                            </strong>
+                            ) — {t.ammoEmpty}
                           </>
-                        )
-                      ) : (
-                        <>
-                          {t.ammoShort} (
-                          <strong className="text-red-400">
-                            {selectedSpec.shortName} · 0/{selectedLauncher.maxAmmo}
-                          </strong>
-                          ) — {t.ammoEmpty}
-                        </>
-                      )}
-                    </span>
+                        )}
+                      </span>
+                    )}
 
-                    {selectedLauncher.ammo > 1 && (
-                      <div className="flex items-center gap-1 rounded border border-slate-700 bg-[#080D16] px-1.5 py-0.5">
+                    {maxSelectedLauncherAmmo > 1 && (
+                      <div className="flex items-center gap-1 rounded border border-white/10 bg-[#090D12] px-1.5 py-0.5">
                         <span className="text-[11px] text-slate-400 mr-0.5">
                           {lang === 'uk' ? 'Цілей:' : lang === 'en' ? 'Salvo:' : 'Целей:'}
                         </span>
@@ -7162,31 +7327,31 @@ export default function App() {
                           onClick={() => setRouteLaunchCount((c) => Math.max(1, c - 1))}
                           disabled={effectiveRouteLaunchCount <= 1}
                           aria-label="-"
-                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-[#161F2C] hover:bg-[#1E293B] disabled:opacity-35 text-slate-200 cursor-pointer"
                         >
                           <Minus className="h-3 w-3" />
                         </button>
                         <span className="font-mono-tabular text-[11px] font-bold text-amber-300 min-w-6 text-center">
-                          {effectiveRouteLaunchCount}/{selectedLauncher.ammo}
+                          {effectiveRouteLaunchCount}/{maxSelectedLauncherAmmo}
                         </span>
                         <button
                           type="button"
                           onClick={() =>
-                            setRouteLaunchCount((c) => Math.min(selectedLauncher.ammo, c + 1))
+                            setRouteLaunchCount((c) => Math.min(maxSelectedLauncherAmmo, c + 1))
                           }
-                          disabled={effectiveRouteLaunchCount >= selectedLauncher.ammo}
+                          disabled={effectiveRouteLaunchCount >= maxSelectedLauncherAmmo}
                           aria-label="+"
-                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-[#161F2C] hover:bg-[#1E293B] disabled:opacity-35 text-slate-200 cursor-pointer"
                         >
                           <Plus className="h-3 w-3" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => setRouteLaunchCount(selectedLauncher.ammo)}
-                          className={`ml-0.5 rounded-xs px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
-                            effectiveRouteLaunchCount === selectedLauncher.ammo
+                          onClick={() => setRouteLaunchCount(maxSelectedLauncherAmmo)}
+                          className={`ml-0.5 rounded-xs px-1.5 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            effectiveRouteLaunchCount === maxSelectedLauncherAmmo
                               ? 'bg-amber-500/25 text-amber-200'
-                              : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                              : 'bg-[#161F2C] text-slate-300 hover:bg-[#1E293B]'
                           }`}
                         >
                           {t.filterAll}
@@ -7194,8 +7359,8 @@ export default function App() {
                       </div>
                     )}
 
-                    {selectedLauncher.ammo > 1 && effectiveRouteLaunchCount > 1 && (
-                      <div className="flex items-center gap-1 rounded border border-slate-700 bg-[#080D16] px-1.5 py-0.5">
+                    {maxSelectedLauncherAmmo > 1 && effectiveRouteLaunchCount > 1 && (
+                      <div className="flex items-center gap-1 rounded border border-white/10 bg-[#090D12] px-1.5 py-0.5">
                         <span className="text-[11px] text-slate-400 mr-0.5">
                           {lang === 'uk' ? 'Коло:' : lang === 'en' ? 'Circle:' : 'Круг:'}
                         </span>
@@ -7204,7 +7369,7 @@ export default function App() {
                           onClick={() => setRouteRadiusKm((r) => stepCircleRadiusKm(r, -1))}
                           disabled={routeRadiusKm <= 0}
                           aria-label="-"
-                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-[#161F2C] hover:bg-[#1E293B] disabled:opacity-35 text-slate-200 cursor-pointer"
                         >
                           <Minus className="h-3 w-3" />
                         </button>
@@ -7224,14 +7389,14 @@ export default function App() {
                           onClick={() => setRouteRadiusKm((r) => stepCircleRadiusKm(r, 1))}
                           disabled={routeRadiusKm >= CIRCLE_RADIUS_STEPS[CIRCLE_RADIUS_STEPS.length - 1]}
                           aria-label="+"
-                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                          className="flex h-5 w-5 items-center justify-center rounded-xs bg-[#161F2C] hover:bg-[#1E293B] disabled:opacity-35 text-slate-200 cursor-pointer"
                         >
                           <Plus className="h-3 w-3" />
                         </button>
                       </div>
                     )}
 
-                    {selectedSpec.id === 'su57-kab' && su57DropPoint && (
+                    {selectedLaunchers.length === 1 && selectedSpec.id === 'su57-kab' && su57DropPoint && (
                       <button
                         type="button"
                         onClick={() => setSu57DropPoint(null)}
@@ -7241,8 +7406,8 @@ export default function App() {
                       </button>
                     )}
 
-                    {selectedSpec.canFlyLow && selectedLauncher.ammo > 0 && (
-                      <div className="flex items-center rounded border border-slate-700 bg-[#080D16] divide-x divide-slate-800 overflow-hidden shrink-0">
+                    {anySelectedCanFlyLow && totalSelectedLauncherAmmo > 0 && (
+                      <div className="flex items-center rounded border border-white/10 bg-[#090D12] divide-x divide-white/10 overflow-hidden shrink-0">
                         {(
                           [
                             { id: 'normal', label: lang === 'uk' ? 'Звичайна' : lang === 'en' ? 'Normal' : 'Обычная' },
@@ -7254,10 +7419,10 @@ export default function App() {
                             key={opt.id}
                             type="button"
                             onClick={() => setRouteAltitudeMode(opt.id)}
-                            className={`px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                            className={`px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                               routeAltitudeMode === opt.id
                                 ? opt.id === 'ultra-low'
-                                  ? 'bg-violet-500/25 text-violet-200'
+                                  ? 'bg-emerald-500/25 text-emerald-200'
                                   : opt.id === 'low'
                                     ? 'bg-cyan-500/25 text-cyan-200'
                                     : 'bg-slate-700 text-white'
@@ -7270,7 +7435,23 @@ export default function App() {
                       </div>
                     )}
 
-                    {selectedLauncher.ammo > 0 && (
+                    {totalSelectedLauncherAmmo > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleAiEvadePvoAction}
+                        title={t.aiEvadePvoTitle}
+                        className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          aiEvadePvo
+                            ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                            : 'border-sky-400/50 bg-[#161F2C] hover:bg-sky-500/15 text-sky-300'
+                        }`}
+                      >
+                        <Compass className="h-3.5 w-3.5 shrink-0" />
+                        <span>{aiEvadePvo ? t.aiEvadePvoAutoOn : t.aiEvadePvoBtn}</span>
+                      </button>
+                    )}
+
+                    {totalSelectedLauncherAmmo > 0 && (
                       <button
                         type="button"
                         onClick={() => {
@@ -7289,9 +7470,10 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setSu57DropPoint(null);
-                        setSelectedLauncherId(null);
+                        setSelectedLauncherIds([]);
+                        setAiEvadePvo(false);
                       }}
-                      className="rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="rounded border border-white/10 bg-[#161F2C] hover:border-white/25 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       {lang === 'uk' ? 'Зняти вибір' : lang === 'en' ? 'Deselect' : 'Снять выбор'}
                     </button>
@@ -7342,7 +7524,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleCancelAirfieldSelection}
-                      className="rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="rounded border border-white/15 bg-[#161F2C] hover:border-white/25 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       {lang === 'uk' ? 'Зняти вибір' : lang === 'en' ? 'Deselect' : 'Снять выбор'}
                     </button>
@@ -7403,7 +7585,7 @@ export default function App() {
                           type="button"
                           disabled={airfieldMissileWaypoints.length === 0}
                           onClick={() => setAirfieldMissileWaypoints((prev) => prev.slice(0, -1))}
-                          className="flex items-center gap-1 rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 disabled:opacity-40 disabled:pointer-events-none px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
+                          className="flex items-center gap-1 rounded border border-white/15 bg-[#161F2C] hover:border-white/25 disabled:opacity-40 disabled:pointer-events-none px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <Undo2 className="h-3 w-3" />
                           <span>{t.back}</span>
@@ -7425,7 +7607,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleCancelAirfieldSelection}
-                      className="rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="rounded border border-white/15 bg-[#161F2C] hover:border-white/25 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       {lang === 'uk' ? 'Зняти вибір' : lang === 'en' ? 'Deselect' : 'Снять выбор'}
                     </button>
@@ -7465,8 +7647,315 @@ export default function App() {
                       : 'Выберите БПЛА, ракету, аэродром или ППО слева и установите на карту'}
                 </span>
               )}
+              </div>
             </div>
-          </div>
+          )}
+
+          {/* Bottom Target-Tracking Telemetry & Control Bar (Desktop) */}
+          {!pendingPlacement && selectedFlight && (() => {
+            const fltName = selectedFlight.carrierAircraftId
+              ? getAircraftLocalized(selectedFlight.carrierAircraftId, lang).shortName
+              : getMunitionLocalized(selectedFlight.munitionId, lang).shortName;
+            const fltAccent = selectedFlight.carrierAircraftId
+              ? RUSSIAN_AIRCRAFT_BY_ID[selectedFlight.carrierAircraftId].accentColor
+              : MUNITION_BY_ID[selectedFlight.munitionId].accentColor;
+            const fltSpec = MUNITION_BY_ID[selectedFlight.munitionId];
+            const isAiReadOnly = gameMode === 'ai' && Boolean(selectedFlight.isAiStrike);
+            const isSteerable =
+              !isAiReadOnly &&
+              !selectedFlight.carrierAircraftId &&
+              fltSpec.profile !== 'airstrike';
+            const canDetonate = isSteerable && !fltSpec.isRecon;
+            const canAdjustAlt = Boolean(
+              !isAiReadOnly && !selectedFlight.carrierAircraftId && fltSpec.canFlyLow,
+            );
+            const curAlt: AltitudeMode =
+              selectedFlight.altitudeMode ?? (selectedFlight.lowAltitude ? 'low' : 'normal');
+            const altTierLabel =
+              curAlt === 'ultra-low'
+                ? t.altUltraLowLabel
+                : curAlt === 'low'
+                  ? t.altLowLabel
+                  : t.altHighLabel;
+            const altTierColor =
+              curAlt === 'ultra-low'
+                ? 'text-emerald-300'
+                : curAlt === 'low'
+                  ? 'text-cyan-300'
+                  : 'text-sky-300';
+            const speedDisplay = Math.round(selectedFlight.speedKmh ?? fltSpec.realSpeedKmh);
+            const altDisplay = Math.round(selectedFlight.altitudeMeters ?? 0);
+            const etaDisplay = formatEtaSec(selectedFlight.etaSec ?? 0, lang);
+
+            const handleExitTracking = () => {
+              soundFx.playUiClick('back');
+              if (followCamActive) {
+                setExitFollowCamSignal((n) => n + 1);
+              }
+              setFollowCamActive(false);
+              setSelectedFlight(null);
+              setIsPlottingFlightRoute(false);
+              setFlightRouteWaypoints([]);
+              setMobileSteerDir(0);
+              setDesktopJoystickOpen(false);
+            };
+
+            return (
+              <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-30 flex justify-center">
+                <div className="pointer-events-auto flex flex-col items-center gap-2 max-w-[96vw]">
+                  {!isAiReadOnly && desktopJoystickOpen && !isPlottingFlightRoute && (
+                    <div className="rounded-xl border border-white/15 bg-[#0B111A]/96 px-3.5 py-2.5 shadow-2xl space-y-2.5 min-w-[300px]">
+                      {canAdjustAlt && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-slate-400">
+                            {lang === 'uk' ? 'Висота' : lang === 'en' ? 'Altitude' : 'Высота'}
+                          </span>
+                          <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#070B12] p-1">
+                            {(
+                              [
+                                { id: 'normal', label: t.altHighLabel },
+                                { id: 'low', label: t.altLowLabel },
+                                { id: 'ultra-low', label: t.altUltraLowLabel },
+                              ] as Array<{ id: AltitudeMode; label: string }>
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() =>
+                                  setFlightAltitudeCommand((prev) => ({
+                                    id: selectedFlight.id,
+                                    altitudeMode: opt.id,
+                                    seq: (prev?.seq ?? 0) + 1,
+                                  }))
+                                }
+                                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                                  curAlt === opt.id
+                                    ? opt.id === 'ultra-low'
+                                      ? 'bg-emerald-500 text-slate-950'
+                                      : opt.id === 'low'
+                                        ? 'bg-cyan-500 text-slate-950'
+                                        : 'bg-sky-500 text-slate-950'
+                                    : 'text-slate-300 hover:bg-white/10'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {isSteerable && (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onPointerDown={(e) => {
+                              e.preventDefault();
+                              setMobileSteerDir(-1);
+                            }}
+                            onPointerUp={() => setMobileSteerDir(0)}
+                            onPointerCancel={() => setMobileSteerDir(0)}
+                            onPointerLeave={() => setMobileSteerDir(0)}
+                            className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/60 bg-sky-500/18 hover:bg-sky-500/28 active:bg-sky-500/40 px-3 py-2 text-xs font-bold text-sky-100 select-none cursor-pointer"
+                          >
+                            <span>←</span>
+                            <span>{lang === 'uk' ? 'Ліво' : lang === 'en' ? 'Left' : 'Влево'}</span>
+                            <kbd className="ml-1 font-mono-tabular text-[10px] text-sky-300">A</kbd>
+                          </button>
+
+                          {canDetonate && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundFx.playUiClick('confirm');
+                                setDetonateFlightSignal((n) => n + 1);
+                              }}
+                              className="flex items-center justify-center rounded-lg border border-rose-500/70 bg-rose-500/20 hover:bg-rose-500/35 px-3 py-2 text-xs font-bold text-rose-100 whitespace-nowrap cursor-pointer"
+                            >
+                              {lang === 'uk' ? 'Підрив' : lang === 'en' ? 'Detonate' : 'Подрыв'}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onPointerDown={(e) => {
+                              e.preventDefault();
+                              setMobileSteerDir(1);
+                            }}
+                            onPointerUp={() => setMobileSteerDir(0)}
+                            onPointerCancel={() => setMobileSteerDir(0)}
+                            onPointerLeave={() => setMobileSteerDir(0)}
+                            className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/60 bg-sky-500/18 hover:bg-sky-500/28 active:bg-sky-500/40 px-3 py-2 text-xs font-bold text-sky-100 select-none cursor-pointer"
+                          >
+                            <kbd className="mr-1 font-mono-tabular text-[10px] text-sky-300">D</kbd>
+                            <span>{lang === 'uk' ? 'Право' : lang === 'en' ? 'Right' : 'Вправо'}</span>
+                            <span>→</span>
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFx.playUiClick('tap');
+                            setDesktopJoystickOpen(false);
+                            setIsPlottingFlightRoute(true);
+                            setFlightRouteWaypoints([]);
+                          }}
+                          className="flex items-center gap-1.5 rounded-lg border border-amber-400/55 bg-amber-500/15 hover:bg-amber-500/25 px-3 py-1.5 text-[11px] font-semibold text-amber-200 whitespace-nowrap cursor-pointer"
+                        >
+                          <Route className="h-3.5 w-3.5" />
+                          <span>
+                            {lang === 'uk'
+                              ? 'Маршрут по точках'
+                              : lang === 'en'
+                                ? 'Waypoint Route'
+                                : 'Маршрут по точкам'}
+                          </span>
+                        </button>
+                        <span className="text-[10.5px] font-mono-tabular text-slate-400 whitespace-nowrap">
+                          {isSteerable
+                            ? canDetonate
+                              ? `A/D · ←/→ · ${lang === 'en' ? 'Space' : lang === 'uk' ? 'Пробіл' : 'Пробел'}`
+                              : 'A/D · ←/→'
+                            : lang === 'uk'
+                              ? 'Клік на мапі = курс'
+                              : lang === 'en'
+                                ? 'Click map = course'
+                                : 'Клик на карте = курс'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-3 rounded-xl border border-white/15 bg-[#0B111A]/96 px-3.5 py-2 shadow-2xl text-xs text-slate-200">
+                    <div className="flex h-10 w-13 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#070B12] p-1">
+                      {selectedFlight.carrierAircraftId ? (
+                        <RussianAircraftIcon
+                          id={selectedFlight.carrierAircraftId}
+                          className="h-8 w-11"
+                        />
+                      ) : (
+                        <FlyingMunitionIcon
+                          id={selectedFlight.munitionId}
+                          className="h-8 w-11"
+                        />
+                      )}
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="font-bold text-xs truncate leading-tight" style={{ color: fltAccent }}>
+                        {fltName}
+                      </div>
+                      <div className="font-mono-tabular text-[11.5px] font-semibold text-slate-200 whitespace-nowrap mt-0.5">
+                        {speedDisplay} {t.kmhShort}
+                      </div>
+                    </div>
+
+                    <div className="h-8 w-px bg-white/10 shrink-0" />
+
+                    <div className="shrink-0">
+                      <div className="font-mono-tabular text-xs font-bold text-slate-100 whitespace-nowrap leading-tight">
+                        {altDisplay.toLocaleString('ru-RU')} {t.metersShort}
+                      </div>
+                      <div className={`text-[10.5px] font-semibold whitespace-nowrap mt-0.5 leading-tight ${altTierColor}`}>
+                        {altTierLabel}
+                      </div>
+                    </div>
+
+                    <div className="h-8 w-px bg-white/10 shrink-0" />
+
+                    <div className="shrink-0">
+                      <div className="font-mono-tabular text-[11.5px] font-semibold text-slate-200 whitespace-nowrap leading-tight">
+                        ~{Math.round(selectedFlight.remainingKm)} {t.kmShort}
+                      </div>
+                      <div className="font-mono-tabular text-[10.5px] text-slate-400 whitespace-nowrap mt-0.5 leading-tight">
+                        {t.etaShortLabel} {etaDisplay}
+                      </div>
+                    </div>
+
+                    {isPlottingFlightRoute && !isAiReadOnly ? (
+                      <div className="flex items-center gap-1.5 pl-1 border-l border-white/10 shrink-0">
+                        <span className="font-mono-tabular text-[11px] font-bold text-amber-300 px-1 whitespace-nowrap">
+                          {lang === 'uk' ? 'Точок:' : lang === 'en' ? 'Pts:' : 'Точек:'}{' '}
+                          {flightRouteWaypoints.length}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={flightRouteWaypoints.length === 0}
+                          onClick={() => {
+                            soundFx.playUiClick('confirm');
+                            setApplyFlightRouteSignal((n) => n + 1);
+                          }}
+                          className="flex items-center gap-1 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-45 disabled:pointer-events-none px-2.5 py-1.5 text-[11px] font-bold text-slate-950 whitespace-nowrap cursor-pointer"
+                        >
+                          <Play className="h-3 w-3" />
+                          <span>
+                            {lang === 'uk' ? 'Застосувати' : lang === 'en' ? 'Apply' : 'Применить'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={flightRouteWaypoints.length === 0}
+                          onClick={() => {
+                            soundFx.playUiClick('back');
+                            setFlightRouteWaypoints((prev) => prev.slice(0, -1));
+                          }}
+                          aria-label={t.back}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#161F2C] hover:border-white/25 disabled:opacity-40 disabled:pointer-events-none text-slate-300 cursor-pointer"
+                        >
+                          <Undo2 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFx.playUiClick('back');
+                            setIsPlottingFlightRoute(false);
+                            setFlightRouteWaypoints([]);
+                          }}
+                          className="rounded-lg border border-white/15 bg-[#161F2C] hover:border-white/25 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 whitespace-nowrap cursor-pointer"
+                        >
+                          {t.cancelBtn}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5 pl-1 border-l border-white/10 shrink-0">
+                        {!isAiReadOnly && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundFx.playUiClick('toggle');
+                              setDesktopJoystickOpen((v) => !v);
+                            }}
+                            aria-label={t.joystickBtn}
+                            aria-pressed={desktopJoystickOpen}
+                            className={`flex h-9 items-center gap-1.5 rounded-lg border px-3 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                              desktopJoystickOpen
+                                ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                                : 'border-white/15 bg-[#161F2C] hover:border-white/25 text-slate-200'
+                            }`}
+                          >
+                            <Joystick className="h-4 w-4 text-sky-300 shrink-0" />
+                            <span>{t.joystickBtn}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleExitTracking}
+                          title={t.exitTrackBtn}
+                          aria-label={t.exitTrackBtn}
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-[#161F2C] hover:border-white/30 hover:text-white text-slate-300 transition-colors cursor-pointer shrink-0"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* 3-Tab Airfield Management Modal (Order / Attack / Transfer) */}
           {airfieldModalNode}
@@ -7483,8 +7972,8 @@ export default function App() {
             ).length;
 
             return (
-              <div className="absolute top-13 right-3 bottom-3 w-84 sm:w-92 max-w-[calc(100vw-1.5rem)] z-30 flex flex-col rounded border border-slate-700/90 bg-[#070B12] overflow-hidden">
-                <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-3.5 py-2.5 bg-[#0A111C] shrink-0">
+              <div className="absolute top-13 right-3 bottom-3 w-84 sm:w-92 max-w-[calc(100vw-1.5rem)] z-30 flex flex-col rounded-lg border border-white/15 bg-[#090D12] shadow-2xl overflow-hidden">
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5 bg-[#0F151E] shrink-0">
                   <div className="flex items-center gap-2 min-w-0">
                     <BarChart3 className="h-4 w-4 text-sky-400 shrink-0" />
                     <div className="min-w-0">
@@ -7501,14 +7990,14 @@ export default function App() {
                       setEventDrawerOpen(false);
                     }}
                     aria-label={t.cancelBtn}
-                    className="flex h-7 w-7 items-center justify-center rounded border border-slate-800 bg-[#0E1726] hover:border-slate-700 text-slate-300 cursor-pointer shrink-0"
+                    className="flex h-7 w-7 items-center justify-center rounded border border-white/10 bg-[#161F2C] hover:border-white/25 text-slate-300 cursor-pointer shrink-0"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
 
                 {/* Tabs: Stats | Journal */}
-                <div className="grid grid-cols-2 border-b border-slate-800 bg-[#0A111C] divide-x divide-slate-800 shrink-0">
+                <div className="grid grid-cols-2 border-b border-white/10 bg-[#0F151E] divide-x divide-white/10 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
@@ -7517,7 +8006,7 @@ export default function App() {
                     }}
                     className={`flex items-center justify-center gap-1.5 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                       drawerTab === 'stats'
-                        ? 'bg-[#101A2B] text-white border-b-2 border-sky-400'
+                        ? 'bg-[#161F2C] text-white border-b-2 border-[#38BDF8]'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
@@ -7532,7 +8021,7 @@ export default function App() {
                     }}
                     className={`flex items-center justify-center gap-1.5 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                       drawerTab === 'log'
-                        ? 'bg-[#101A2B] text-white border-b-2 border-sky-400'
+                        ? 'bg-[#161F2C] text-white border-b-2 border-[#38BDF8]'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
@@ -7555,7 +8044,7 @@ export default function App() {
                     </div>
 
                     {/* Intercept Efficiency Progress Strip */}
-                    <div className="border border-slate-800/90 rounded bg-[#0A111C] p-3 space-y-2">
+                    <div className="border border-white/10 rounded bg-[#0F151E] p-3 space-y-2">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
                           {t.pvoEfficiency}
@@ -7634,7 +8123,7 @@ export default function App() {
                     )}
 
                     {/* Radar Air Picture */}
-                    <div className="border border-slate-800/90 rounded bg-[#0A111C] divide-y divide-slate-800/80">
+                    <div className="border border-white/10 rounded bg-[#0F151E] divide-y divide-slate-800/80">
                       <div className="flex items-center justify-between px-3 py-2 text-xs">
                         <span className="font-semibold text-slate-200 flex items-center gap-1.5">
                           <Radar className="h-3.5 w-3.5 text-sky-400" />
@@ -7657,7 +8146,7 @@ export default function App() {
                     </div>
 
                     {/* Defense Infrastructure Status */}
-                    <div className="border border-slate-800/90 rounded bg-[#0A111C] divide-y divide-slate-800/80">
+                    <div className="border border-white/10 rounded bg-[#0F151E] divide-y divide-slate-800/80">
                       <div className="flex items-center justify-between px-3 py-2 text-xs">
                         <span className="text-slate-400">{t.objectsInOrder}</span>
                         <strong className="font-mono-tabular text-emerald-300">
@@ -7833,7 +8322,7 @@ export default function App() {
               {/* Smartphone Top Notch / Status Bar */}
               <div className="flex items-center justify-between bg-[#0E1621] px-4 py-1.5 text-[10px] font-mono-tabular text-slate-200 shrink-0 border-b border-slate-800/80">
                 <span className="font-semibold text-white">{formatSimTimeShort(simTimeMinutes)}</span>
-                <div className="h-2.5 w-14 rounded-full bg-[#05080D] border border-slate-800" />
+                <div className="h-2.5 w-14 rounded-sm bg-[#090D12] border border-white/10" />
                 <div className="flex items-center gap-1.5 text-slate-300">
                   <span>5G</span>
                   <Wifi className="h-3 w-3" />
@@ -8303,11 +8792,11 @@ export default function App() {
           {gameScreen === 'gameover' && (
             <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/75 p-4">
               <div
-                className={`w-full max-w-md rounded border bg-[#0A111C] overflow-hidden ${
+                className={`w-full max-w-md rounded-lg border bg-[#0F151E] shadow-2xl overflow-hidden ${
                   aiOutcome === 'victory' ? 'border-emerald-500/55' : 'border-red-500/50'
                 }`}
               >
-                <div className="flex items-center gap-3 border-b border-slate-800 px-5 py-4 bg-[#080D16]">
+                <div className="flex items-center gap-3 border-b border-white/10 px-5 py-4 bg-[#090D12]">
                   <div
                     className={`flex h-10 w-10 items-center justify-center rounded border shrink-0 ${
                       aiOutcome === 'victory'
@@ -8389,6 +8878,13 @@ export default function App() {
             </div>
           )}
           {sandboxExitModal}
+          <ChristmasTreeModal
+            open={holidayTreeOpen}
+            lang={lang}
+            unlocked={geran5Unlocked}
+            onUnlockGeran5={() => setGeran5UnlockedState(true)}
+            onClose={() => setHolidayTreeOpen(false)}
+          />
         </main>
       </div>
     </div>
