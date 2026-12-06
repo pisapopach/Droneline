@@ -82,8 +82,131 @@ class TacticalSoundEngine {
   private menuMusicTimerId: number | null = null;
   private menuMusicStepIdx = 0;
   private menuMusicNextNoteTime = 0;
-  private menuMusicResumeHandler: (() => void) | null = null;
   private menuMusicStopTimeout: number | null = null;
+
+  // Mobile / Tablet (iOS Safari, iPadOS, Android Chrome, WebViews) audio unlock state
+  private gestureHooksInstalled = false;
+  private htmlAudioUnlocked = false;
+  private silentAudioEl: HTMLAudioElement | null = null;
+
+  constructor() {
+    this.installMobileUnlockHooks();
+  }
+
+  private configureAudioSessionPlayback() {
+    if (typeof navigator === 'undefined') return;
+    try {
+      const nav = navigator as Navigator & { audioSession?: { type?: string } };
+      if (nav.audioSession && nav.audioSession.type !== 'playback') {
+        nav.audioSession.type = 'playback';
+      }
+    } catch {
+      // Ignore if AudioSession API is unavailable or restricted
+    }
+  }
+
+  private playSilentHtmlAudioUnlock() {
+    if (this.htmlAudioUnlocked || typeof Audio === 'undefined') return;
+    this.htmlAudioUnlocked = true;
+    try {
+      if (!this.silentAudioEl) {
+        // Minimal 1-sample silent PCM WAV so iOS WebKit switches hardware session from Ambient -> Playback
+        const el = new Audio(
+          'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA',
+        );
+        el.setAttribute('playsinline', 'true');
+        el.preload = 'auto';
+        el.volume = 0.01;
+        this.silentAudioEl = el;
+      }
+      const p = this.silentAudioEl.play();
+      if (p && typeof p.catch === 'function') {
+        void p.catch(() => {
+          this.htmlAudioUnlocked = false;
+        });
+      }
+    } catch {
+      this.htmlAudioUnlocked = false;
+    }
+  }
+
+  private installMobileUnlockHooks() {
+    if (this.gestureHooksInstalled || typeof window === 'undefined') return;
+    this.gestureHooksInstalled = true;
+
+    const onUserGesture = () => {
+      this.unlockAudio();
+    };
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        this.resumeIfNeeded();
+      }
+    };
+
+    // iOS Safari requires touchend/pointerup/click/keydown (NOT touchstart/pointerdown) to unlock AudioContext
+    window.addEventListener('touchend', onUserGesture, { capture: true, passive: true });
+    window.addEventListener('pointerup', onUserGesture, { capture: true, passive: true });
+    window.addEventListener('click', onUserGesture, { capture: true, passive: true });
+    window.addEventListener('keydown', onUserGesture, { capture: true, passive: true });
+    window.addEventListener('pageshow', onVisibility, { passive: true });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility, { passive: true });
+    }
+  }
+
+  private resumeIfNeeded() {
+    if (this.muted || !this.ctx) return;
+    const state = this.ctx.state as string;
+    if (state !== 'running' && state !== 'closed') {
+      this.configureAudioSessionPlayback();
+      void this.ctx
+        .resume()
+        .then(() => {
+          if (this.ctx && (this.ctx.state as string) === 'running' && this.menuMusicDesired && !this.muted) {
+            this.startMenuMusicLoop();
+          }
+        })
+        .catch(() => {
+          // Ignore resume errors outside gesture
+        });
+    }
+  }
+
+  unlockAudio() {
+    if (this.muted || typeof window === 'undefined') return;
+    this.configureAudioSessionPlayback();
+    this.playSilentHtmlAudioUnlock();
+
+    const g = this.ensureGraph();
+    if (!g) return;
+    const { ctx } = g;
+
+    try {
+      // 1-sample silent buffer pulse synchronously inside user gesture wakes WebKit audio output
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // Ignore if context is not yet ready
+    }
+
+    if ((ctx.state as string) !== 'running' && (ctx.state as string) !== 'closed') {
+      void ctx
+        .resume()
+        .then(() => {
+          if ((ctx.state as string) === 'running' && this.menuMusicDesired && !this.muted) {
+            this.startMenuMusicLoop();
+          }
+        })
+        .catch(() => {
+          // Will retry on next user gesture
+        });
+    } else if (this.menuMusicDesired && !this.muted && this.menuMusicTimerId === null) {
+      this.startMenuMusicLoop();
+    }
+  }
 
   private ensureGraph(): {
     ctx: AudioContext;
@@ -93,12 +216,23 @@ class TacticalSoundEngine {
     if (this.muted) return null;
     if (typeof window === 'undefined') return null;
 
-    if (!this.ctx) {
+    this.installMobileUnlockHooks();
+    this.configureAudioSessionPlayback();
+
+    if (!this.ctx || (this.ctx.state as string) === 'closed') {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
+
+      this.ctx.addEventListener('statechange', () => {
+        if (!this.ctx) return;
+        const st = this.ctx.state as string;
+        if (st === 'running' && this.menuMusicDesired && !this.muted && this.menuMusicTimerId === null) {
+          this.startMenuMusicLoop();
+        }
+      });
 
       // Master compressor to prevent clipping when multiple explosions overlap
       const compressor = this.ctx.createDynamicsCompressor();
@@ -126,8 +260,10 @@ class TacticalSoundEngine {
       this.reverbGain = wet;
     }
 
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+    if ((this.ctx.state as string) !== 'running' && (this.ctx.state as string) !== 'closed') {
+      void this.ctx.resume().catch(() => {
+        // Ignored outside user gesture; gesture hooks will resume cleanly
+      });
     }
 
     this.ensureExplosionBufferDecoded(this.ctx);
@@ -2041,36 +2177,13 @@ class TacticalSoundEngine {
   setMenuMusicPlaying(playing: boolean) {
     this.menuMusicDesired = playing;
     if (!playing || this.muted) {
-      this.detachMenuMusicGestureListener();
       this.fadeOutMenuMusic();
       return;
     }
     this.startMenuMusicLoop();
   }
 
-  private detachMenuMusicGestureListener() {
-    if (this.menuMusicResumeHandler && typeof window !== 'undefined') {
-      window.removeEventListener('pointerdown', this.menuMusicResumeHandler);
-      window.removeEventListener('keydown', this.menuMusicResumeHandler);
-      this.menuMusicResumeHandler = null;
-    }
-  }
-
-  private attachMenuMusicGestureListener() {
-    if (this.menuMusicResumeHandler || typeof window === 'undefined') return;
-    const onWake = () => {
-      this.detachMenuMusicGestureListener();
-      if (this.menuMusicDesired && !this.muted) {
-        this.startMenuMusicLoop();
-      }
-    };
-    this.menuMusicResumeHandler = onWake;
-    window.addEventListener('pointerdown', onWake, { passive: true });
-    window.addEventListener('keydown', onWake, { passive: true });
-  }
-
   private stopMenuMusicImmediate() {
-    this.detachMenuMusicGestureListener();
     if (this.menuMusicTimerId !== null) {
       window.clearInterval(this.menuMusicTimerId);
       this.menuMusicTimerId = null;
@@ -2122,14 +2235,23 @@ class TacticalSoundEngine {
     const { ctx, dry } = g;
     const wet = this.reverbNode!;
 
-    if (ctx.state === 'suspended') {
-      void ctx.resume().then(() => {
-        if (this.menuMusicDesired && !this.muted && ctx.state === 'running' && this.menuMusicTimerId === null) {
-          this.startMenuMusicLoop();
-        }
-      });
-      this.attachMenuMusicGestureListener();
-      if (ctx.state === 'suspended') return;
+    if ((ctx.state as string) !== 'running') {
+      void ctx
+        .resume()
+        .then(() => {
+          if (
+            this.menuMusicDesired &&
+            !this.muted &&
+            (ctx.state as string) === 'running' &&
+            this.menuMusicTimerId === null
+          ) {
+            this.startMenuMusicLoop();
+          }
+        })
+        .catch(() => {
+          // Mobile browsers will unlock via global touchend/pointerup/click hooks
+        });
+      if ((ctx.state as string) !== 'running') return;
     }
 
     if (this.menuMusicStopTimeout !== null) {
@@ -2331,7 +2453,10 @@ class TacticalSoundEngine {
 
     const pump = () => {
       if (!this.menuMusicDesired || this.muted || !this.menuMusicBus || !this.ctx) return;
-      if (this.ctx.state !== 'running') return;
+      if ((this.ctx.state as string) !== 'running') return;
+      if (this.menuMusicNextNoteTime < this.ctx.currentTime - 0.5) {
+        this.menuMusicNextNoteTime = this.ctx.currentTime + 0.05;
+      }
       const horizon = this.ctx.currentTime + 0.55;
       while (this.menuMusicNextNoteTime < horizon) {
         const [leadHz, bassHz, beats, sleigh] = song[this.menuMusicStepIdx];

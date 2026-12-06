@@ -2,15 +2,22 @@
   "entities": {
     "LeaderboardEntry": {
       "title": "LeaderboardEntry",
-      "description": "Public player leaderboard record keyed by verified Firebase Auth UID. Strictly PII-free.",
+      "description": "Public player leaderboard record keyed by deterministic nickname hash accountKey. Strictly PII-free and secret-free.",
       "type": "object",
       "properties": {
-        "uid": {
+        "accountKey": {
           "type": "string",
-          "description": "Firebase Authentication UID of the player.",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "description": "Deterministic account identifier derived from normalized nickname.",
+          "minLength": 5,
+          "maxLength": 64,
+          "pattern": "^nk_[a-f0-9]{32}$"
+        },
+        "playerId": {
+          "type": "string",
+          "description": "Public short player ID.",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^u_[a-f0-9]{16}$"
         },
         "nickname": {
           "type": "string",
@@ -34,15 +41,57 @@
           "description": "Server last-update timestamp."
         }
       },
-      "required": ["uid", "nickname", "totalSeconds", "createdAt", "updatedAt"]
+      "required": ["accountKey", "playerId", "nickname", "totalSeconds", "createdAt", "updatedAt"]
+    },
+    "PlayerSecret": {
+      "title": "PlayerSecret",
+      "description": "Write-only credential verifier document (never readable or listable by clients) enforcing nickname-password ownership in Firestore security rules.",
+      "type": "object",
+      "properties": {
+        "accountKey": {
+          "type": "string",
+          "description": "Matching accountKey of the leaderboard document.",
+          "minLength": 5,
+          "maxLength": 64,
+          "pattern": "^nk_[a-f0-9]{32}$"
+        },
+        "verifier": {
+          "type": "string",
+          "description": "Client-stretched PBKDF2-SHA256 hex verifier (64 chars).",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "markedDeleted": {
+          "type": "boolean",
+          "description": "Short-lived deletion authorization flag set only after verifier check."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "lastSyncAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the most recent verified login, playtime sync, or delete authorization."
+        }
+      },
+      "required": ["accountKey", "verifier", "markedDeleted", "createdAt", "lastSyncAt"]
     }
   },
   "firestore": {
-    "/leaderboard/{uid}": {
+    "/leaderboard/{accountKey}": {
       "schema": {
         "$ref": "#/entities/LeaderboardEntry"
       },
-      "description": "Public global leaderboard profiles keyed by Google Auth UID so returning with the same email preserves nickname and playtime without exposing email PII."
+      "description": "Public global leaderboard entries keyed by deterministic nickname hash so players can sign in with nickname + password from any device."
+    },
+    "/player_secrets/{accountKey}": {
+      "schema": {
+        "$ref": "#/entities/PlayerSecret"
+      },
+      "description": "Non-readable credential verifier store used strictly by Firestore rules to verify password ownership on login, playtime sync, and account deletion."
     }
   }
 }

@@ -547,6 +547,7 @@ export default function App() {
   useEffect(() => {
     const onButtonClick = (e: MouseEvent) => {
       if (e.button !== 0) return;
+      soundFx.unlockAudio();
       const target = e.target;
       if (!(target instanceof Element)) return;
       if (target.closest('button:not(:disabled)')) {
@@ -865,16 +866,10 @@ export default function App() {
     };
   }, []);
 
-  // Load/poll global leaderboard on menu title and Leaders screen
+  // Load global leaderboard on menu title and Leaders screen
   useEffect(() => {
     if (gameScreen !== 'menu' || (menuStep !== 'title' && menuStep !== 'leaders')) return;
     void refreshLeaderboard();
-
-    if (menuStep !== 'leaders') return;
-    const pollId = window.setInterval(() => {
-      void refreshLeaderboard();
-    }, 8000);
-    return () => window.clearInterval(pollId);
   }, [gameScreen, menuStep, refreshLeaderboard]);
 
   // Track real active time played in game and sync periodically for authenticated password accounts
@@ -893,7 +888,7 @@ export default function App() {
       saveLocalPlayerProfile(nextProfile);
       pendingPlaySyncSecRef.current += 1;
 
-      if (pendingPlaySyncSecRef.current >= 10) {
+      if (pendingPlaySyncSecRef.current >= 20) {
         void flushPlaytimeSync();
       }
     }, 1000);

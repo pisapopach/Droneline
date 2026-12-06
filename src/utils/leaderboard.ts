@@ -1,3 +1,17 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  Timestamp,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { AppLang } from './i18n';
 
 export const LEADERBOARD_NICKNAME_MIN_LENGTH = 1;
@@ -39,19 +53,19 @@ export interface AuthActionResult {
   entries?: LeaderboardEntry[];
 }
 
+interface ActiveSessionState {
+  accountKey: string;
+  playerId: string;
+  nickname: string;
+  totalSeconds: number;
+  verifier: string;
+}
+
 const PROFILE_STORAGE_KEY = 'airdef_player_profile_v2';
 const LOCAL_ENTRIES_STORAGE_KEY = 'airdef_leaderboard_cache_v2';
 
-// Kept strictly in JS memory (never written to localStorage, sessionStorage, or document.cookie)
-let inMemorySessionToken: string | null = null;
-
-export function getInMemorySessionToken(): string | null {
-  return inMemorySessionToken;
-}
-
-export function setInMemorySessionToken(token: string | null): void {
-  inMemorySessionToken = token && token.trim().length > 0 ? token.trim() : null;
-}
+// Stored strictly in JS memory (never written to localStorage, sessionStorage, or cookies)
+let activeSession: ActiveSessionState | null = null;
 
 const CALLSIGN_PREFIXES_RU = [
   'Сокол',
@@ -112,21 +126,190 @@ function isValidPublicId(id: string): boolean {
   return typeof id === 'string' && id.length >= 1 && id.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(id);
 }
 
-function parseServerEntry(raw: unknown): LeaderboardEntry | null {
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+// Pure-JS SHA-256 fallback only when crypto.subtle is unavailable (e.g. non-HTTPS LAN dev)
+function sha256FallbackBytes(input: string): Uint8Array {
+  const utf8 = new TextEncoder().encode(input);
+  const K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+  const bitLen = utf8.length * 8;
+  const paddedLen = Math.ceil((utf8.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(utf8);
+  padded[utf8.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+
+  const w = new Uint32Array(64);
+  const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i += 1) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i += 1) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+    for (let i = 0; i < 64; i += 1) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
+  [h0, h1, h2, h3, h4, h5, h6, h7].forEach((val, idx) => outView.setUint32(idx * 4, val, false));
+  return out;
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+    const encoded = new TextEncoder().encode(text);
+    const digest = await window.crypto.subtle.digest('SHA-256', encoded);
+    return bytesToHex(new Uint8Array(digest));
+  }
+  return bytesToHex(sha256FallbackBytes(text));
+}
+
+function normalizeNicknameKey(nickname: string): string {
+  return nickname.trim().toLocaleLowerCase('ru');
+}
+
+async function deriveAccountIdentifiers(nickname: string): Promise<{
+  accountKey: string;
+  playerId: string;
+  nickNorm: string;
+}> {
+  const nickNorm = normalizeNicknameKey(nickname);
+  const nickHash = await sha256Hex(`airdef_nick_v1:${nickNorm}`);
+  const accountKey = `nk_${nickHash.slice(0, 32)}`;
+  const pubHash = await sha256Hex(`airdef_pub:${accountKey}`);
+  const playerId = `u_${pubHash.slice(0, 16)}`;
+  return { accountKey, playerId, nickNorm };
+}
+
+async function derivePasswordVerifier(nickNorm: string, password: string): Promise<string> {
+  const saltStr = `airdef_pw_salt_v1:${nickNorm}`;
+  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+    const enc = new TextEncoder();
+    const keyMaterial = await window.crypto.subtle.importKey(
+      'raw',
+      enc.encode(password),
+      { name: 'PBKDF2' },
+      false,
+      ['deriveBits'],
+    );
+    const bits = await window.crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: enc.encode(saltStr),
+        iterations: 100000,
+        hash: 'SHA-256',
+      },
+      keyMaterial,
+      256,
+    );
+    return bytesToHex(new Uint8Array(bits));
+  }
+  // Deterministic stretched fallback if crypto.subtle unavailable
+  let acc = `${saltStr}:${password}`;
+  for (let i = 0; i < 1200; i += 1) {
+    acc = bytesToHex(sha256FallbackBytes(`${acc}:${i}`));
+  }
+  return acc;
+}
+
+function parseTimestampMs(raw: unknown): number {
+  if (raw instanceof Timestamp) return raw.toMillis();
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
+  if (raw && typeof raw === 'object' && 'toMillis' in raw && typeof (raw as { toMillis?: unknown }).toMillis === 'function') {
+    return (raw as { toMillis: () => number }).toMillis();
+  }
+  return Date.now();
+}
+
+function parseLeaderboardEntry(raw: unknown): LeaderboardEntry | null {
   if (!raw || typeof raw !== 'object') return null;
-  const rec = raw as Partial<LeaderboardEntry>;
-  const playerId = typeof rec.playerId === 'string' && isValidPublicId(rec.playerId) ? rec.playerId : '';
+  const rec = raw as Record<string, unknown>;
+  const rawId = typeof rec.playerId === 'string' ? rec.playerId : typeof rec.uid === 'string' ? rec.uid : '';
+  const playerId = rawId && isValidPublicId(rawId) ? rawId : '';
   const nickname = typeof rec.nickname === 'string' ? sanitizeNicknameInput(rec.nickname) : '';
   const totalSeconds =
     typeof rec.totalSeconds === 'number' && Number.isFinite(rec.totalSeconds) && rec.totalSeconds >= 0
       ? Math.min(LEADERBOARD_MAX_TOTAL_SECONDS, Math.floor(rec.totalSeconds))
       : 0;
-  const updatedAt =
-    typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) && rec.updatedAt > 0
-      ? Math.floor(rec.updatedAt)
-      : Date.now();
+  const updatedAt = parseTimestampMs(rec.updatedAt);
   if (!playerId || !nickname) return null;
   return { playerId, nickname, totalSeconds, updatedAt };
+}
+
+function extractFirestoreErrorCode(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string') {
+    return (error as { code: string }).code;
+  }
+  return '';
+}
+
+function isPermissionDeniedError(error: unknown): boolean {
+  const code = extractFirestoreErrorCode(error);
+  if (code === 'permission-denied' || code === 'PERMISSION_DENIED') return true;
+  const msg = error instanceof Error ? error.message.toLowerCase() : '';
+  return msg.includes('missing or insufficient permissions') || msg.includes('permission_denied');
 }
 
 export function loadEmptyPlayerProfile(): LocalPlayerProfile {
@@ -184,7 +367,7 @@ export function loadCachedLeaderboard(): LeaderboardEntry[] {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .map(parseServerEntry)
+      .map(parseLeaderboardEntry)
       .filter((item): item is LeaderboardEntry => item !== null)
       .sort((a, b) => b.totalSeconds - a.totalSeconds);
   } catch {
@@ -226,32 +409,29 @@ export function upsertLocalLeaderboardEntry(
   return sorted;
 }
 
-function buildAuthHeaders(includeJson = false): Record<string, string> {
-  const headers: Record<string, string> = {
-    'X-Requested-With': 'airdef-client',
-  };
-  if (includeJson) {
-    headers['Content-Type'] = 'application/json';
-  }
-  if (inMemorySessionToken) {
-    headers.Authorization = `Bearer ${inMemorySessionToken}`;
-  }
-  return headers;
-}
-
 export async function fetchLeaderboardEntries(): Promise<LeaderboardEntry[]> {
+  const pathForGetDocs = 'leaderboard';
   try {
-    const res = await fetch('/api/leaderboard', { cache: 'no-store' });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { entries?: unknown };
-    if (!Array.isArray(data.entries)) return [];
-    const entries = data.entries
-      .map(parseServerEntry)
-      .filter((item): item is LeaderboardEntry => item !== null);
+    const q = query(collection(db, pathForGetDocs), orderBy('totalSeconds', 'desc'), limit(100));
+    const snap = await getDocs(q);
+    const entries: LeaderboardEntry[] = [];
+    snap.forEach((docSnap) => {
+      const parsed = parseLeaderboardEntry(docSnap.data());
+      if (parsed) {
+        entries.push(parsed);
+      }
+    });
+    entries.sort((a, b) => {
+      if (b.totalSeconds !== a.totalSeconds) return b.totalSeconds - a.totalSeconds;
+      return b.updatedAt - a.updatedAt;
+    });
     saveCachedLeaderboard(entries);
     return entries;
-  } catch {
-    return [];
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      handleFirestoreError(error, OperationType.LIST, pathForGetDocs);
+    }
+    return loadCachedLeaderboard();
   }
 }
 
@@ -260,31 +440,26 @@ export async function fetchSessionLeaderboardProfile(): Promise<{
   authenticated: boolean;
   entry: LeaderboardEntry | null;
 }> {
-  try {
-    const res = await fetch('/api/leaderboard/session', {
-      cache: 'no-store',
-      headers: buildAuthHeaders(false),
-    });
-    if (!res.ok) {
-      return { reachable: false, authenticated: false, entry: null };
-    }
-    const data = (await res.json()) as {
-      authenticated?: unknown;
-      entry?: unknown;
-      sessionToken?: unknown;
-    };
-    if (data.authenticated === true) {
-      const entry = parseServerEntry(data.entry);
-      if (entry) {
-        if (typeof data.sessionToken === 'string' && data.sessionToken.trim()) {
-          setInMemorySessionToken(data.sessionToken);
-        }
-        return { reachable: true, authenticated: true, entry };
-      }
-    }
-    setInMemorySessionToken(null);
+  if (!activeSession) {
     return { reachable: true, authenticated: false, entry: null };
-  } catch {
+  }
+  const docPath = `leaderboard/${activeSession.accountKey}`;
+  try {
+    const snap = await getDoc(doc(db, 'leaderboard', activeSession.accountKey));
+    if (!snap.exists()) {
+      activeSession = null;
+      return { reachable: true, authenticated: false, entry: null };
+    }
+    const parsed = parseLeaderboardEntry(snap.data());
+    if (!parsed) {
+      return { reachable: true, authenticated: false, entry: null };
+    }
+    activeSession.totalSeconds = Math.max(activeSession.totalSeconds, parsed.totalSeconds);
+    return { reachable: true, authenticated: true, entry: parsed };
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      handleFirestoreError(error, OperationType.GET, docPath);
+    }
     return { reachable: false, authenticated: false, entry: null };
   }
 }
@@ -293,33 +468,69 @@ export async function registerPasswordAccount(
   nickname: string,
   password: string,
 ): Promise<AuthActionResult> {
+  const cleanedNick = sanitizeNicknameInput(nickname);
+  if (!cleanedNick) return { ok: false, error: 'INVALID_NICKNAME' };
+  if (!isValidPasswordInput(password)) return { ok: false, error: 'INVALID_PASSWORD' };
+
   try {
-    const res = await fetch('/api/leaderboard/register', {
-      method: 'POST',
-      headers: buildAuthHeaders(true),
-      body: JSON.stringify({ nickname, password }),
+    const { accountKey, playerId, nickNorm } = await deriveAccountIdentifiers(cleanedNick);
+    const existingSnap = await getDoc(doc(db, 'leaderboard', accountKey));
+    if (existingSnap.exists()) {
+      return { ok: false, error: 'NICKNAME_TAKEN' };
+    }
+
+    const verifier = await derivePasswordVerifier(nickNorm, password);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'player_secrets', accountKey), {
+      accountKey,
+      verifier,
+      markedDeleted: false,
+      createdAt: serverTimestamp(),
+      lastSyncAt: serverTimestamp(),
     });
-    const data = (await res.json().catch(() => ({}))) as {
-      error?: AuthErrorCode;
-      entry?: unknown;
-      entries?: unknown;
-      sessionToken?: unknown;
+    batch.set(doc(db, 'leaderboard', accountKey), {
+      accountKey,
+      playerId,
+      nickname: cleanedNick,
+      totalSeconds: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    try {
+      await batch.commit();
+    } catch (commitError) {
+      if (isPermissionDeniedError(commitError) || extractFirestoreErrorCode(commitError) === 'already-exists') {
+        const recheckSnap = await getDoc(doc(db, 'leaderboard', accountKey)).catch(() => null);
+        if (recheckSnap?.exists()) {
+          return { ok: false, error: 'NICKNAME_TAKEN' };
+        }
+        handleFirestoreError(commitError, OperationType.CREATE, `leaderboard/${accountKey}`);
+      }
+      throw commitError;
+    }
+
+    const createdEntry: LeaderboardEntry = {
+      playerId,
+      nickname: cleanedNick,
+      totalSeconds: 0,
+      updatedAt: Date.now(),
     };
-    if (!res.ok) {
-      return { ok: false, error: data.error ?? 'NETWORK_ERROR' };
-    }
-    const entry = parseServerEntry(data.entry);
-    if (!entry) return { ok: false, error: 'NETWORK_ERROR' };
-    if (typeof data.sessionToken === 'string') {
-      setInMemorySessionToken(data.sessionToken);
-    }
-    const entries = Array.isArray(data.entries)
-      ? data.entries
-          .map(parseServerEntry)
-          .filter((item): item is LeaderboardEntry => item !== null)
-      : [];
-    saveCachedLeaderboard(entries);
-    return { ok: true, entry, entries };
+    activeSession = {
+      accountKey,
+      playerId,
+      nickname: cleanedNick,
+      totalSeconds: 0,
+      verifier,
+    };
+
+    const entries = await fetchLeaderboardEntries();
+    const merged = upsertLocalLeaderboardEntry(entries, {
+      playerId,
+      nickname: cleanedNick,
+      totalSeconds: 0,
+    });
+    return { ok: true, entry: createdEntry, entries: merged };
   } catch {
     return { ok: false, error: 'NETWORK_ERROR' };
   }
@@ -329,78 +540,107 @@ export async function loginPasswordAccount(
   nickname: string,
   password: string,
 ): Promise<AuthActionResult> {
+  const cleanedNick = sanitizeNicknameInput(nickname);
+  if (!cleanedNick) return { ok: false, error: 'INVALID_NICKNAME' };
+  if (typeof password !== 'string' || password.length === 0 || password.length > LEADERBOARD_PASSWORD_MAX_LENGTH || /[\u0000-\u001F\u007F]/.test(password)) {
+    return { ok: false, error: 'INVALID_PASSWORD' };
+  }
+
   try {
-    const res = await fetch('/api/leaderboard/login', {
-      method: 'POST',
-      headers: buildAuthHeaders(true),
-      body: JSON.stringify({ nickname, password }),
-    });
-    const data = (await res.json().catch(() => ({}))) as {
-      error?: AuthErrorCode;
-      entry?: unknown;
-      entries?: unknown;
-      sessionToken?: unknown;
+    const { accountKey, nickNorm } = await deriveAccountIdentifiers(cleanedNick);
+    const snap = await getDoc(doc(db, 'leaderboard', accountKey));
+    if (!snap.exists()) {
+      return { ok: false, error: 'ACCOUNT_NOT_FOUND' };
+    }
+    const parsedEntry = parseLeaderboardEntry(snap.data());
+    if (!parsedEntry) {
+      return { ok: false, error: 'ACCOUNT_NOT_FOUND' };
+    }
+
+    const verifier = await derivePasswordVerifier(nickNorm, password);
+    try {
+      await updateDoc(doc(db, 'player_secrets', accountKey), {
+        verifier,
+        markedDeleted: false,
+        lastSyncAt: serverTimestamp(),
+      });
+    } catch (verifyErr) {
+      if (isPermissionDeniedError(verifyErr)) {
+        return { ok: false, error: 'WRONG_PASSWORD' };
+      }
+      throw verifyErr;
+    }
+
+    activeSession = {
+      accountKey,
+      playerId: parsedEntry.playerId,
+      nickname: parsedEntry.nickname,
+      totalSeconds: parsedEntry.totalSeconds,
+      verifier,
     };
-    if (!res.ok) {
-      return { ok: false, error: data.error ?? 'NETWORK_ERROR' };
-    }
-    const entry = parseServerEntry(data.entry);
-    if (!entry) return { ok: false, error: 'NETWORK_ERROR' };
-    if (typeof data.sessionToken === 'string') {
-      setInMemorySessionToken(data.sessionToken);
-    }
-    const entries = Array.isArray(data.entries)
-      ? data.entries
-          .map(parseServerEntry)
-          .filter((item): item is LeaderboardEntry => item !== null)
-      : [];
-    saveCachedLeaderboard(entries);
-    return { ok: true, entry, entries };
+
+    const entries = await fetchLeaderboardEntries();
+    return { ok: true, entry: parsedEntry, entries };
   } catch {
     return { ok: false, error: 'NETWORK_ERROR' };
   }
 }
 
 export async function logoutPasswordAccount(): Promise<void> {
-  try {
-    await fetch('/api/leaderboard/logout', {
-      method: 'POST',
-      headers: buildAuthHeaders(false),
-    });
-  } catch {
-    // Best-effort cookie clear
-  } finally {
-    setInMemorySessionToken(null);
-  }
+  activeSession = null;
 }
 
 export async function syncAuthenticatedPlaytime(
   addSeconds: number,
 ): Promise<{ entry: LeaderboardEntry; entries: LeaderboardEntry[]; unauthorized?: boolean } | null> {
+  if (!activeSession) return null;
+  const session = activeSession;
+  const delta = Math.max(0, Math.min(LEADERBOARD_MAX_SYNC_DELTA_SECONDS, Math.floor(addSeconds)));
+
   try {
-    const res = await fetch('/api/leaderboard/sync', {
-      method: 'POST',
-      headers: buildAuthHeaders(true),
-      body: JSON.stringify({
-        addSeconds: Math.max(0, Math.min(LEADERBOARD_MAX_SYNC_DELTA_SECONDS, Math.floor(addSeconds))),
-      }),
-    });
-    if (res.status === 401) {
-      setInMemorySessionToken(null);
+    const snap = await getDoc(doc(db, 'leaderboard', session.accountKey));
+    if (!snap.exists()) {
+      activeSession = null;
       return null;
     }
-    if (!res.ok) return null;
-    const data = (await res.json()) as { entry?: unknown; entries?: unknown };
-    const entry = parseServerEntry(data.entry);
-    if (!entry) return null;
-    const entries = Array.isArray(data.entries)
-      ? data.entries
-          .map(parseServerEntry)
-          .filter((item): item is LeaderboardEntry => item !== null)
-      : [];
-    saveCachedLeaderboard(entries);
-    return { entry, entries };
-  } catch {
+    const current = parseLeaderboardEntry(snap.data());
+    const serverTotal = current?.totalSeconds ?? session.totalSeconds;
+    const nextTotal = Math.min(LEADERBOARD_MAX_TOTAL_SECONDS, Math.max(serverTotal, session.totalSeconds) + delta);
+
+    if (delta > 0) {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'player_secrets', session.accountKey), {
+        verifier: session.verifier,
+        markedDeleted: false,
+        lastSyncAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'leaderboard', session.accountKey), {
+        totalSeconds: nextTotal,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    }
+
+    session.totalSeconds = nextTotal;
+    const updatedEntry: LeaderboardEntry = {
+      playerId: session.playerId,
+      nickname: session.nickname,
+      totalSeconds: nextTotal,
+      updatedAt: Date.now(),
+    };
+    const cached = loadCachedLeaderboard();
+    return {
+      entry: updatedEntry,
+      entries: upsertLocalLeaderboardEntry(cached, {
+        playerId: updatedEntry.playerId,
+        nickname: updatedEntry.nickname,
+        totalSeconds: updatedEntry.totalSeconds,
+      }),
+    };
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      activeSession = null;
+    }
     return null;
   }
 }
@@ -409,20 +649,22 @@ export async function deleteAuthenticatedAccount(): Promise<{
   ok: boolean;
   entries?: LeaderboardEntry[];
 }> {
+  if (!activeSession) return { ok: false };
+  const session = activeSession;
   try {
-    const res = await fetch('/api/leaderboard/account', {
-      method: 'DELETE',
-      headers: buildAuthHeaders(false),
+    await updateDoc(doc(db, 'player_secrets', session.accountKey), {
+      verifier: session.verifier,
+      markedDeleted: true,
+      lastSyncAt: serverTimestamp(),
     });
-    if (!res.ok) return { ok: false };
-    const data = (await res.json()) as { entries?: unknown };
-    setInMemorySessionToken(null);
-    const entries = Array.isArray(data.entries)
-      ? data.entries
-          .map(parseServerEntry)
-          .filter((item): item is LeaderboardEntry => item !== null)
-      : [];
-    saveCachedLeaderboard(entries);
+
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'leaderboard', session.accountKey));
+    batch.delete(doc(db, 'player_secrets', session.accountKey));
+    await batch.commit();
+
+    activeSession = null;
+    const entries = await fetchLeaderboardEntries();
     return { ok: true, entries };
   } catch {
     return { ok: false };
