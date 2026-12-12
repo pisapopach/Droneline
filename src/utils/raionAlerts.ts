@@ -145,6 +145,29 @@ const indexedRussiaRegions = buildIndexedRaions(russiaRegionsGeoJson);
 export const CONTROLLED_UA_RAION_IDS: ReadonlySet<string> = new Set(
   indexedControlledRaions.map((r) => r.meta.id),
 );
+const EXCLUDED_UA_ALERT_OBLASTS: ReadonlySet<string> = new Set([
+  'АР Крим',
+  'м. Севастополь',
+  'Луганська область',
+]);
+const controlledAlertRegions = indexedControlledRaions.filter(
+  (r) => !EXCLUDED_UA_ALERT_OBLASTS.has(r.meta.oblast),
+);
+export const ukraineDisplayRaionsGeoJson: FeatureCollection<
+  Polygon | MultiPolygon,
+  RaionProperties
+> = {
+  type: 'FeatureCollection',
+  features: [
+    ...ukraineControlledRaionsGeoJson.features,
+    ...ukraineRaionsGeoJson.features.filter(
+      (f) => !CONTROLLED_UA_RAION_IDS.has(f.properties.id),
+    ),
+  ],
+};
+const indexedDisplayRaions = buildIndexedRaions(ukraineDisplayRaionsGeoJson);
+const indexedOccupiedUaRaions = indexedRaions.filter((r) => !CONTROLLED_UA_RAION_IDS.has(r.meta.id));
+const uaStrikeTargetRegions = [...indexedRussiaRegions, ...indexedOccupiedUaRaions];
 
 const ORDLO_DONETSK_RAION_IDS = new Set([
   'ua_r_50', // Донецький район
@@ -394,12 +417,12 @@ export function computeRaionThreatLevels(
     const isUaStrike = flt.faction
       ? flt.faction === 'UA'
       : spec.faction === 'UA' || spec.allowedTerritory === 'UA';
-    const targetRegions = isUaStrike ? indexedRussiaRegions : indexedControlledRaions;
+    const targetRegions = isUaStrike ? uaStrikeTargetRegions : controlledAlertRegions;
     const level = getMunitionThreatLevel(flt.munitionId, flt.isCarrierAircraft);
 
-    // Any aircraft departing from a Russian airfield places controlled Ukraine on red missile alert
+    // Any aircraft departing from a Russian airfield places Ukraine's controlled territory on red missile alert
     if (flt.isCarrierAircraft && !isUaStrike) {
-      for (const region of indexedControlledRaions) {
+      for (const region of controlledAlertRegions) {
         result.set(region.meta.id, 'missile');
       }
       continue;
@@ -417,10 +440,9 @@ export function computeRaionThreatLevels(
       continue;
     }
 
-    // Ballistic missile launch from RF/occupied ground triggers alert across controlled Ukraine up to Zhytomyr oblast
-    // (excluding Western Ukraine oblasts unless trajectory enters them)
+    // Ballistic missile launch from RF/occupied ground triggers alert across non-western Ukrainian controlled oblasts
     if (!isUaStrike && spec.profile === 'ballistic') {
-      for (const region of indexedControlledRaions) {
+      for (const region of controlledAlertRegions) {
         if (!WESTERN_UA_EXCLUDED_OBLASTS.has(region.meta.oblast)) {
           result.set(region.meta.id, 'missile');
         }
@@ -728,7 +750,7 @@ let cachedAlertBoundaryArcs: AlertBoundaryArc[] | null = null;
 export function getAlertBoundaryArcs(): AlertBoundaryArc[] {
   if (!cachedAlertBoundaryArcs) {
     cachedAlertBoundaryArcs = [
-      ...buildStitchedBoundaryArcs(ukraineControlledRaionsGeoJson, indexedControlledRaions),
+      ...buildStitchedBoundaryArcs(ukraineDisplayRaionsGeoJson, indexedDisplayRaions),
       ...buildStitchedBoundaryArcs(russiaRegionsGeoJson, indexedRussiaRegions),
     ];
   }

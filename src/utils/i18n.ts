@@ -310,6 +310,9 @@ export interface UiText {
   pvoSummaryTab: string;
   journalTab: string;
   tempoWord: string;
+  pauseBtn: string;
+  resumeBtn: string;
+  pausedBadge: string;
   pvoEfficiency: string;
   interceptedCount: string;
   missesCount: string;
@@ -435,6 +438,13 @@ export interface UiText {
   aiEvadePvoBtn: string;
   aiEvadePvoAutoOn: string;
   aiEvadePvoTitle: string;
+  aiHuntBtn: string;
+  aiHuntTitle: string;
+  handOverToAiBtn: string;
+  aiHuntManualBtn: string;
+  aiHuntPatrolBadge: string;
+  aiHuntAttackBadge: string;
+  aiHuntFallbackBadge: string;
   aiRouteClearMsg: string;
   aiRouteDirectMsg: string;
   multiLaunchersLabel: (n: number) => string;
@@ -473,6 +483,40 @@ export interface UiText {
   holidaySecretCoolBtn: string;
   holidayGiftCrateTag: string;
   holidayGiftBoxLabel: (n: number) => string;
+  holidaySeasonBanner: string;
+  holidayGarlandLabel: string;
+  holidayModeTwinkle: string;
+  holidayModeWave: string;
+  holidayConfettiBtn: string;
+  holidaySecretHintShort: string;
+  holidayUnlockedShort: string;
+  holidaySantaWishes: string[];
+  holidayGarlandHint: string;
+  holidaySantaAria: string;
+  holidayPostcardContinueBtn: string;
+  holidayPostcardCloseBtn: string;
+  holidayPostcardKicker: (boxNum: number) => string;
+  holidayPostcards: Record<
+    'st_nicholas' | 'new_year' | 'winter_christmas',
+    {
+      label: string;
+      title: string;
+      wish: string;
+      signoff: string;
+      stampCode: string;
+    }
+  >;
+  loadingBootSub: string;
+  loadingMapSandboxTitle: string;
+  loadingMapAiTitle: string;
+  loadingStageTiles: string;
+  loadingStageModels: string;
+  loadingStageSystems: string;
+  loadingStageReady: string;
+  hudTreeBtn: string;
+  hudTreeTooltip: string;
+  hudPopperTooltip: string;
+  hudWinterTag: string;
 }
 
 const UI_TEXT: Record<AppLang, UiText> = {
@@ -691,6 +735,9 @@ const UI_TEXT: Record<AppLang, UiText> = {
     pvoSummaryTab: 'Сводка',
     journalTab: 'Журнал',
     tempoWord: 'Темп',
+    pauseBtn: 'Пауза',
+    resumeBtn: 'Продолжить',
+    pausedBadge: 'ПАУЗА',
     pvoEfficiency: 'Эффективность ППО',
     interceptedCount: 'Перехвачено',
     missesCount: 'Промахи',
@@ -816,6 +863,13 @@ const UI_TEXT: Record<AppLang, UiText> = {
     aiEvadePvoBtn: 'ИИ облёт ПВО',
     aiEvadePvoAutoOn: 'ИИ-облёт ВКЛ',
     aiEvadePvoTitle: 'ИИ строит маршрут вперёд в обход ПВО (или прямо при плотной обороне)',
+    aiHuntBtn: 'ИИ-охота',
+    aiHuntTitle: 'Запустить под управлением ИИ: баражирует в небе врага, атакует замеченные разведкой объекты или бьёт по истечении времени',
+    handOverToAiBtn: 'Передать ИИ',
+    aiHuntManualBtn: 'Отключить ИИ',
+    aiHuntPatrolBadge: 'ИИ · Поиск цели',
+    aiHuntAttackBadge: 'ИИ · Наведение',
+    aiHuntFallbackBadge: 'ИИ · Свободный удар',
     aiRouteClearMsg: 'Маршрут в обход ПВО построен',
     aiRouteDirectMsg: 'ПВО перекрывает все проходы — курс вперёд напрямую',
     multiLaunchersLabel: (n) => `Выбрано ${n} ПУ`,
@@ -854,6 +908,58 @@ const UI_TEXT: Record<AppLang, UiText> = {
     holidaySecretCoolBtn: 'Крутяк!',
     holidayGiftCrateTag: 'БК',
     holidayGiftBoxLabel: (n) => `Подарок #${n}`,
+    holidaySeasonBanner: 'С Рождеством и Новым годом',
+    holidayGarlandLabel: 'Гирлянда',
+    holidayModeTwinkle: 'Мерцание',
+    holidayModeWave: 'Волна',
+    holidayConfettiBtn: 'Хлопушка',
+    holidaySecretHintShort: 'Секрет под ёлкой',
+    holidayUnlockedShort: 'Герань-5 открыта',
+    holidaySantaWishes: [
+      'Санта ППО на связи: желаем чистого неба и 100% перехватов!',
+      'С Рождеством! Пусть все подарки под ёлкой будут только праздничными.',
+      'Экспресс Санты с эскортом: тёплого Нового года и метких пусков!',
+      'Праздничный радар: обнаружено отличное настроение!',
+    ],
+    holidayGarlandHint: 'Нажимайте на лампочки гирлянды и сани Санты!',
+    holidaySantaAria: 'Сани Санты в небе — нажмите для поздравления',
+    holidayPostcardContinueBtn: 'Искать «Герань-5» дальше',
+    holidayPostcardCloseBtn: 'Закрыть открытку',
+    holidayPostcardKicker: (boxNum) => `Зимняя открытка · Подарок #${boxNum}`,
+    holidayPostcards: {
+      st_nicholas: {
+        label: 'Ко Дню Святого Николая',
+        title: 'Светлого праздника Святого Николая!',
+        wish: 'Пусть Святой Николай принесёт в дом тепло, тихий сон под звёздным небом, добрые вести и оберегает вас и ваших близких в каждый зимний вечер.',
+        signoff: 'С теплом и верой в чудо',
+        stampCode: '19.12',
+      },
+      new_year: {
+        label: 'Новогоднее пожелание',
+        title: 'Счастливого и мирного Нового года!',
+        wish: 'Пусть бой курантов принесёт мирное небо, крепкое здоровье, свет в каждом окне и исполнение самых заветных желаний в новом году!',
+        signoff: 'С наилучшими пожеланиями из-под ёлочки',
+        stampCode: '2026',
+      },
+      winter_christmas: {
+        label: 'Зимняя рождественская открытка',
+        title: 'С Рождеством и зимней сказкой!',
+        wish: 'Пусть мягкий декабрьский снег укроет все тревоги, рождественская звезда осветит дорогу домой, а в сердце всегда будет светло и уютно.',
+        signoff: 'Тёплой и доброй зимы',
+        stampCode: 'ЗИМА',
+      },
+    },
+    loadingBootSub: 'Инициализация командного пункта и ресурсов...',
+    loadingMapSandboxTitle: 'Загрузка карты · Песочница',
+    loadingMapAiTitle: 'Загрузка карты · Против ИИ',
+    loadingStageTiles: 'Прогрузка спутниковых тайлов и рельефа...',
+    loadingStageModels: 'Подготовка 3D-моделей ракет, ППО и авиации...',
+    loadingStageSystems: 'Калибровка радаров, ПУ и зон тревоги...',
+    loadingStageReady: 'Сектор готов к вылету',
+    hudTreeBtn: 'Ёлка',
+    hudTreeTooltip: 'Новогодняя ёлка и подарки',
+    hudPopperTooltip: 'Запустить праздничную хлопушку',
+    hudWinterTag: 'Зимний штаб',
   },
   uk: {
     appName: 'Оперативний штаб ППО',
@@ -1070,6 +1176,9 @@ const UI_TEXT: Record<AppLang, UiText> = {
     pvoSummaryTab: 'Зведення',
     journalTab: 'Журнал',
     tempoWord: 'Темп',
+    pauseBtn: 'Пауза',
+    resumeBtn: 'Продовжити',
+    pausedBadge: 'ПАУЗА',
     pvoEfficiency: 'Ефективність ППО',
     interceptedCount: 'Перехоплено',
     missesCount: 'Промахи',
@@ -1195,6 +1304,13 @@ const UI_TEXT: Record<AppLang, UiText> = {
     aiEvadePvoBtn: 'ШІ обліт ППО',
     aiEvadePvoAutoOn: 'ШІ-обліт УВІМК',
     aiEvadePvoTitle: 'ШІ будує маршрут уперед в обхід ППО (або напряму при щільній обороні)',
+    aiHuntBtn: 'ШІ-полювання',
+    aiHuntTitle: 'Запустити під керуванням ШІ: баражує у небі ворога, атакує помічені розвідкою обʼєкти або бʼє після таймера',
+    handOverToAiBtn: 'Передати ШІ',
+    aiHuntManualBtn: 'Вимкнути ШІ',
+    aiHuntPatrolBadge: 'ШІ · Пошук цілі',
+    aiHuntAttackBadge: 'ШІ · Наведення',
+    aiHuntFallbackBadge: 'ШІ · Вільний удар',
     aiRouteClearMsg: 'Маршрут в обхід ППО побудовано',
     aiRouteDirectMsg: 'ППО перекриває всі проходи — курс уперед напряму',
     multiLaunchersLabel: (n) => `Обрано ${n} ПУ`,
@@ -1233,6 +1349,58 @@ const UI_TEXT: Record<AppLang, UiText> = {
     holidaySecretCoolBtn: 'Крутяк!',
     holidayGiftCrateTag: 'БК',
     holidayGiftBoxLabel: (n) => `Подарунок #${n}`,
+    holidaySeasonBanner: 'З Різдвом та Новим роком',
+    holidayGarlandLabel: 'Гірлянда',
+    holidayModeTwinkle: 'Мерехтіння',
+    holidayModeWave: 'Хвиля',
+    holidayConfettiBtn: 'Хлопавка',
+    holidaySecretHintShort: 'Секрет під ялинкою',
+    holidayUnlockedShort: 'Герань-5 відкрита',
+    holidaySantaWishes: [
+      'Санта ППО на зв’язку: бажаємо чистого неба та 100% перехоплень!',
+      'З Різдвом! Нехай усі подарунки під ялинкою будуть лише святковими.',
+      'Експрес Санти з ескортом: теплого Нового року та влучних пусків!',
+      'Святковий радар: зафіксовано чудовий настрій!',
+    ],
+    holidayGarlandHint: 'Натискайте на вогники гірлянди та сани Санти!',
+    holidaySantaAria: 'Сани Санти в небі — натисніть для привітання',
+    holidayPostcardContinueBtn: 'Шукати «Герань-5» далі',
+    holidayPostcardCloseBtn: 'Закрити листівку',
+    holidayPostcardKicker: (boxNum) => `Зимова листівка · Подарунок #${boxNum}`,
+    holidayPostcards: {
+      st_nicholas: {
+        label: 'До Дня Святого Миколая',
+        title: 'Зі святом Святого Миколая!',
+        wish: 'Нехай Святий Миколай принесе в оселю затишок, тихе небо, добрі новини та береже вас і ваших близьких у кожен зимовий вечір.',
+        signoff: 'З теплом та вірою в диво',
+        stampCode: '06.12',
+      },
+      new_year: {
+        label: 'Новорічне привітання',
+        title: 'Щасливого та мирного Нового року!',
+        wish: 'Нехай новорічна ніч подарує чисте небо, міцне здоров’я, світло в кожному вікні та здійснення найзаповітніших мрій!',
+        signoff: 'З найкращими побажаннями з-під ялинки',
+        stampCode: '2026',
+      },
+      winter_christmas: {
+        label: 'Зимова різдвяна листівка',
+        title: 'З Різдвом та зимовим дивом!',
+        wish: 'Нехай лагідний зимовий сніг вкриє всі тривоги, різдвяна зірка освітить шлях додому, а в серці завжди панують світло й тепло.',
+        signoff: 'Теплої та доброї зими',
+        stampCode: 'ЗИМА',
+      },
+    },
+    loadingBootSub: 'Ініціалізація командного пункту та ресурсів...',
+    loadingMapSandboxTitle: 'Завантаження мапи · Пісочниця',
+    loadingMapAiTitle: 'Завантаження мапи · Проти ШІ',
+    loadingStageTiles: 'Провантаження супутникових тайлів і рельєфу...',
+    loadingStageModels: 'Підготовка 3D-моделей ракет, ППО й авіації...',
+    loadingStageSystems: 'Калібрування радарів, ПУ та зон тривоги...',
+    loadingStageReady: 'Сектор готовий до вильоту',
+    hudTreeBtn: 'Ялинка',
+    hudTreeTooltip: 'Новорічна ялинка та подарунки',
+    hudPopperTooltip: 'Запустити святкову хлопавку',
+    hudWinterTag: 'Зимовий штаб',
   },
   en: {
     appName: 'Air Defense HQ',
@@ -1449,6 +1617,9 @@ const UI_TEXT: Record<AppLang, UiText> = {
     pvoSummaryTab: 'Summary',
     journalTab: 'Log',
     tempoWord: 'Speed',
+    pauseBtn: 'Pause',
+    resumeBtn: 'Resume',
+    pausedBadge: 'PAUSED',
     pvoEfficiency: 'ADS Efficiency',
     interceptedCount: 'Intercepted',
     missesCount: 'Misses',
@@ -1574,6 +1745,13 @@ const UI_TEXT: Record<AppLang, UiText> = {
     aiEvadePvoBtn: 'AI Evade SAM',
     aiEvadePvoAutoOn: 'AI Evade ON',
     aiEvadePvoTitle: 'AI plots forward route avoiding SAM zones (or cuts direct if blocked)',
+    aiHuntBtn: 'AI Hunt',
+    aiHuntTitle: 'Launch under AI control: loiters over enemy territory, strikes recon-spotted targets, or dives anywhere on timeout',
+    handOverToAiBtn: 'Hand to AI',
+    aiHuntManualBtn: 'Disable AI',
+    aiHuntPatrolBadge: 'AI · Hunting',
+    aiHuntAttackBadge: 'AI · Engaging',
+    aiHuntFallbackBadge: 'AI · Free Strike',
     aiRouteClearMsg: 'Forward SAM evasion route plotted',
     aiRouteDirectMsg: 'SAM wall blocks detours — direct forward corridor',
     multiLaunchersLabel: (n) => `${n} Launchers`,
@@ -1612,6 +1790,58 @@ const UI_TEXT: Record<AppLang, UiText> = {
     holidaySecretCoolBtn: 'Awesome!',
     holidayGiftCrateTag: 'AMMO',
     holidayGiftBoxLabel: (n) => `Gift #${n}`,
+    holidaySeasonBanner: 'Merry Christmas & Happy New Year',
+    holidayGarlandLabel: 'Garland',
+    holidayModeTwinkle: 'Twinkle',
+    holidayModeWave: 'Wave',
+    holidayConfettiBtn: 'Party Popper',
+    holidaySecretHintShort: 'Secret under tree',
+    holidayUnlockedShort: 'Geran-5 unlocked',
+    holidaySantaWishes: [
+      'Santa ADS on patrol: wishing you clear skies and 100% intercepts!',
+      'Merry Christmas! May every gift beneath the tree bring joy.',
+      'Santa Express with drone escort: warm holidays and sharp radar sweeps!',
+      'Holiday Radar Sweep: maximum festive cheer detected!',
+    ],
+    holidayGarlandHint: 'Tap the glowing garland bulbs or Santa’s sleigh!',
+    holidaySantaAria: 'Santa sleigh in the sky — click for a holiday wish',
+    holidayPostcardContinueBtn: 'Keep Looking for Geran-5',
+    holidayPostcardCloseBtn: 'Close Postcard',
+    holidayPostcardKicker: (boxNum) => `Winter Postcard · Gift #${boxNum}`,
+    holidayPostcards: {
+      st_nicholas: {
+        label: 'St. Nicholas Day',
+        title: 'Warm Wishes for St. Nicholas Day!',
+        wish: 'May St. Nicholas bring quiet peace, warmth to every home, bright stars overhead, and gentle protection for you and your loved ones.',
+        signoff: 'With warmth and holiday wonder',
+        stampCode: 'DEC',
+      },
+      new_year: {
+        label: 'New Year Greeting',
+        title: 'Happy & Peaceful New Year!',
+        wish: 'May the midnight chimes bring clear skies, lasting health, warm lights in every window, and every heartfelt wish come true!',
+        signoff: 'Best wishes from under the tree',
+        stampCode: '2026',
+      },
+      winter_christmas: {
+        label: 'Winter Christmas Card',
+        title: 'Merry Christmas & Winter Joy!',
+        wish: 'May soft winter snow quiet every worry, may the Christmas star guide every journey home, and may warmth fill every winter evening.',
+        signoff: 'Wishing you a cozy winter season',
+        stampCode: 'SNOW',
+      },
+    },
+    loadingBootSub: 'Initializing command center & visual assets...',
+    loadingMapSandboxTitle: 'Loading Tactical Map · Sandbox',
+    loadingMapAiTitle: 'Loading Tactical Map · Vs AI',
+    loadingStageTiles: 'Streaming satellite terrain tiles...',
+    loadingStageModels: 'Warming 3D missile, ADS & aircraft models...',
+    loadingStageSystems: 'Calibrating radars & air-raid zones...',
+    loadingStageReady: 'Theater ready for deployment',
+    hudTreeBtn: 'Tree',
+    hudTreeTooltip: 'Holiday tree & gifts',
+    hudPopperTooltip: 'Fire holiday confetti popper',
+    hudWinterTag: 'Winter HQ',
   },
 };
 
@@ -1633,6 +1863,10 @@ const MUNITION_TRANSLATIONS: Partial<
   'geran-5': {
     uk: { name: 'Герань-5', shortName: 'Герань-5', category: 'Реактивний БПЛА' },
     en: { name: 'Geran-5', shortName: 'Geran-5', category: 'Jet UAV' },
+  },
+  'geran-5-k5k': {
+    uk: { name: 'Герань-5 К5-К', shortName: 'Герань-5 К5-К', category: 'Реактивний БПЛА' },
+    en: { name: 'Geran-5 K5-K', shortName: 'Geran-5 K5-K', category: 'Jet Cruise UAV' },
   },
   banderol: {
     uk: { name: 'С-8000 «Бандероль»', shortName: 'Бандероль', category: 'Реактивна КР / БПЛА' },
@@ -1669,6 +1903,10 @@ const MUNITION_TRANSLATIONS: Partial<
   lyutyi: {
     uk: { name: 'БПЛА «Лютий» (АН-196)', shortName: 'Лютий', category: 'Український БПЛА' },
     en: { name: 'Lyutyi UAV (AN-196)', shortName: 'Lyutyi', category: 'UA Long-Range UAV' },
+  },
+  'fp-1': {
+    uk: { name: 'БПЛА «FP-1»', shortName: 'FP-1', category: 'Український БПЛА' },
+    en: { name: 'FP-1 Strike UAV', shortName: 'FP-1', category: 'UA Long-Range UAV' },
   },
   bober: {
     uk: { name: 'БПЛА «Бобер» (UJ-26)', shortName: 'Бобер', category: 'Український БПЛА' },
@@ -1818,6 +2056,10 @@ const PVO_TRANSLATIONS: Record<
   'ru-radar': {
     uk: { name: 'РЛС «Небо-М» (ППО РФ)', shortName: 'РЛС Небо-М' },
     en: { name: 'Nebo-M Radar (RU)', shortName: 'Nebo-M' },
+  },
+  'ru-mg-pickup': {
+    uk: { name: 'МВГ РФ «Пікап + Кулемет»', shortName: 'МВГ РФ' },
+    en: { name: 'RU Mobile MG Post', shortName: 'RU MG Post' },
   },
 };
 

@@ -9,53 +9,8 @@ export interface Pvo3DAssembly {
   turretRotates: boolean;
 }
 
-function addWheel(
-  parent: THREE.Group,
-  x: number,
-  y: number,
-  z: number,
-  radius: number,
-  width: number,
-  tireMat: THREE.Material,
-  hubMat: THREE.Material,
-  rimMat?: THREE.Material,
-  shadowMat?: THREE.Material,
-) {
-  const tire = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, 20), tireMat);
-  tire.rotation.x = Math.PI / 2;
-  tire.position.set(x, y, z);
-  tire.castShadow = true;
-  parent.add(tire);
-
-  const rim = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.62, radius * 0.62, width + 0.02, 14),
-    rimMat ?? hubMat,
-  );
-  rim.rotation.x = Math.PI / 2;
-  rim.position.set(x, y, z);
-  parent.add(rim);
-
-  const hub = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.34, radius * 0.34, width + 0.05, 12),
-    hubMat,
-  );
-  hub.rotation.x = Math.PI / 2;
-  hub.position.set(x, y, z);
-  parent.add(hub);
-
-  if (shadowMat) {
-    const tireShadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(radius * 2.5, width * 1.75),
-      shadowMat,
-    );
-    tireShadow.rotation.x = -Math.PI / 2;
-    tireShadow.position.set(x, 0.012, z);
-    parent.add(tireShadow);
-  }
-}
-
 function addBox(
-  parent: THREE.Group,
+  parent: THREE.Object3D,
   w: number,
   h: number,
   d: number,
@@ -73,12 +28,89 @@ function addBox(
 }
 
 /**
- * Adds a realistic diagonally splayed hydraulic stabilizer outrigger leg
- * with steel beam, vertical cylinder piston, heavy circular ground footpad,
- * and baked soft contact shadow underneath.
+ * Multi-part military off-road wheel with chevron tread, beveled sidewall ring,
+ * dished steel rim, central planetary hub, and 6 radial lug bolts.
+ */
+function addWheel(
+  parent: THREE.Object3D,
+  x: number,
+  y: number,
+  z: number,
+  radius: number,
+  width: number,
+  tireMat: THREE.Material,
+  hubMat: THREE.Material,
+  rimMat?: THREE.Material,
+  shadowMat?: THREE.Material,
+  boltMat?: THREE.Material,
+) {
+  const wg = new THREE.Group();
+  wg.position.set(x, y, z);
+
+  const tire = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, 24), tireMat);
+  tire.rotation.x = Math.PI / 2;
+  tire.castShadow = true;
+  tire.receiveShadow = true;
+  wg.add(tire);
+
+  const rimMatResolved = rimMat ?? hubMat;
+  const sideSign = z >= 0 ? 1 : -1;
+
+  // Raised sidewall bevel collar on outer face
+  const sidewall = new THREE.Mesh(
+    new THREE.TorusGeometry(radius * 0.72, radius * 0.08, 8, 20),
+    tireMat,
+  );
+  sidewall.position.z = sideSign * (width * 0.44);
+  wg.add(sidewall);
+
+  // Dished steel rim
+  const rim = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.6, radius * 0.6, width + 0.018, 16),
+    rimMatResolved,
+  );
+  rim.rotation.x = Math.PI / 2;
+  wg.add(rim);
+
+  // Planetary reduction hub cap
+  const hub = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.3, radius * 0.34, width + 0.055, 12),
+    hubMat,
+  );
+  hub.rotation.x = Math.PI / 2;
+  wg.add(hub);
+
+  // 6 radial lug bolts on outward wheel face
+  const boltM = boltMat ?? rimMatResolved;
+  const boltGeo = new THREE.CylinderGeometry(radius * 0.048, radius * 0.048, 0.032, 6);
+  boltGeo.rotateX(Math.PI / 2);
+  const boltR = radius * 0.44;
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const b = new THREE.Mesh(boltGeo, boltM);
+    b.position.set(Math.cos(a) * boltR, Math.sin(a) * boltR, sideSign * (width * 0.5 + 0.014));
+    wg.add(b);
+  }
+
+  parent.add(wg);
+
+  if (shadowMat) {
+    const tireShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(radius * 2.55, width * 1.8),
+      shadowMat,
+    );
+    tireShadow.rotation.x = -Math.PI / 2;
+    tireShadow.position.set(x, 0.012, z);
+    parent.add(tireShadow);
+  }
+}
+
+/**
+ * Adds a diagonally splayed hydraulic stabilizer outrigger leg
+ * with reinforced gusset beam, chrome piston rod, circular footpad & ground contact shadow.
  */
 function addOutriggerLeg(
-  parent: THREE.Group,
+  parent: THREE.Object3D,
   baseX: number,
   baseZ: number,
   endX: number,
@@ -93,7 +125,7 @@ function addOutriggerLeg(
   const dz = endZ - baseZ;
   const dy = 0.22 - armY;
   const len = Math.hypot(dx, dy, dz);
-  const arm = new THREE.Mesh(new THREE.BoxGeometry(len, 0.13, 0.14), armMat);
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(len, 0.135, 0.145), armMat);
   arm.position.set((baseX + endX) * 0.5, (armY + 0.22) * 0.5, (baseZ + endZ) * 0.5);
   const horizLen = Math.max(0.001, Math.hypot(dx, dz));
   arm.rotation.y = -Math.atan2(dz, dx);
@@ -101,42 +133,44 @@ function addOutriggerLeg(
   arm.castShadow = true;
   parent.add(arm);
 
+  // Inner reinforcement collar
+  const collar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.19), steelMat);
+  collar.position.set(baseX, armY, baseZ);
+  parent.add(collar);
+
   // Vertical hydraulic cylinder housing
-  const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.36, 12), armMat);
+  const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.36, 12), armMat);
   cyl.position.set(endX, 0.24, endZ);
   cyl.castShadow = true;
   parent.add(cyl);
 
   // Polished chrome piston rod
-  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.18, 10), steelMat);
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.19, 10), steelMat);
   rod.position.set(endX, 0.1, endZ);
   parent.add(rod);
 
-  // Circular ground stabilizer footpad
+  // Heavy circular ground footpad w/ bevel ring
   const pad = new THREE.Mesh(
-    new THREE.CylinderGeometry(padRadius * 0.88, padRadius, 0.075, 16),
+    new THREE.CylinderGeometry(padRadius * 0.88, padRadius, 0.08, 16),
     steelMat,
   );
   pad.position.set(endX, 0.04, endZ);
   pad.castShadow = true;
   parent.add(pad);
 
-  // Soft contact shadow directly under footpad
-  const padShadow = new THREE.Mesh(
-    new THREE.CircleGeometry(padRadius * 2.1, 18),
-    shadowMat,
-  );
+  const padShadow = new THREE.Mesh(new THREE.CircleGeometry(padRadius * 2.1, 18), shadowMat);
   padShadow.rotation.x = -Math.PI / 2;
   padShadow.position.set(endX, 0.015, endZ);
   parent.add(padShadow);
 }
 
 /**
- * Adds detailed continuous tank/SAM track assembly with road wheels, drive sprocket,
- * idler wheel, track pad ribs, and armored top side skirt.
+ * Adds articulated armored tank/SAM track assembly with grouser track pads,
+ * toothed front drive sprocket, rear idler, upper return rollers,
+ * twin-rimmed road wheels with lug hubs, and bolted camo side skirts.
  */
 function addTrackedRun(
-  parent: THREE.Group,
+  parent: THREE.Object3D,
   length: number,
   tz: number,
   wheelRadius: number,
@@ -145,30 +179,111 @@ function addTrackedRun(
   tireMat: THREE.Material,
   darkMetal: THREE.Material,
   hubMat: THREE.Material,
+  boltMat?: THREE.Material,
 ) {
-  // Track belt & upper return path
-  addBox(parent, length, wheelRadius * 2.1, 0.38, tireMat, 0, wheelRadius + 0.04, tz);
-  // Front idler & rear drive sprocket slightly raised
-  addWheel(parent, length * 0.45, wheelRadius + 0.1, tz, wheelRadius * 0.92, 0.36, darkMetal, hubMat);
-  addWheel(parent, -length * 0.45, wheelRadius + 0.1, tz, wheelRadius * 0.95, 0.36, darkMetal, hubMat);
+  // Continuous track belt housing
+  addBox(parent, length, wheelRadius * 2.08, 0.38, tireMat, 0, wheelRadius + 0.04, tz);
+
+  // Grouser track link pads along top & bottom runs
+  const padCount = Math.max(8, Math.floor(length * 3.8));
+  for (let i = 0; i < padCount; i++) {
+    const px = -length * 0.47 + (i / (padCount - 1)) * (length * 0.94);
+    addBox(parent, 0.075, 0.035, 0.41, darkMetal, px, wheelRadius * 2.06 + 0.04, tz);
+    addBox(parent, 0.075, 0.03, 0.41, darkMetal, px, 0.025, tz);
+  }
+
+  // Front toothed drive sprocket & rear tension idler (slightly raised)
+  addWheel(
+    parent,
+    length * 0.45,
+    wheelRadius + 0.11,
+    tz,
+    wheelRadius * 0.92,
+    0.36,
+    darkMetal,
+    hubMat,
+    darkMetal,
+    undefined,
+    boltMat,
+  );
+  addWheel(
+    parent,
+    -length * 0.45,
+    wheelRadius + 0.11,
+    tz,
+    wheelRadius * 0.94,
+    0.36,
+    darkMetal,
+    hubMat,
+    darkMetal,
+    undefined,
+    boltMat,
+  );
 
   // Road wheels along bottom run
   const span = length * 0.72;
   for (let i = 0; i < roadWheelCount; i++) {
     const wx = -span * 0.5 + (i / Math.max(1, roadWheelCount - 1)) * span;
-    addWheel(parent, wx, wheelRadius, tz, wheelRadius, 0.34, darkMetal, hubMat, tireMat);
+    addWheel(
+      parent,
+      wx,
+      wheelRadius,
+      tz,
+      wheelRadius,
+      0.34,
+      darkMetal,
+      hubMat,
+      tireMat,
+      undefined,
+      boltMat,
+    );
   }
-  // Armored track fender / side skirt + bolted edge strip
-  addBox(parent, length + 0.08, 0.2, 0.46, skirtMat, 0, wheelRadius * 2 + 0.12, tz);
-  addBox(parent, length + 0.04, 0.06, 0.48, darkMetal, 0, wheelRadius * 2 + 0.02, tz);
+
+  // Return rollers supporting top track run
+  for (const rx of [-span * 0.3, 0, span * 0.3]) {
+    const roller = new THREE.Mesh(
+      new THREE.CylinderGeometry(wheelRadius * 0.34, wheelRadius * 0.34, 0.36, 10),
+      darkMetal,
+    );
+    roller.rotation.x = Math.PI / 2;
+    roller.position.set(rx, wheelRadius * 1.72, tz);
+    parent.add(roller);
+  }
+
+  // Armored side skirt + bolted stiffening edge bar + mounting mudguard flaps
+  addBox(parent, length + 0.1, 0.21, 0.47, skirtMat, 0, wheelRadius * 2 + 0.13, tz);
+  addBox(parent, length + 0.06, 0.065, 0.49, darkMetal, 0, wheelRadius * 2 + 0.025, tz);
+  for (const fx of [-length * 0.52, length * 0.52]) {
+    addBox(parent, 0.08, 0.24, 0.45, darkMetal, fx, wheelRadius * 1.65, tz);
+  }
 }
 
 /**
- * Adds scale-model cab accessories: windshield wipers, side mirrors on arms,
- * roof hatch ring, louvers, and whip antenna.
+ * Adds military recessed headlight with illuminated lens and protective steel wire brush guard cage.
+ */
+function addCagedHeadlight(
+  parent: THREE.Object3D,
+  x: number,
+  y: number,
+  z: number,
+  lightMat: THREE.Material,
+  cageMat: THREE.Material,
+) {
+  addBox(parent, 0.07, 0.15, 0.24, cageMat, x - 0.01, y, z);
+  addBox(parent, 0.06, 0.11, 0.19, lightMat, x + 0.01, y, z);
+  // Protective brush-guard horizontal & vertical cage bars
+  addBox(parent, 0.022, 0.018, 0.25, cageMat, x + 0.048, y + 0.032, z);
+  addBox(parent, 0.022, 0.018, 0.25, cageMat, x + 0.048, y - 0.032, z);
+  addBox(parent, 0.022, 0.16, 0.02, cageMat, x + 0.048, y, z - 0.065);
+  addBox(parent, 0.022, 0.16, 0.02, cageMat, x + 0.048, y, z + 0.065);
+}
+
+/**
+ * Adds armored windshield frames, wipers, tubular side mirrors, roof commander hatch,
+ * door grab handrails, radiator HVAC box, strapped fuel tanks, and perforated vertical exhaust stack.
  */
 function addCabDetails(
-  parent: THREE.Group,
+  parent: THREE.Object3D,
   opts: {
     cabFrontX: number;
     cabRoofY: number;
@@ -178,32 +293,79 @@ function addCabDetails(
     hatchMat: THREE.Material;
     darkMetal: THREE.Material;
     steelMat: THREE.Material;
+    perfMetal?: THREE.Material;
+    exhaustPos?: [number, number, number];
+    fuelTankPos?: [number, number, number];
     includeWhip?: boolean;
   },
 ) {
-  const { cabFrontX, cabRoofY, cabCenterX, cabWidth, glassY, hatchMat, darkMetal, steelMat, includeWhip } =
-    opts;
+  const {
+    cabFrontX,
+    cabRoofY,
+    cabCenterX,
+    cabWidth,
+    glassY,
+    hatchMat,
+    darkMetal,
+    steelMat,
+    perfMetal,
+    exhaustPos,
+    fuelTankPos,
+    includeWhip,
+  } = opts;
   const halfW = cabWidth * 0.5;
-  // Twin side-view mirrors on tubular brackets
+
+  // Armored windshield divider mullion & upper visor brow
+  addBox(parent, 0.09, 0.44, 0.08, darkMetal, cabFrontX + 0.02, glassY, 0);
+  addBox(parent, 0.14, 0.05, cabWidth * 0.86, hatchMat, cabFrontX + 0.04, glassY + 0.22, 0);
+
+  // Twin side-view mirrors on tubular brackets + cab door boarding handrails
   for (const sz of [-1, 1]) {
     const mz = sz * (halfW + 0.11);
     addBox(parent, 0.12, 0.03, 0.14, darkMetal, cabFrontX - 0.18, glassY + 0.06, mz - sz * 0.05);
-    addBox(parent, 0.05, 0.22, 0.09, darkMetal, cabFrontX - 0.12, glassY, mz);
+    addBox(parent, 0.05, 0.24, 0.095, darkMetal, cabFrontX - 0.12, glassY, mz);
+    // Vertical boarding grab handrail along door pillar
+    addBox(parent, 0.035, 0.42, 0.035, darkMetal, cabCenterX - 0.26, glassY - 0.24, sz * (halfW + 0.03));
   }
+
   // Twin windshield wipers
   for (const wz of [-cabWidth * 0.22, cabWidth * 0.22]) {
-    const w = addBox(parent, 0.03, 0.24, 0.025, darkMetal, cabFrontX + 0.05, glassY - 0.02, wz);
+    const w = addBox(parent, 0.03, 0.26, 0.025, darkMetal, cabFrontX + 0.05, glassY - 0.02, wz);
     w.rotation.x = 0.35;
   }
-  // Roof commander hatch ring + vent grille
+
+  // Roof commander hatch ring + periscope hood
   const hatch = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.07, 14), darkMetal);
   hatch.position.set(cabCenterX - 0.05, cabRoofY + 0.035, -cabWidth * 0.18);
   parent.add(hatch);
-  const hatchLid = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.04, 14), hatchMat);
+  const hatchLid = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.045, 14), hatchMat);
   hatchLid.position.set(cabCenterX - 0.05, cabRoofY + 0.075, -cabWidth * 0.18);
   parent.add(hatchLid);
+
   // Roof HVAC / louver rack
-  addBox(parent, 0.34, 0.07, 0.44, darkMetal, cabCenterX + 0.08, cabRoofY + 0.035, cabWidth * 0.2);
+  addBox(parent, 0.34, 0.075, 0.46, perfMetal ?? darkMetal, cabCenterX + 0.08, cabRoofY + 0.038, cabWidth * 0.2);
+
+  if (exhaustPos) {
+    const [ex, ey, ez] = exhaustPos;
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.96, 10), steelMat);
+    pipe.position.set(ex, ey, ez);
+    pipe.castShadow = true;
+    parent.add(pipe);
+    // Perforated cylindrical heat shield sleeve
+    const shield = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.082, 0.082, 0.58, 12),
+      perfMetal ?? darkMetal,
+    );
+    shield.position.set(ex, ey - 0.05, ez);
+    parent.add(shield);
+  }
+
+  if (fuelTankPos) {
+    const [fx, fy, fz] = fuelTankPos;
+    addBox(parent, 0.56, 0.28, 0.28, darkMetal, fx, fy, fz);
+    addBox(parent, 0.04, 0.3, 0.3, steelMat, fx - 0.18, fy, fz);
+    addBox(parent, 0.04, 0.3, 0.3, steelMat, fx + 0.18, fy, fz);
+  }
 
   if (includeWhip) {
     const antBase = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.12, 8), darkMetal);
@@ -216,14 +378,113 @@ function addCabDetails(
   }
 }
 
+/**
+ * Adds heavy autocannon barrel with perforated cooling shroud, stepped fluted tube,
+ * and slotted muzzle brake.
+ */
+function addPerforatedAutocannon(
+  parent: THREE.Object3D,
+  x: number,
+  y: number,
+  z: number,
+  len: number,
+  rad: number,
+  barrelMat: THREE.Material,
+  perfMat: THREE.Material,
+  darkMetal: THREE.Material,
+) {
+  // Perforated cooling shroud over breech half
+  const jacketLen = len * 0.46;
+  const jacket = new THREE.Mesh(
+    new THREE.CylinderGeometry(rad * 1.48, rad * 1.56, jacketLen, 14),
+    perfMat,
+  );
+  jacket.rotation.z = -Math.PI / 2;
+  jacket.position.set(x + jacketLen * 0.5, y, z);
+  jacket.castShadow = true;
+  parent.add(jacket);
+
+  // Main fluted steel barrel
+  const bbl = new THREE.Mesh(
+    new THREE.CylinderGeometry(rad * 0.85, rad * 1.15, len, 12),
+    barrelMat,
+  );
+  bbl.rotation.z = -Math.PI / 2;
+  bbl.position.set(x + len * 0.5, y, z);
+  bbl.castShadow = true;
+  parent.add(bbl);
+
+  // Slotted muzzle brake assembly
+  const mbX = x + len;
+  addBox(parent, 0.22, rad * 2.9, rad * 2.9, darkMetal, mbX, y, z);
+  addBox(parent, 0.04, rad * 3.3, rad * 3.2, barrelMat, mbX - 0.06, y, z);
+  addBox(parent, 0.04, rad * 3.3, rad * 3.2, barrelMat, mbX + 0.06, y, z);
+}
+
+/**
+ * Adds a hydraulic elevation ram cylinder + polished chrome piston rod under a launcher cradle.
+ */
+function addHydraulicElevCylinder(
+  parent: THREE.Object3D,
+  x0: number,
+  y0: number,
+  z0: number,
+  x1: number,
+  y1: number,
+  z1: number,
+  bodyMat: THREE.Material,
+  chromeMat: THREE.Material,
+) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const dz = z1 - z0;
+  const len = Math.max(0.05, Math.hypot(dx, dy, dz));
+  const dir = new THREE.Vector3(dx, dy, dz).normalize();
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+
+  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.075, len * 0.62, 10), bodyMat);
+  sleeve.position.set(x0 + dx * 0.31, y0 + dy * 0.31, z0 + dz * 0.31);
+  sleeve.quaternion.copy(q);
+  sleeve.castShadow = true;
+  parent.add(sleeve);
+
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, len * 0.55, 10), chromeMat);
+  rod.position.set(x0 + dx * 0.72, y0 + dy * 0.72, z0 + dz * 0.72);
+  rod.quaternion.copy(q);
+  parent.add(rod);
+}
+
+/**
+ * Adds a curved heavy umbilical power/data cable via TubeGeometry.
+ */
+function addUmbilicalCable(
+  parent: THREE.Object3D,
+  p0: THREE.Vector3,
+  p1: THREE.Vector3,
+  p2: THREE.Vector3,
+  cableMat: THREE.Material,
+  radius = 0.03,
+) {
+  const curve = new THREE.QuadraticBezierCurve3(p0, p1, p2);
+  const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, radius, 8, false), cableMat);
+  tube.castShadow = true;
+  parent.add(tube);
+}
+
 interface SharedPvoMaterials {
   natoMat: THREE.MeshStandardMaterial;
+  natoTurretMat: THREE.MeshStandardMaterial;
   pixelMat: THREE.MeshStandardMaterial;
+  pixelTurretMat: THREE.MeshStandardMaterial;
   hullOlive: THREE.MeshStandardMaterial;
   darkMetal: THREE.MeshStandardMaterial;
   gunSteel: THREE.MeshStandardMaterial;
+  hydraulicChrome: THREE.MeshStandardMaterial;
+  perfMetalMat: THREE.MeshStandardMaterial;
+  umbilicalMat: THREE.MeshStandardMaterial;
   tireMat: THREE.MeshStandardMaterial;
-  glassMat: THREE.MeshStandardMaterial;
+  glassMat: THREE.MeshPhysicalMaterial;
+  lensGlassMat: THREE.MeshPhysicalMaterial;
   lightGlow: THREE.MeshStandardMaterial;
   shadowMat: THREE.MeshBasicMaterial;
   radarLightMetal: THREE.MeshStandardMaterial;
@@ -258,57 +519,123 @@ function getSharedPvoMaterials(): SharedPvoMaterials {
     natoMat: mark(
       new THREE.MeshStandardMaterial({
         map: tex.natoOliveMap,
-        roughness: 0.64,
-        metalness: 0.2,
+        bumpMap: tex.vehicleArmorBump,
+        bumpScale: 0.018,
+        color: 0xffffff,
+        roughness: 0.8,
+        metalness: 0.16,
+      }),
+    ),
+    natoTurretMat: mark(
+      new THREE.MeshStandardMaterial({
+        map: tex.camoWoodlandAltMap,
+        bumpMap: tex.vehicleArmorBump,
+        bumpScale: 0.018,
+        color: 0xf4f5ef,
+        roughness: 0.78,
+        metalness: 0.18,
       }),
     ),
     pixelMat: mark(
       new THREE.MeshStandardMaterial({
         map: tex.uaPixelCamoMap,
-        roughness: 0.68,
+        bumpMap: tex.vehicleArmorBump,
+        bumpScale: 0.018,
+        color: 0xffffff,
+        roughness: 0.82,
+        metalness: 0.15,
+      }),
+    ),
+    pixelTurretMat: mark(
+      new THREE.MeshStandardMaterial({
+        map: tex.uaPixelCamoAltMap,
+        bumpMap: tex.vehicleArmorBump,
+        bumpScale: 0.018,
+        color: 0xf2f4ec,
+        roughness: 0.8,
         metalness: 0.16,
       }),
     ),
     hullOlive: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x20301b,
-        roughness: 0.6,
-        metalness: 0.24,
+        map: tex.camoWoodlandAltMap,
+        bumpMap: tex.vehicleArmorBump,
+        bumpScale: 0.016,
+        color: 0xc8ccb8,
+        roughness: 0.78,
+        metalness: 0.2,
       }),
     ),
     darkMetal: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x1a1f26,
-        roughness: 0.44,
-        metalness: 0.78,
+        color: 0x1b1f25,
+        roughness: 0.5,
+        metalness: 0.74,
       }),
     ),
     gunSteel: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x5c6670,
-        roughness: 0.3,
+        color: 0x2a313a,
+        roughness: 0.32,
         metalness: 0.86,
+      }),
+    ),
+    hydraulicChrome: mark(
+      new THREE.MeshStandardMaterial({
+        color: 0xc2ccd6,
+        roughness: 0.2,
+        metalness: 0.92,
+      }),
+    ),
+    perfMetalMat: mark(
+      new THREE.MeshStandardMaterial({
+        map: tex.perfMetalMap,
+        bumpMap: tex.perfMetalBump,
+        bumpScale: 0.024,
+        roughness: 0.38,
+        metalness: 0.78,
+      }),
+    ),
+    umbilicalMat: mark(
+      new THREE.MeshStandardMaterial({
+        color: 0x14161a,
+        roughness: 0.88,
+        metalness: 0.06,
       }),
     ),
     tireMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x13161a,
-        roughness: 0.92,
+        map: tex.tireTreadMap,
+        bumpMap: tex.tireTreadBump,
+        bumpScale: 0.028,
+        roughness: 0.9,
         metalness: 0.04,
       }),
     ),
     glassMat: mark(
-      new THREE.MeshStandardMaterial({
-        color: 0x152536,
-        roughness: 0.12,
+      new THREE.MeshPhysicalMaterial({
+        color: 0x0f272e,
+        roughness: 0.08,
         metalness: 0.82,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.08,
+      }),
+    ),
+    lensGlassMat: mark(
+      new THREE.MeshPhysicalMaterial({
+        color: 0x0a2538,
+        emissive: 0x062436,
+        emissiveIntensity: 0.34,
+        roughness: 0.05,
+        metalness: 0.85,
+        clearcoat: 1.0,
       }),
     ),
     lightGlow: mark(
       new THREE.MeshStandardMaterial({
-        color: 0xfef08a,
+        color: 0xfef3c7,
         emissive: 0xfde047,
-        emissiveIntensity: 0.85,
+        emissiveIntensity: 0.9,
         roughness: 0.2,
       }),
     ),
@@ -316,126 +643,142 @@ function getSharedPvoMaterials(): SharedPvoMaterials {
       new THREE.MeshBasicMaterial({
         map: tex.contactShadowMap,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.78,
         depthWrite: false,
       }),
     ),
     radarLightMetal: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x4b5946,
-        roughness: 0.42,
+        color: 0x55634d,
+        roughness: 0.46,
         metalness: 0.42,
       }),
     ),
     searchBarMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x62735c,
-        roughness: 0.36,
-        metalness: 0.46,
+        color: 0x67755d,
+        roughness: 0.4,
+        metalness: 0.48,
       }),
     ),
     tubeOliveMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x24361f,
-        roughness: 0.5,
-        metalness: 0.3,
+        map: tex.camoWoodlandCanisterMap,
+        bumpMap: tex.vehicleArmorBump,
+        bumpScale: 0.015,
+        color: 0xe6eadc,
+        roughness: 0.72,
+        metalness: 0.22,
       }),
     ),
     capLightMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x56654f,
-        roughness: 0.42,
-        metalness: 0.32,
+        color: 0x5d694f,
+        roughness: 0.62,
+        metalness: 0.26,
       }),
     ),
     ringSteelMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x30422b,
-        roughness: 0.42,
-        metalness: 0.48,
+        color: 0x2c3329,
+        roughness: 0.46,
+        metalness: 0.56,
       }),
     ),
     radarArrayMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x2f4b4e,
-        emissive: 0x0c3442,
+        color: 0x304e52,
+        emissive: 0x0b2d38,
         emissiveIntensity: 0.3,
-        roughness: 0.32,
+        roughness: 0.34,
         metalness: 0.62,
       }),
     ),
     iffYellowMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0xd9a816,
-        roughness: 0.45,
+        color: 0xc29828,
+        roughness: 0.52,
+        metalness: 0.2,
       }),
     ),
     patriotCanMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x23361e,
-        roughness: 0.52,
-        metalness: 0.28,
+        map: tex.camoWoodlandCanisterMap,
+        bumpMap: tex.vehicleArmorBump,
+        bumpScale: 0.016,
+        color: 0xf4f5ee,
+        roughness: 0.72,
+        metalness: 0.22,
       }),
     ),
     patriotBandMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x33472d,
+        color: 0x222a20,
         roughness: 0.44,
-        metalness: 0.46,
+        metalness: 0.58,
       }),
     ),
     patriotNoseMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x5c6855,
-        roughness: 0.58,
+        color: 0x69745d,
+        roughness: 0.6,
+        metalness: 0.22,
       }),
     ),
     openHoleMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x0b0f14,
-        roughness: 0.9,
+        color: 0x07090c,
+        roughness: 0.94,
+        metalness: 0.04,
       }),
     ),
     camoNetMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x202e1a,
-        roughness: 0.95,
+        map: tex.natoOliveMap,
+        color: 0xc2c7ad,
+        roughness: 0.94,
         metalness: 0.04,
       }),
     ),
     s400TubeMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x253820,
-        roughness: 0.56,
-        metalness: 0.24,
+        map: tex.camoWoodlandCanisterMap,
+        bumpMap: tex.vehicleArmorBump,
+        bumpScale: 0.015,
+        color: 0xd8dfd0,
+        roughness: 0.72,
+        metalness: 0.22,
       }),
     ),
     s400CapMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x45523d,
-        roughness: 0.5,
-        metalness: 0.18,
+        color: 0x5c6853,
+        roughness: 0.58,
+        metalness: 0.2,
       }),
     ),
     warningStripeMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0xdc2626,
-        roughness: 0.45,
-        metalness: 0.15,
+        map: tex.hazardMap,
+        roughness: 0.52,
+        metalness: 0.18,
       }),
     ),
     exhaustSteelMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x474e57,
-        roughness: 0.55,
-        metalness: 0.72,
+        color: 0x454b54,
+        roughness: 0.52,
+        metalness: 0.76,
       }),
     ),
     meshGrilleMat: mark(
       new THREE.MeshStandardMaterial({
-        color: 0x161b22,
-        roughness: 0.72,
-        metalness: 0.52,
+        map: tex.perfMetalMap,
+        bumpMap: tex.perfMetalBump,
+        bumpScale: 0.02,
+        color: 0x484f57,
+        roughness: 0.62,
+        metalness: 0.58,
       }),
     ),
   };
@@ -450,12 +793,18 @@ export function buildPvo3DAssembly(
   const mats = getSharedPvoMaterials();
   const {
     natoMat,
+    natoTurretMat,
     pixelMat,
+    pixelTurretMat,
     hullOlive,
     darkMetal,
     gunSteel,
+    hydraulicChrome,
+    perfMetalMat,
+    umbilicalMat,
     tireMat,
     glassMat,
+    lensGlassMat,
     lightGlow,
     shadowMat,
     exhaustSteelMat,
@@ -465,7 +814,6 @@ export function buildPvo3DAssembly(
   const chassis = new THREE.Group();
   const turret = new THREE.Group();
 
-  // Soft contact shadow disc under vehicle
   const isArticulatedLong = id === 'patriot';
   const shadowPlane = new THREE.Mesh(
     new THREE.PlaneGeometry(isArticulatedLong ? 7.2 : 5.8, isArticulatedLong ? 4.4 : 3.9),
@@ -475,25 +823,31 @@ export function buildPvo3DAssembly(
   shadowPlane.position.y = 0.01;
   chassis.add(shadowPlane);
 
-  if (id === 'mg-pickup') {
-    // 4x4 Tactical Technical Pickup w/ bullbar, side mirrors, roof rack, cargo bed & DShK
+  if (id === 'mg-pickup' || id === 'ru-mg-pickup') {
+    const isRuPickup = id === 'ru-mg-pickup';
+    const bodyMat = isRuPickup ? hullOlive : pixelMat;
+    const shieldMat = isRuPickup ? natoTurretMat : pixelTurretMat;
+    // 4x4 Tactical Technical Pickup: pixel camo (UA) or olive camo (RU), bullbar, caged headlights, grab rails, cargo bed & DShK-M 12.7mm
     for (const wx of [-1.25, 1.15]) {
       for (const wz of [-0.88, 0.88]) {
-        addWheel(chassis, wx, 0.36, wz, 0.36, 0.27, tireMat, hullOlive, darkMetal, shadowMat);
+        addWheel(chassis, wx, 0.36, wz, 0.36, 0.27, tireMat, hullOlive, darkMetal, shadowMat, hydraulicChrome);
       }
     }
-    addBox(chassis, 3.68, 0.42, 1.66, pixelMat, 0.05, 0.56, 0);
+    addBox(chassis, 3.68, 0.42, 1.66, bodyMat, 0.05, 0.56, 0);
+    // Side step rails & fuel tank
+    addBox(chassis, 1.1, 0.06, 0.14, darkMetal, 0.42, 0.36, -0.88);
+    addBox(chassis, 1.1, 0.06, 0.14, darkMetal, 0.42, 0.36, 0.88);
     // Open recessed rear cargo bed + tailgate ribs
     addBox(chassis, 1.56, 0.1, 1.48, darkMetal, -0.92, 0.74, 0);
-    addBox(chassis, 1.56, 0.27, 0.09, pixelMat, -0.92, 0.86, -0.74);
-    addBox(chassis, 1.56, 0.27, 0.09, pixelMat, -0.92, 0.86, 0.74);
-    addBox(chassis, 0.09, 0.27, 1.48, pixelMat, -1.68, 0.86, 0);
+    addBox(chassis, 1.56, 0.27, 0.09, bodyMat, -0.92, 0.86, -0.74);
+    addBox(chassis, 1.56, 0.27, 0.09, bodyMat, -0.92, 0.86, 0.74);
+    addBox(chassis, 0.09, 0.27, 1.48, bodyMat, -1.68, 0.86, 0);
     // Ammo crates in rear bed
     addBox(chassis, 0.38, 0.22, 0.28, hullOlive, -1.36, 0.85, -0.45);
     addBox(chassis, 0.38, 0.22, 0.28, hullOlive, -1.36, 0.85, 0.45);
-    // Tubular rollbar + roof rack
+    // Tubular rollbar + armored roof rack
     addBox(chassis, 0.1, 0.68, 1.44, darkMetal, -0.1, 1.08, 0);
-    addBox(chassis, 1.08, 0.56, 1.48, pixelMat, 0.45, 1.04, 0);
+    addBox(chassis, 1.08, 0.56, 1.48, bodyMat, 0.45, 1.04, 0);
     addBox(chassis, 0.14, 0.42, 1.34, glassMat, 0.96, 1.02, 0);
     addBox(chassis, 0.75, 0.05, 1.25, darkMetal, 0.38, 1.34, 0);
     addCabDetails(chassis, {
@@ -502,18 +856,19 @@ export function buildPvo3DAssembly(
       cabCenterX: 0.45,
       cabWidth: 1.48,
       glassY: 1.05,
-      hatchMat: pixelMat,
+      hatchMat: shieldMat,
       darkMetal,
       steelMat: gunSteel,
+      perfMetal: perfMetalMat,
       includeWhip: true,
     });
-    // Sculpted hood + radiator louver + bullbar bumper + headlights
-    addBox(chassis, 0.94, 0.36, 1.54, hullOlive, 1.36, 0.74, 0);
-    addBox(chassis, 0.35, 0.05, 0.9, meshGrilleMat, 1.32, 0.93, 0);
+    // Sculpted hood + radiator louver + heavy bullbar + caged headlights
+    addBox(chassis, 0.94, 0.36, 1.54, shieldMat, 1.36, 0.74, 0);
+    addBox(chassis, 0.35, 0.05, 0.9, perfMetalMat, 1.32, 0.93, 0);
     addBox(chassis, 0.16, 0.24, 1.72, darkMetal, 1.9, 0.5, 0);
     addBox(chassis, 0.08, 0.26, 0.92, darkMetal, 1.98, 0.72, 0);
-    addBox(chassis, 0.06, 0.12, 0.24, lightGlow, 1.85, 0.7, -0.55);
-    addBox(chassis, 0.06, 0.12, 0.24, lightGlow, 1.85, 0.7, 0.55);
+    addCagedHeadlight(chassis, 1.85, 0.7, -0.55, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 1.85, 0.7, 0.55, lightGlow, darkMetal);
 
     const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.23, 0.52, 12), darkMetal);
     ped.position.set(0, 0.26, 0);
@@ -525,15 +880,8 @@ export function buildPvo3DAssembly(
     cradle.rotation.z = isMenuShowcase ? 0.16 : 0.22;
     addBox(cradle, 0.68, 0.14, 0.16, darkMetal, 0.12, 0, 0);
     addBox(cradle, 0.28, 0.2, 0.24, hullOlive, 0.02, 0.02, 0.21);
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.044, 1.2, 10), gunSteel);
-    barrel.rotation.z = -Math.PI / 2;
-    barrel.position.set(0.95, 0.02, 0);
-    barrel.castShadow = true;
-    cradle.add(barrel);
-    const fh = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.14, 8), darkMetal);
-    fh.rotation.z = Math.PI / 2;
-    fh.position.set(1.54, 0.02, 0);
-    cradle.add(fh);
+    addBox(cradle, 0.28, 0.36, 0.5, shieldMat, 0.36, 0.06, 0); // gun shield
+    addPerforatedAutocannon(cradle, 0.35, 0.02, 0, 1.18, 0.036, gunSteel, perfMetalMat, darkMetal);
     turret.add(cradle);
 
     return {
@@ -545,46 +893,44 @@ export function buildPvo3DAssembly(
   }
 
   if (id === 'gepard') {
-    // Flakpanzer Gepard Leopard-1 tracked hull w/ detailed track runs, hatches, engine deck louvers & twin 35mm pods
+    // Flakpanzer Gepard Leopard-1 tracked hull w/ grouser tracks, bolted skirts, caged headlights & dual-tone woodland camo
     for (const tz of [-1.05, 1.05]) {
-      addTrackedRun(chassis, 3.74, tz, 0.25, 7, natoMat, tireMat, darkMetal, hullOlive);
+      addTrackedRun(chassis, 3.74, tz, 0.25, 7, natoMat, tireMat, darkMetal, hullOlive, hydraulicChrome);
     }
     addBox(chassis, 3.48, 0.56, 1.66, natoMat, -0.08, 0.68, 0);
     const glacis = addBox(chassis, 0.92, 0.36, 1.62, natoMat, 1.56, 0.56, 0);
     glacis.rotation.z = -0.35;
-    // Driver periscope hatch + engine deck louver grilles + exhaust grilles
     addBox(chassis, 0.42, 0.08, 0.44, darkMetal, 1.1, 0.98, 0.36);
-    addBox(chassis, 0.98, 0.08, 1.34, meshGrilleMat, -1.14, 0.98, 0);
+    addBox(chassis, 0.98, 0.08, 1.34, perfMetalMat, -1.14, 0.98, 0);
     addBox(chassis, 0.48, 0.05, 0.46, gunSteel, -1.14, 1.01, -0.4);
     addBox(chassis, 0.48, 0.05, 0.46, gunSteel, -1.14, 1.01, 0.4);
-    addBox(chassis, 0.06, 0.12, 0.22, lightGlow, 1.88, 0.66, -0.58);
-    addBox(chassis, 0.06, 0.12, 0.22, lightGlow, 1.88, 0.66, 0.58);
+    addCagedHeadlight(chassis, 1.88, 0.66, -0.58, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 1.88, 0.66, 0.58, lightGlow, darkMetal);
 
-    // Turret: Armored Gepard turret + hatches + smoke dischargers + twin 35mm Oerlikon KDA gun pods + dual radars
-    addBox(turret, 1.56, 0.58, 1.34, natoMat, -0.1, 0.3, 0);
+    // Turret: Multi-tone armored Gepard turret + hatches + smoke dischargers + twin 35mm Oerlikon KDA gun pods + dual radars
+    addBox(turret, 1.56, 0.58, 1.34, natoTurretMat, -0.1, 0.3, 0);
     addBox(turret, 0.88, 0.48, 1.06, hullOlive, 0.66, 0.26, 0);
     for (const hz of [-0.32, 0.32]) {
       const h = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.09, 14), darkMetal);
       h.position.set(-0.22, 0.62, hz);
       turret.add(h);
-      const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.04, 12), hullOlive);
+      const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.04, 12), natoTurretMat);
       lid.position.set(-0.22, 0.66, hz);
       turret.add(lid);
       // 4-tube smoke grenade launcher clusters
       addBox(turret, 0.24, 0.16, 0.16, darkMetal, 0.38, 0.36, hz * 2.15);
     }
+    // EO/Laser optic aperture next to track dish
+    addBox(turret, 0.26, 0.22, 0.22, darkMetal, 0.92, 0.48, -0.34);
+    addBox(turret, 0.04, 0.14, 0.14, lensGlassMat, 1.05, 0.48, -0.34);
+
     for (const gz of [-0.82, 0.82]) {
       const pod = new THREE.Group();
       pod.position.set(0.1, 0.36, gz);
       pod.rotation.z = isMenuShowcase ? 0.32 : 0.38;
-      addBox(pod, 0.94, 0.38, 0.33, hullOlive, 0, 0, 0);
+      addBox(pod, 0.94, 0.38, 0.33, natoTurretMat, 0, 0, 0);
       addBox(pod, 0.52, 0.08, 0.24, darkMetal, 0.05, 0.21, 0);
-      const bbl = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.066, 1.9, 12), gunSteel);
-      bbl.rotation.z = -Math.PI / 2;
-      bbl.position.set(1.28, 0.04, 0);
-      bbl.castShadow = true;
-      pod.add(bbl);
-      addBox(pod, 0.25, 0.15, 0.15, darkMetal, 2.08, 0.04, 0);
+      addPerforatedAutocannon(pod, 0.34, 0.04, 0, 1.84, 0.052, gunSteel, perfMetalMat, darkMetal);
       turret.add(pod);
     }
     const trackDish = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 12), mats.radarLightMetal);
@@ -592,8 +938,10 @@ export function buildPvo3DAssembly(
     trackDish.position.set(1.08, 0.42, 0);
     turret.add(trackDish);
 
+    // Rear open-lattice surveillance radar bar
     addBox(turret, 0.14, 0.45, 0.16, darkMetal, -0.78, 0.72, 0);
     addBox(turret, 0.18, 0.22, 1.18, mats.searchBarMat, -0.78, 0.96, 0);
+    addBox(turret, 0.04, 0.24, 1.2, perfMetalMat, -0.69, 0.96, 0);
 
     return {
       chassis,
@@ -604,26 +952,25 @@ export function buildPvo3DAssembly(
   }
 
   if (id === 'iris-t') {
-    // MAN HX 8x8 Tactical Truck + Splayed Outriggers + Generator + 8-cell Vertical Launch Rack
+    // MAN HX 8x8 Tactical Truck: 4-tone woodland cab, handrails, caged headlights, fuel tanks, exhaust stack,
+    // splayed outriggers, hydraulic lift rams, umbilical cables & 8-cell VLS rack w/ open hollow throats when fired
     for (const wx of [-1.52, -0.62, 0.45, 1.38]) {
       for (const wz of [-0.95, 0.95]) {
-        addWheel(chassis, wx, 0.4, wz, 0.4, 0.3, tireMat, hullOlive, darkMetal, shadowMat);
+        addWheel(chassis, wx, 0.4, wz, 0.4, 0.3, tireMat, hullOlive, darkMetal, shadowMat, hydraulicChrome);
       }
     }
     addBox(chassis, 3.88, 0.28, 1.66, darkMetal, -0.05, 0.56, 0);
-    // 4 diagonally splayed hydraulic outrigger legs w/ pads + shadows
-    addOutriggerLeg(chassis, -1.12, -0.82, -1.55, -1.48, 0.48, darkMetal, gunSteel, shadowMat, 0.23);
-    addOutriggerLeg(chassis, -1.12, 0.82, -1.55, 1.48, 0.48, darkMetal, gunSteel, shadowMat, 0.23);
-    addOutriggerLeg(chassis, 0.62, -0.82, 0.78, -1.46, 0.48, darkMetal, gunSteel, shadowMat, 0.23);
-    addOutriggerLeg(chassis, 0.62, 0.82, 0.78, 1.46, 0.48, darkMetal, gunSteel, shadowMat, 0.23);
+    addOutriggerLeg(chassis, -1.12, -0.82, -1.55, -1.48, 0.48, darkMetal, hydraulicChrome, shadowMat, 0.23);
+    addOutriggerLeg(chassis, -1.12, 0.82, -1.55, 1.48, 0.48, darkMetal, hydraulicChrome, shadowMat, 0.23);
+    addOutriggerLeg(chassis, 0.62, -0.82, 0.78, -1.46, 0.48, darkMetal, hydraulicChrome, shadowMat, 0.23);
+    addOutriggerLeg(chassis, 0.62, 0.82, 0.78, 1.46, 0.48, darkMetal, hydraulicChrome, shadowMat, 0.23);
 
-    // Armored MAN HX cab w/ wipers, mirrors, hatch & exhaust stack
     addBox(chassis, 1.06, 1.08, 1.72, natoMat, 1.32, 1.18, 0);
     addBox(chassis, 0.1, 0.44, 0.68, glassMat, 1.84, 1.32, -0.4);
     addBox(chassis, 0.1, 0.44, 0.68, glassMat, 1.84, 1.32, 0.4);
-    addBox(chassis, 0.06, 0.22, 1.3, meshGrilleMat, 1.85, 0.9, 0);
-    addBox(chassis, 0.06, 0.14, 0.24, lightGlow, 1.86, 0.85, -0.62);
-    addBox(chassis, 0.06, 0.14, 0.24, lightGlow, 1.86, 0.85, 0.62);
+    addBox(chassis, 0.06, 0.22, 1.3, perfMetalMat, 1.85, 0.9, 0);
+    addCagedHeadlight(chassis, 1.86, 0.85, -0.62, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 1.86, 0.85, 0.62, lightGlow, darkMetal);
     addCabDetails(chassis, {
       cabFrontX: 1.84,
       cabRoofY: 1.72,
@@ -632,17 +979,16 @@ export function buildPvo3DAssembly(
       glassY: 1.32,
       hatchMat: hullOlive,
       darkMetal,
-      steelMat: gunSteel,
+      steelMat: exhaustSteelMat,
+      perfMetal: perfMetalMat,
+      exhaustPos: [0.76, 1.35, -0.78],
+      fuelTankPos: [0.05, 0.64, 0.84],
       includeWhip: true,
     });
-    // Mid power/hydraulic module + exhaust stack
     addBox(chassis, 0.62, 0.86, 1.56, hullOlive, 0.42, 1.06, 0);
-    addBox(chassis, 0.5, 0.06, 1.2, meshGrilleMat, 0.42, 1.5, 0);
-    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.95, 10), exhaustSteelMat);
-    stack.position.set(0.76, 1.35, -0.78);
-    chassis.add(stack);
+    addBox(chassis, 0.5, 0.06, 1.2, perfMetalMat, 0.42, 1.5, 0);
 
-    // 8-cell IRIS-T SLM VLS Launcher Rack
+    // 8-cell IRIS-T SLM VLS Launcher Rack w/ hydraulic elevation pistons + umbilical conduits
     const rackTilt = isMenuShowcase ? 1.16 : 0.96;
     const rack = new THREE.Group();
     rack.rotation.z = Math.PI / 2 - rackTilt;
@@ -674,10 +1020,26 @@ export function buildPvo3DAssembly(
           const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.08, 14), capMat);
           cap.position.set(cx, 1.89, cz);
           rack.add(cap);
+        } else {
+          const throat = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.15, 0.15, 0.08, 14),
+            mats.openHoleMat,
+          );
+          throat.position.set(cx, 1.86, cz);
+          rack.add(throat);
         }
       }
     }
     turret.add(rack);
+    addHydraulicElevCylinder(turret, -0.25, -0.05, -0.48, 0.15, 0.58, -0.48, darkMetal, hydraulicChrome);
+    addHydraulicElevCylinder(turret, -0.25, -0.05, 0.48, 0.15, 0.58, 0.48, darkMetal, hydraulicChrome);
+    addUmbilicalCable(
+      turret,
+      new THREE.Vector3(0.45, -0.02, 0.62),
+      new THREE.Vector3(0.65, 0.28, 0.72),
+      new THREE.Vector3(0.28, 0.52, 0.66),
+      umbilicalMat,
+    );
 
     return {
       chassis,
@@ -691,32 +1053,28 @@ export function buildPvo3DAssembly(
     // MAZ-543P 8x8 Heavy TEL with Split Twin Cabs, Central Engine Bay, Outriggers & 4 Ribbed 5P85S Cylinders
     for (const wx of [-1.58, -0.64, 0.56, 1.5]) {
       for (const wz of [-1.02, 1.02]) {
-        addWheel(chassis, wx, 0.44, wz, 0.44, 0.32, tireMat, hullOlive, darkMetal, shadowMat);
+        addWheel(chassis, wx, 0.44, wz, 0.44, 0.32, tireMat, hullOlive, darkMetal, shadowMat, hydraulicChrome);
       }
     }
     addBox(chassis, 4.1, 0.32, 1.78, darkMetal, -0.05, 0.62, 0);
-    // Iconic MAZ-543 split twin cabs flanking central recessed engine deck
     for (const cz of [-0.66, 0.66]) {
       addBox(chassis, 1.18, 0.94, 0.64, natoMat, 1.4, 1.14, cz);
       addBox(chassis, 0.08, 0.4, 0.52, glassMat, 1.97, 1.26, cz);
-      addBox(chassis, 0.06, 0.12, 0.2, lightGlow, 1.99, 0.84, cz);
-      // Roof hatch per cab
+      addCagedHeadlight(chassis, 1.99, 0.84, cz, lightGlow, darkMetal);
       const h = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.07, 12), darkMetal);
       h.position.set(1.36, 1.63, cz);
       chassis.add(h);
     }
-    // Central engine bay + cooling louver grille + tow bumper
     addBox(chassis, 1.16, 0.74, 0.68, hullOlive, 1.36, 1.02, 0);
-    addBox(chassis, 0.82, 0.06, 0.54, meshGrilleMat, 1.36, 1.41, 0);
+    addBox(chassis, 0.82, 0.06, 0.54, perfMetalMat, 1.36, 1.41, 0);
     addBox(chassis, 0.18, 0.2, 1.88, darkMetal, 2.04, 0.64, 0);
-    // Behind-cab radiator/equipment bay + twin exhaust stacks + spare wheel
     addBox(chassis, 0.92, 0.88, 1.64, hullOlive, 0.26, 1.08, 0);
-    addBox(chassis, 0.62, 0.06, 1.26, meshGrilleMat, 0.26, 1.54, 0);
-    // Rear splayed hydraulic jacks w/ footpads & shadows
-    addOutriggerLeg(chassis, -1.65, -0.84, -1.96, -1.38, 0.56, darkMetal, gunSteel, shadowMat, 0.24);
-    addOutriggerLeg(chassis, -1.65, 0.84, -1.96, 1.38, 0.56, darkMetal, gunSteel, shadowMat, 0.24);
+    addBox(chassis, 0.62, 0.06, 1.26, perfMetalMat, 0.26, 1.54, 0);
+    addBox(chassis, 0.56, 0.3, 0.3, darkMetal, -0.42, 0.66, 0.88);
+    addBox(chassis, 0.56, 0.3, 0.3, darkMetal, -0.42, 0.66, -0.88);
+    addOutriggerLeg(chassis, -1.65, -0.84, -1.96, -1.38, 0.56, darkMetal, hydraulicChrome, shadowMat, 0.24);
+    addOutriggerLeg(chassis, -1.65, 0.84, -1.96, 1.38, 0.56, darkMetal, hydraulicChrome, shadowMat, 0.24);
 
-    // Elevated 4 towering ribbed S-300 5P85S launch canisters
     const elevGroup = new THREE.Group();
     elevGroup.rotation.z = isMenuShowcase ? 0.5 : 0.42;
     addBox(elevGroup, 0.34, 2.2, 1.24, hullOlive, -0.14, 1.1, 0);
@@ -746,9 +1104,25 @@ export function buildPvo3DAssembly(
         );
         cap.position.set(0.06, 2.36, cz);
         elevGroup.add(cap);
+      } else {
+        const openBore = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.145, 0.145, 0.08, 14),
+          mats.openHoleMat,
+        );
+        openBore.position.set(0.06, 2.35, cz);
+        elevGroup.add(openBore);
       }
     }
     turret.add(elevGroup);
+    addHydraulicElevCylinder(turret, 0.42, -0.12, -0.44, -0.22, 0.72, -0.44, darkMetal, hydraulicChrome);
+    addHydraulicElevCylinder(turret, 0.42, -0.12, 0.44, -0.22, 0.72, 0.44, darkMetal, hydraulicChrome);
+    addUmbilicalCable(
+      turret,
+      new THREE.Vector3(0.32, -0.05, 0.58),
+      new THREE.Vector3(0.45, 0.45, 0.75),
+      new THREE.Vector3(-0.08, 0.82, 0.62),
+      umbilicalMat,
+    );
 
     return {
       chassis,
@@ -762,17 +1136,19 @@ export function buildPvo3DAssembly(
     // 6x6 36D6 Mobile Surveillance Radar Complex w/ 4 Splayed Outriggers, Electronics Shelter & Rotating Phased-Array
     for (const wx of [-1.32, 0.0, 1.26]) {
       for (const wz of [-0.94, 0.94]) {
-        addWheel(chassis, wx, 0.38, wz, 0.38, 0.28, tireMat, hullOlive, darkMetal, shadowMat);
+        addWheel(chassis, wx, 0.38, wz, 0.38, 0.28, tireMat, hullOlive, darkMetal, shadowMat, hydraulicChrome);
       }
     }
-    addOutriggerLeg(chassis, -1.42, -0.78, -1.78, -1.42, 0.42, darkMetal, gunSteel, shadowMat, 0.23);
-    addOutriggerLeg(chassis, -1.42, 0.78, -1.78, 1.42, 0.42, darkMetal, gunSteel, shadowMat, 0.23);
-    addOutriggerLeg(chassis, 0.55, -0.78, 0.65, -1.42, 0.42, darkMetal, gunSteel, shadowMat, 0.23);
-    addOutriggerLeg(chassis, 0.55, 0.78, 0.65, 1.42, 0.42, darkMetal, gunSteel, shadowMat, 0.23);
+    addOutriggerLeg(chassis, -1.42, -0.78, -1.78, -1.42, 0.42, darkMetal, hydraulicChrome, shadowMat, 0.23);
+    addOutriggerLeg(chassis, -1.42, 0.78, -1.78, 1.42, 0.42, darkMetal, hydraulicChrome, shadowMat, 0.23);
+    addOutriggerLeg(chassis, 0.55, -0.78, 0.65, -1.42, 0.42, darkMetal, hydraulicChrome, shadowMat, 0.23);
+    addOutriggerLeg(chassis, 0.55, 0.78, 0.65, 1.42, 0.42, darkMetal, hydraulicChrome, shadowMat, 0.23);
 
     addBox(chassis, 3.68, 0.28, 1.64, darkMetal, -0.05, 0.54, 0);
     addBox(chassis, 0.94, 0.96, 1.58, natoMat, 1.28, 1.1, 0);
     addBox(chassis, 0.08, 0.42, 1.4, glassMat, 1.75, 1.24, 0);
+    addCagedHeadlight(chassis, 1.76, 0.82, -0.56, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 1.76, 0.82, 0.56, lightGlow, darkMetal);
     addCabDetails(chassis, {
       cabFrontX: 1.74,
       cabRoofY: 1.58,
@@ -781,13 +1157,16 @@ export function buildPvo3DAssembly(
       glassY: 1.24,
       hatchMat: hullOlive,
       darkMetal,
-      steelMat: gunSteel,
+      steelMat: exhaustSteelMat,
+      perfMetal: perfMetalMat,
+      exhaustPos: [0.74, 1.32, -0.76],
+      fuelTankPos: [0.55, 0.62, 0.82],
     });
-    // Armored electronics shelter cabin + roof HVAC & side access louvers
+    // Armored electronics shelter cabin + roof HVAC + side access louvers + tool lockers
     addBox(chassis, 2.28, 1.06, 1.6, hullOlive, -0.52, 1.15, 0);
-    addBox(chassis, 1.1, 0.08, 1.15, meshGrilleMat, -0.78, 1.7, 0);
-    addBox(chassis, 0.56, 0.28, 0.06, meshGrilleMat, -1.15, 1.12, -0.81);
-    addBox(chassis, 0.56, 0.28, 0.06, meshGrilleMat, -1.15, 1.12, 0.81);
+    addBox(chassis, 1.1, 0.08, 1.15, perfMetalMat, -0.78, 1.7, 0);
+    addBox(chassis, 0.56, 0.28, 0.06, perfMetalMat, -1.15, 1.12, -0.81);
+    addBox(chassis, 0.56, 0.28, 0.06, perfMetalMat, -1.15, 1.12, 0.81);
 
     const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.62, 16), darkMetal);
     ped.position.set(0, 0.31, 0);
@@ -801,6 +1180,10 @@ export function buildPvo3DAssembly(
     arrayGroup.rotation.z = -0.22;
     addBox(arrayGroup, 0.16, 0.78, 2.02, dishMat, 0, 0, 0);
     addBox(arrayGroup, 0.06, 0.66, 1.86, arrayFaceMat, 0.1, 0, 0);
+    // Horizontal planar dipole emitter bars across radar face
+    for (const ry of [-0.24, -0.08, 0.08, 0.24]) {
+      addBox(arrayGroup, 0.03, 0.03, 1.82, mats.searchBarMat, 0.135, ry, 0);
+    }
     addBox(arrayGroup, 0.12, 0.74, 0.14, darkMetal, -0.1, 0, -0.6);
     addBox(arrayGroup, 0.12, 0.74, 0.14, darkMetal, -0.1, 0, 0.6);
     addBox(arrayGroup, 0.65, 0.06, 0.08, darkMetal, 0.36, -0.08, 0);
@@ -816,20 +1199,20 @@ export function buildPvo3DAssembly(
   }
 
   if (id === 'pantsir-s1') {
-    // KamAZ-6560 8x8 Armored Truck + Side Mesh Stowage Cages + Outriggers + 2x6 57E6 + Twin 30mm Guns
+    // KamAZ-6560 8x8 Armored Truck + Wire-Mesh Stowage Cages + Outriggers + 2x6 57E6 + Twin 30mm 2A38M Guns
     for (const wx of [-1.54, -0.64, 0.54, 1.46]) {
       for (const wz of [-0.96, 0.96]) {
-        addWheel(chassis, wx, 0.38, wz, 0.38, 0.28, tireMat, hullOlive, darkMetal, shadowMat);
+        addWheel(chassis, wx, 0.38, wz, 0.38, 0.28, tireMat, hullOlive, darkMetal, shadowMat, hydraulicChrome);
       }
     }
     addBox(chassis, 3.94, 0.26, 1.66, darkMetal, -0.05, 0.54, 0);
-    addBox(chassis, 1.08, 1.06, 1.68, hullOlive, 1.36, 1.14, 0);
+    addBox(chassis, 1.08, 1.06, 1.68, natoMat, 1.36, 1.14, 0);
     addBox(chassis, 0.08, 0.4, 0.66, glassMat, 1.89, 1.3, -0.39);
     addBox(chassis, 0.08, 0.4, 0.66, glassMat, 1.89, 1.3, 0.39);
-    addBox(chassis, 0.06, 0.24, 1.32, meshGrilleMat, 1.9, 0.9, 0);
+    addBox(chassis, 0.06, 0.24, 1.32, perfMetalMat, 1.9, 0.9, 0);
     addBox(chassis, 0.16, 0.18, 1.76, darkMetal, 1.95, 0.62, 0);
-    addBox(chassis, 0.06, 0.13, 0.22, lightGlow, 1.91, 0.78, -0.62);
-    addBox(chassis, 0.06, 0.13, 0.22, lightGlow, 1.91, 0.78, 0.62);
+    addCagedHeadlight(chassis, 1.91, 0.78, -0.62, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 1.91, 0.78, 0.62, lightGlow, darkMetal);
     addCabDetails(chassis, {
       cabFrontX: 1.89,
       cabRoofY: 1.67,
@@ -838,39 +1221,43 @@ export function buildPvo3DAssembly(
       glassY: 1.3,
       hatchMat: hullOlive,
       darkMetal,
-      steelMat: gunSteel,
+      steelMat: exhaustSteelMat,
+      perfMetal: perfMetalMat,
+      exhaustPos: [0.76, 1.36, -0.8],
+      fuelTankPos: [-0.08, 0.64, 0.82],
       includeWhip: true,
     });
-    // Equipment cabin + roof louvers + spare tire behind cab + signature wire-mesh stowage cages
     addBox(chassis, 0.98, 0.98, 1.62, hullOlive, 0.24, 1.12, 0);
-    addBox(chassis, 0.64, 0.06, 1.24, meshGrilleMat, 0.24, 1.63, 0);
+    addBox(chassis, 0.64, 0.06, 1.24, perfMetalMat, 0.24, 1.63, 0);
     addBox(chassis, 1.88, 0.72, 1.46, hullOlive, -1.06, 0.98, 0);
     for (const sz of [-0.82, 0.82]) {
-      addBox(chassis, 1.64, 0.52, 0.06, meshGrilleMat, -1.05, 1.0, sz);
+      addBox(chassis, 1.64, 0.52, 0.06, perfMetalMat, -1.05, 1.0, sz);
       addBox(chassis, 1.68, 0.05, 0.1, gunSteel, -1.05, 1.27, sz);
       addBox(chassis, 1.68, 0.05, 0.1, gunSteel, -1.05, 0.73, sz);
       for (const bx of [-1.82, -1.28, -0.74, -0.22]) {
         addBox(chassis, 0.04, 0.54, 0.09, gunSteel, bx, 1.0, sz);
       }
     }
-    // 4 splayed stabilizer legs w/ circular pads & contact shadows
-    addOutriggerLeg(chassis, -1.42, -0.82, -1.68, -1.32, 0.44, darkMetal, gunSteel, shadowMat, 0.2);
-    addOutriggerLeg(chassis, -1.42, 0.82, -1.68, 1.32, 0.44, darkMetal, gunSteel, shadowMat, 0.2);
-    addOutriggerLeg(chassis, 0.35, -0.82, 0.42, -1.32, 0.44, darkMetal, gunSteel, shadowMat, 0.2);
-    addOutriggerLeg(chassis, 0.35, 0.82, 0.42, 1.32, 0.44, darkMetal, gunSteel, shadowMat, 0.2);
+    addOutriggerLeg(chassis, -1.42, -0.82, -1.68, -1.32, 0.44, darkMetal, hydraulicChrome, shadowMat, 0.2);
+    addOutriggerLeg(chassis, -1.42, 0.82, -1.68, 1.32, 0.44, darkMetal, hydraulicChrome, shadowMat, 0.2);
+    addOutriggerLeg(chassis, 0.35, -0.82, 0.42, -1.32, 0.44, darkMetal, hydraulicChrome, shadowMat, 0.2);
+    addOutriggerLeg(chassis, 0.35, 0.82, 0.42, 1.32, 0.44, darkMetal, hydraulicChrome, shadowMat, 0.2);
 
-    // Turret: Combat module + twin 30mm 2A38M autocannons + 2x6 57E6 tubes + front tracking radar + rear search radar
-    addBox(turret, 1.48, 0.62, 1.2, hullOlive, -0.04, 0.33, 0);
+    // Turret: Multi-tone Combat module + twin 30mm 2A38M autocannons + 2x6 57E6 tubes + EO ball + dual radars
+    addBox(turret, 1.48, 0.62, 1.2, natoTurretMat, -0.04, 0.33, 0);
     addBox(turret, 0.75, 0.07, 0.82, darkMetal, -0.1, 0.67, 0);
+    // Optical target tracker turret w/ coated lens
+    addBox(turret, 0.26, 0.22, 0.24, darkMetal, 0.68, 0.68, -0.34);
+    const eoEye = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), lensGlassMat);
+    eoEye.position.set(0.8, 0.68, -0.34);
+    turret.add(eoEye);
+
     for (const gz of [-0.66, 0.66]) {
       const pod = new THREE.Group();
       pod.position.set(0.2, 0.34, gz);
       pod.rotation.z = isMenuShowcase ? 0.32 : 0.35;
       addBox(pod, 0.48, 0.22, 0.2, darkMetal, 0.18, 0, 0);
-      const bbl = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.048, 1.46, 10), gunSteel);
-      bbl.rotation.z = -Math.PI / 2;
-      bbl.position.set(0.9, 0, 0);
-      pod.add(bbl);
+      addPerforatedAutocannon(pod, 0.24, 0, 0, 1.42, 0.04, gunSteel, perfMetalMat, darkMetal);
       turret.add(pod);
     }
 
@@ -901,6 +1288,14 @@ export function buildPvo3DAssembly(
             cap.rotation.z = -Math.PI / 2;
             cap.position.set(tx + 0.78, ty, tz);
             rack.add(cap);
+          } else {
+            const throat = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.068, 0.068, 0.04, 10),
+              mats.openHoleMat,
+            );
+            throat.rotation.z = -Math.PI / 2;
+            throat.position.set(tx + 0.77, ty, tz);
+            rack.add(throat);
           }
         }
       }
@@ -918,8 +1313,9 @@ export function buildPvo3DAssembly(
     const mast = new THREE.Group();
     mast.position.set(-0.56, 0.98, 0);
     mast.rotation.z = -0.26;
-    addBox(mast, 0.2, 0.65, 0.48, hullOlive, 0, -0.05, 0);
+    addBox(mast, 0.2, 0.65, 0.48, natoTurretMat, 0, -0.05, 0);
     addBox(mast, 0.12, 0.74, 1.08, mats.searchBarMat, 0.08, 0.32, 0);
+    addBox(mast, 0.04, 0.66, 1.0, perfMetalMat, 0.14, 0.32, 0);
     turret.add(mast);
 
     return {
@@ -934,11 +1330,11 @@ export function buildPvo3DAssembly(
     // 6x6 Wheeled MZKT-6922 Armored Chassis w/ 3-pane sloped windshield, wipers, louvers & VLS Turret
     for (const wx of [-1.42, -0.58, 1.08]) {
       for (const wz of [-0.96, 0.96]) {
-        addWheel(chassis, wx, 0.42, wz, 0.42, 0.3, tireMat, hullOlive, darkMetal, shadowMat);
+        addWheel(chassis, wx, 0.42, wz, 0.42, 0.3, tireMat, hullOlive, darkMetal, shadowMat, hydraulicChrome);
       }
     }
-    addBox(chassis, 3.7, 0.56, 1.72, hullOlive, -0.06, 0.74, 0);
-    const nose = addBox(chassis, 0.98, 0.64, 1.66, hullOlive, 1.56, 0.76, 0);
+    addBox(chassis, 3.7, 0.56, 1.72, natoMat, -0.06, 0.74, 0);
+    const nose = addBox(chassis, 0.98, 0.64, 1.66, natoMat, 1.56, 0.76, 0);
     nose.rotation.z = -0.28;
     for (const wz of [-0.46, 0, 0.46]) {
       const pane = addBox(chassis, 0.08, 0.34, 0.38, glassMat, 1.48, 1.08, wz);
@@ -952,19 +1348,18 @@ export function buildPvo3DAssembly(
       glassY: 1.08,
       hatchMat: hullOlive,
       darkMetal,
-      steelMat: gunSteel,
+      steelMat: exhaustSteelMat,
+      perfMetal: perfMetalMat,
       includeWhip: true,
     });
-    // Front tow cable bar + headlights + rear side engine louver grilles
     addBox(chassis, 0.12, 0.14, 1.42, darkMetal, 2.04, 0.52, 0);
-    addBox(chassis, 0.06, 0.14, 0.22, lightGlow, 2.02, 0.66, -0.62);
-    addBox(chassis, 0.06, 0.14, 0.22, lightGlow, 2.02, 0.66, 0.62);
-    addBox(chassis, 0.96, 0.3, 0.06, meshGrilleMat, -1.18, 0.88, -0.87);
-    addBox(chassis, 0.96, 0.3, 0.06, meshGrilleMat, -1.18, 0.88, 0.87);
-    addBox(chassis, 0.72, 0.06, 1.24, meshGrilleMat, -1.42, 1.04, 0);
+    addCagedHeadlight(chassis, 2.02, 0.66, -0.62, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 2.02, 0.66, 0.62, lightGlow, darkMetal);
+    addBox(chassis, 0.96, 0.3, 0.06, perfMetalMat, -1.18, 0.88, -0.87);
+    addBox(chassis, 0.96, 0.3, 0.06, perfMetalMat, -1.18, 0.88, 0.87);
+    addBox(chassis, 0.72, 0.06, 1.24, perfMetalMat, -1.42, 1.04, 0);
 
-    // Tall boxy rotating Tor-M2 VLS combat turret w/ 8-cell launch hatch grid
-    addBox(turret, 2.0, 0.88, 1.54, hullOlive, 0, 0.44, 0);
+    addBox(turret, 2.0, 0.88, 1.54, natoTurretMat, 0, 0.44, 0);
     addBox(turret, 1.08, 0.08, 1.02, darkMetal, 0.14, 0.9, 0);
     for (let r = 0; r < 2; r++) {
       for (let c = 0; c < 4; c++) {
@@ -977,13 +1372,17 @@ export function buildPvo3DAssembly(
     tvPod.rotation.z = Math.PI / 2;
     tvPod.position.set(1.03, 0.66, -0.58);
     turret.add(tvPod);
+    const tvLens = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), lensGlassMat);
+    tvLens.position.set(1.21, 0.66, -0.58);
+    turret.add(tvLens);
 
     const radarGroup = new THREE.Group();
     radarGroup.position.set(-0.62, 1.18, 0);
     radarGroup.rotation.z = -0.25;
     addBox(radarGroup, 0.16, 0.56, 0.22, darkMetal, 0, -0.22, 0);
-    addBox(radarGroup, 0.14, 0.68, 1.26, hullOlive, 0.04, 0.22, 0);
+    addBox(radarGroup, 0.14, 0.68, 1.26, natoTurretMat, 0.04, 0.22, 0);
     addBox(radarGroup, 0.06, 0.56, 1.12, mats.searchBarMat, 0.1, 0.22, 0);
+    addBox(radarGroup, 0.03, 0.52, 1.06, perfMetalMat, 0.135, 0.22, 0);
     addBox(radarGroup, 0.24, 0.14, 1.16, gunSteel, -0.06, 0.6, 0);
     turret.add(radarGroup);
 
@@ -996,16 +1395,15 @@ export function buildPvo3DAssembly(
   }
 
   if (id === 'buk-m3') {
-    // Tracked GM-569A TELAR w/ detailed tracks, rolled glacis camo net, hatches & 6 ribbed canisters
+    // Tracked GM-569A TELAR w/ grouser tracks, bolted skirts, rolled glacis camo net, hydraulic ram & 6 ribbed 9M317M tubes
     for (const tz of [-1.06, 1.06]) {
-      addTrackedRun(chassis, 3.88, tz, 0.25, 7, hullOlive, tireMat, darkMetal, hullOlive);
+      addTrackedRun(chassis, 3.88, tz, 0.25, 7, natoMat, tireMat, darkMetal, hullOlive, hydraulicChrome);
     }
-    addBox(chassis, 3.65, 0.56, 1.72, hullOlive, -0.05, 0.68, 0);
-    addBox(chassis, 0.92, 0.08, 1.32, meshGrilleMat, -1.16, 0.97, 0);
-    addBox(chassis, 0.06, 0.14, 0.22, lightGlow, 1.78, 0.7, -0.58);
-    addBox(chassis, 0.06, 0.14, 0.22, lightGlow, 1.78, 0.7, 0.58);
+    addBox(chassis, 3.65, 0.56, 1.72, natoMat, -0.05, 0.68, 0);
+    addBox(chassis, 0.92, 0.08, 1.32, perfMetalMat, -1.16, 0.97, 0);
+    addCagedHeadlight(chassis, 1.78, 0.7, -0.58, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 1.78, 0.7, 0.58, lightGlow, darkMetal);
 
-    // Rolled brownish-olive camouflage net bundle draped across front glacis
     for (let k = 0; k < 3; k++) {
       const roll = new THREE.Mesh(
         new THREE.CylinderGeometry(0.18, 0.2, 1.5, 14),
@@ -1017,12 +1415,13 @@ export function buildPvo3DAssembly(
       chassis.add(roll);
     }
 
-    // Turret: armored stowage pannier boxes + hatches + elevation cradle + 6 9M317M tubes + dome
-    addBox(turret, 1.68, 0.36, 1.66, hullOlive, -0.04, 0.22, 0);
+    addBox(turret, 1.68, 0.36, 1.66, natoTurretMat, -0.04, 0.22, 0);
     const dome = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 12), mats.patriotNoseMat);
     dome.scale.set(1.25, 0.72, 0.92);
     dome.position.set(0.92, 0.4, 0);
     turret.add(dome);
+    addBox(turret, 0.24, 0.2, 0.2, darkMetal, 0.98, 0.54, 0.42);
+    addBox(turret, 0.05, 0.14, 0.14, lensGlassMat, 1.1, 0.54, 0.42);
 
     const cradle = new THREE.Group();
     cradle.rotation.z = isMenuShowcase ? 0.46 : 0.56;
@@ -1047,9 +1446,26 @@ export function buildPvo3DAssembly(
         cap.rotation.z = -Math.PI / 2;
         cap.position.set(1.36, 0.54, cz);
         cradle.add(cap);
+      } else {
+        const bore = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.088, 0.088, 0.06, 12),
+          mats.openHoleMat,
+        );
+        bore.rotation.z = -Math.PI / 2;
+        bore.position.set(1.34, 0.54, cz);
+        cradle.add(bore);
       }
     }
     turret.add(cradle);
+    addHydraulicElevCylinder(turret, -0.32, 0.18, -0.45, 0.25, 0.48, -0.45, darkMetal, hydraulicChrome);
+    addHydraulicElevCylinder(turret, -0.32, 0.18, 0.45, 0.25, 0.48, 0.45, darkMetal, hydraulicChrome);
+    addUmbilicalCable(
+      turret,
+      new THREE.Vector3(-0.4, 0.15, 0.72),
+      new THREE.Vector3(-0.62, 0.35, 0.84),
+      new THREE.Vector3(-0.35, 0.42, 0.68),
+      umbilicalMat,
+    );
 
     return {
       chassis,
@@ -1060,20 +1476,20 @@ export function buildPvo3DAssembly(
   }
 
   if (id === 's400') {
-    // Heavy 8x8 BAZ-64022 / MZKT-7930 TEL + Splayed Rear Jacks + 4 Ribbed 5P85SM2 Canisters w/ Tan Caps
+    // Heavy 8x8 MZKT-7930 TEL + Splayed Rear Jacks + Hydraulic Rams + 4 Ribbed 5P85SM2 Canisters
     for (const wx of [-1.58, -0.64, 0.58, 1.52]) {
       for (const wz of [-1.02, 1.02]) {
-        addWheel(chassis, wx, 0.44, wz, 0.44, 0.32, tireMat, hullOlive, darkMetal, shadowMat);
+        addWheel(chassis, wx, 0.44, wz, 0.44, 0.32, tireMat, hullOlive, darkMetal, shadowMat, hydraulicChrome);
       }
     }
     addBox(chassis, 4.18, 0.32, 1.78, darkMetal, -0.05, 0.62, 0);
-    addBox(chassis, 1.18, 1.02, 1.78, hullOlive, 1.4, 1.18, 0);
+    addBox(chassis, 1.18, 1.02, 1.78, natoMat, 1.4, 1.18, 0);
     addBox(chassis, 0.1, 0.42, 0.68, glassMat, 1.98, 1.32, -0.45);
     addBox(chassis, 0.1, 0.42, 0.68, glassMat, 1.98, 1.32, 0.45);
-    addBox(chassis, 0.12, 0.38, 1.56, meshGrilleMat, 2.02, 0.88, 0);
+    addBox(chassis, 0.12, 0.38, 1.56, perfMetalMat, 2.02, 0.88, 0);
     addBox(chassis, 0.22, 0.18, 1.88, darkMetal, 2.08, 0.64, 0);
-    addBox(chassis, 0.06, 0.14, 0.24, lightGlow, 2.06, 0.78, -0.66);
-    addBox(chassis, 0.06, 0.14, 0.24, lightGlow, 2.06, 0.78, 0.66);
+    addCagedHeadlight(chassis, 2.06, 0.78, -0.66, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 2.06, 0.78, 0.66, lightGlow, darkMetal);
     addCabDetails(chassis, {
       cabFrontX: 1.98,
       cabRoofY: 1.69,
@@ -1082,21 +1498,22 @@ export function buildPvo3DAssembly(
       glassY: 1.32,
       hatchMat: hullOlive,
       darkMetal,
-      steelMat: gunSteel,
+      steelMat: exhaustSteelMat,
+      perfMetal: perfMetalMat,
+      exhaustPos: [0.88, 1.38, -0.82],
+      fuelTankPos: [-0.36, 0.65, 0.86],
       includeWhip: true,
     });
-    // Equipment bays + roof exhaust/cooling grilles + red/white tactical hazard placard
     addBox(chassis, 1.08, 0.88, 1.66, hullOlive, 0.25, 1.1, 0);
-    addBox(chassis, 0.72, 0.06, 1.3, meshGrilleMat, 0.25, 1.56, 0);
+    addBox(chassis, 0.72, 0.06, 1.3, perfMetalMat, 0.25, 1.56, 0);
     addBox(chassis, 0.26, 0.26, 0.05, mats.warningStripeMat, 0.68, 1.32, 0.85);
     addBox(chassis, 0.26, 0.26, 0.05, mats.warningStripeMat, 0.68, 1.32, -0.85);
-    // Twin rear splayed hydraulic stabilizer jacks w/ footpads & shadows
-    addOutriggerLeg(chassis, -1.68, -0.84, -1.98, -1.42, 0.56, darkMetal, gunSteel, shadowMat, 0.25);
-    addOutriggerLeg(chassis, -1.68, 0.84, -1.98, 1.42, 0.56, darkMetal, gunSteel, shadowMat, 0.25);
+    addOutriggerLeg(chassis, -1.68, -0.84, -1.98, -1.42, 0.56, darkMetal, hydraulicChrome, shadowMat, 0.25);
+    addOutriggerLeg(chassis, -1.68, 0.84, -1.98, 1.42, 0.56, darkMetal, hydraulicChrome, shadowMat, 0.25);
 
     const elevGroup = new THREE.Group();
     elevGroup.rotation.z = isMenuShowcase ? 0.36 : 0.44;
-    addBox(elevGroup, 0.34, 2.28, 1.28, hullOlive, -0.14, 1.15, 0);
+    addBox(elevGroup, 0.34, 2.28, 1.28, natoTurretMat, -0.14, 1.15, 0);
     for (let i = 0; i < 4; i++) {
       const cz = -0.68 + i * 0.45;
       const loaded = i < ammo;
@@ -1122,9 +1539,25 @@ export function buildPvo3DAssembly(
         );
         cap.position.set(0.06, 2.54, cz);
         elevGroup.add(cap);
+      } else {
+        const bore = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.16, 0.16, 0.08, 14),
+          mats.openHoleMat,
+        );
+        bore.position.set(0.06, 2.53, cz);
+        elevGroup.add(bore);
       }
     }
     turret.add(elevGroup);
+    addHydraulicElevCylinder(turret, 0.46, -0.14, -0.46, -0.22, 0.78, -0.46, darkMetal, hydraulicChrome);
+    addHydraulicElevCylinder(turret, 0.46, -0.14, 0.46, -0.22, 0.78, 0.46, darkMetal, hydraulicChrome);
+    addUmbilicalCable(
+      turret,
+      new THREE.Vector3(0.35, -0.08, 0.6),
+      new THREE.Vector3(0.52, 0.48, 0.78),
+      new THREE.Vector3(-0.08, 0.92, 0.65),
+      umbilicalMat,
+    );
 
     return {
       chassis,
@@ -1138,20 +1571,20 @@ export function buildPvo3DAssembly(
     // 8x8 BAZ-6909 Nebo-M Radar Truck w/ Behind-Cab Spare Tire, Splayed Outriggers & Open-Lattice VHF Cross-Grid Mast
     for (const wx of [-1.48, -0.54, 0.54, 1.44]) {
       for (const wz of [-0.96, 0.96]) {
-        addWheel(chassis, wx, 0.4, wz, 0.4, 0.3, tireMat, hullOlive, darkMetal, shadowMat);
+        addWheel(chassis, wx, 0.4, wz, 0.4, 0.3, tireMat, hullOlive, darkMetal, shadowMat, hydraulicChrome);
       }
     }
-    addOutriggerLeg(chassis, -1.62, -0.82, -1.86, -1.46, 0.44, darkMetal, gunSteel, shadowMat, 0.24);
-    addOutriggerLeg(chassis, -1.62, 0.82, -1.86, 1.46, 0.44, darkMetal, gunSteel, shadowMat, 0.24);
-    addOutriggerLeg(chassis, 0.55, -0.82, 0.64, -1.46, 0.44, darkMetal, gunSteel, shadowMat, 0.24);
-    addOutriggerLeg(chassis, 0.55, 0.82, 0.64, 1.46, 0.44, darkMetal, gunSteel, shadowMat, 0.24);
+    addOutriggerLeg(chassis, -1.62, -0.82, -1.86, -1.46, 0.44, darkMetal, hydraulicChrome, shadowMat, 0.24);
+    addOutriggerLeg(chassis, -1.62, 0.82, -1.86, 1.46, 0.44, darkMetal, hydraulicChrome, shadowMat, 0.24);
+    addOutriggerLeg(chassis, 0.55, -0.82, 0.64, -1.46, 0.44, darkMetal, hydraulicChrome, shadowMat, 0.24);
+    addOutriggerLeg(chassis, 0.55, 0.82, 0.64, 1.46, 0.44, darkMetal, hydraulicChrome, shadowMat, 0.24);
 
     addBox(chassis, 3.94, 0.28, 1.68, darkMetal, -0.05, 0.56, 0);
-    addBox(chassis, 0.98, 1.0, 1.66, hullOlive, 1.38, 1.12, 0);
+    addBox(chassis, 0.98, 1.0, 1.66, natoMat, 1.38, 1.12, 0);
     addBox(chassis, 0.08, 0.4, 0.64, glassMat, 1.88, 1.24, -0.38);
     addBox(chassis, 0.08, 0.4, 0.64, glassMat, 1.88, 1.24, 0.38);
-    addBox(chassis, 0.06, 0.13, 0.22, lightGlow, 1.9, 0.8, -0.62);
-    addBox(chassis, 0.06, 0.13, 0.22, lightGlow, 1.9, 0.8, 0.62);
+    addCagedHeadlight(chassis, 1.9, 0.8, -0.62, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 1.9, 0.8, 0.62, lightGlow, darkMetal);
     addCabDetails(chassis, {
       cabFrontX: 1.88,
       cabRoofY: 1.62,
@@ -1160,19 +1593,26 @@ export function buildPvo3DAssembly(
       glassY: 1.24,
       hatchMat: hullOlive,
       darkMetal,
-      steelMat: gunSteel,
+      steelMat: exhaustSteelMat,
+      perfMetal: perfMetalMat,
+      exhaustPos: [0.8, 1.32, -0.78],
+      fuelTankPos: [0.02, 0.62, 0.84],
     });
 
-    const spare = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.28, 16), tireMat);
+    const spare = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.28, 18), tireMat);
     spare.rotation.x = Math.PI / 2;
     spare.position.set(0.56, 1.08, 0.64);
     spare.castShadow = true;
     chassis.add(spare);
+    const spareHub = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.3, 12), hullOlive);
+    spareHub.rotation.x = Math.PI / 2;
+    spareHub.position.set(0.56, 1.08, 0.64);
+    chassis.add(spareHub);
 
     addBox(chassis, 2.26, 0.48, 1.62, hullOlive, -0.78, 0.86, 0);
-    const flareL = addBox(chassis, 1.98, 0.38, 0.08, hullOlive, -0.78, 0.96, 0.98);
+    const flareL = addBox(chassis, 1.98, 0.38, 0.08, natoTurretMat, -0.78, 0.96, 0.98);
     flareL.rotation.x = 0.52;
-    const flareR = addBox(chassis, 1.98, 0.38, 0.08, hullOlive, -0.78, 0.96, -0.98);
+    const flareR = addBox(chassis, 1.98, 0.38, 0.08, natoTurretMat, -0.78, 0.96, -0.98);
     flareR.rotation.x = -0.52;
 
     const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.64, 14), darkMetal);
@@ -1190,8 +1630,8 @@ export function buildPvo3DAssembly(
     for (let i = 0; i < 11; i++) {
       const gz = -1.2 + i * 0.24;
       addBox(latticeGroup, 0.04, 1.16, 0.035, mats.radarLightMetal, 0.06, 0, gz);
-      addBox(latticeGroup, 0.22, 0.035, 0.035, gunSteel, 0.12, 0.28, gz);
-      addBox(latticeGroup, 0.22, 0.035, 0.035, gunSteel, 0.12, -0.28, gz);
+      addBox(latticeGroup, 0.22, 0.035, 0.035, hydraulicChrome, 0.12, 0.28, gz);
+      addBox(latticeGroup, 0.22, 0.035, 0.035, hydraulicChrome, 0.12, -0.28, gz);
     }
     turret.add(latticeGroup);
 
@@ -1204,9 +1644,9 @@ export function buildPvo3DAssembly(
   }
 
   if (id === 'strela-10') {
-    // Tracked MT-LB Armored Amphibious Chassis + Rotating Turret w/ 4 Boxed 9M37M Pods
+    // Tracked MT-LB Armored Amphibious Chassis w/ grouser tracks + Rotating Turret w/ 4 Boxed 9M37M Pods
     for (const tz of [-0.98, 0.98]) {
-      addTrackedRun(chassis, 3.5, tz, 0.21, 6, natoMat, tireMat, darkMetal, hullOlive);
+      addTrackedRun(chassis, 3.5, tz, 0.21, 6, natoMat, tireMat, darkMetal, hullOlive, hydraulicChrome);
     }
     addBox(chassis, 3.26, 0.52, 1.56, natoMat, -0.05, 0.62, 0);
     const nose = addBox(chassis, 0.88, 0.34, 1.52, natoMat, 1.48, 0.54, 0);
@@ -1214,15 +1654,15 @@ export function buildPvo3DAssembly(
     for (const vz of [-0.42, 0.42]) {
       addBox(chassis, 0.14, 0.18, 0.34, glassMat, 1.48, 0.84, vz);
     }
-    addBox(chassis, 0.06, 0.11, 0.18, lightGlow, 1.84, 0.6, -0.52);
-    addBox(chassis, 0.06, 0.11, 0.18, lightGlow, 1.84, 0.6, 0.52);
-    addBox(chassis, 0.88, 0.08, 1.24, meshGrilleMat, -1.02, 0.9, 0);
+    addCagedHeadlight(chassis, 1.84, 0.6, -0.52, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 1.84, 0.6, 0.52, lightGlow, darkMetal);
+    addBox(chassis, 0.88, 0.08, 1.24, perfMetalMat, -1.02, 0.9, 0);
 
-    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.36, 14), natoMat);
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.36, 14), natoTurretMat);
     ped.position.set(0, 0.18, 0);
     turret.add(ped);
-    addBox(turret, 0.72, 0.46, 0.56, natoMat, 0.06, 0.52, 0);
-    addBox(turret, 0.08, 0.26, 0.38, glassMat, 0.43, 0.56, 0);
+    addBox(turret, 0.72, 0.46, 0.56, natoTurretMat, 0.06, 0.52, 0);
+    addBox(turret, 0.08, 0.26, 0.38, lensGlassMat, 0.43, 0.56, 0);
 
     const podGroup = new THREE.Group();
     podGroup.position.set(0, 0.58, 0);
@@ -1238,6 +1678,8 @@ export function buildPvo3DAssembly(
       const [pz, py] = podCoords[i];
       const loaded = i < ammo;
       addBox(podGroup, 1.58, 0.24, 0.24, loaded ? mats.tubeOliveMat : darkMetal, 0.12, py, pz);
+      addBox(podGroup, 0.08, 0.26, 0.26, mats.patriotBandMat, 0.52, py, pz);
+      addBox(podGroup, 0.08, 0.26, 0.26, mats.patriotBandMat, -0.28, py, pz);
       addBox(
         podGroup,
         0.06,
@@ -1250,6 +1692,7 @@ export function buildPvo3DAssembly(
       );
     }
     turret.add(podGroup);
+    addHydraulicElevCylinder(turret, 0.16, 0.28, -0.36, 0.22, 0.54, -0.36, darkMetal, hydraulicChrome);
 
     return {
       chassis,
@@ -1260,52 +1703,51 @@ export function buildPvo3DAssembly(
   }
 
   if (id === 'skynex') {
-    // Rheinmetall HX 8x8 Truck + Splayed Outriggers + X-TAR3D Rear Radar + Oerlikon Mk3 35mm Turret
+    // Rheinmetall HX 8x8 Truck: UA digital pixel camo + contrasting turret, X-TAR3D Rear Radar + Oerlikon Mk3 35mm Gun
     for (const wx of [-1.52, -0.62, 0.46, 1.38]) {
       for (const wz of [-0.95, 0.95]) {
-        addWheel(chassis, wx, 0.39, wz, 0.39, 0.29, tireMat, hullOlive, darkMetal, shadowMat);
+        addWheel(chassis, wx, 0.39, wz, 0.39, 0.29, tireMat, hullOlive, darkMetal, shadowMat, hydraulicChrome);
       }
     }
-    addOutriggerLeg(chassis, -1.35, -0.8, -1.68, -1.38, 0.44, darkMetal, gunSteel, shadowMat, 0.21);
-    addOutriggerLeg(chassis, -1.35, 0.8, -1.68, 1.38, 0.44, darkMetal, gunSteel, shadowMat, 0.21);
-    addOutriggerLeg(chassis, 0.38, -0.8, 0.44, -1.38, 0.44, darkMetal, gunSteel, shadowMat, 0.21);
-    addOutriggerLeg(chassis, 0.38, 0.8, 0.44, 1.38, 0.44, darkMetal, gunSteel, shadowMat, 0.21);
+    addOutriggerLeg(chassis, -1.35, -0.8, -1.68, -1.38, 0.44, darkMetal, hydraulicChrome, shadowMat, 0.21);
+    addOutriggerLeg(chassis, -1.35, 0.8, -1.68, 1.38, 0.44, darkMetal, hydraulicChrome, shadowMat, 0.21);
+    addOutriggerLeg(chassis, 0.38, -0.8, 0.44, -1.38, 0.44, darkMetal, hydraulicChrome, shadowMat, 0.21);
+    addOutriggerLeg(chassis, 0.38, 0.8, 0.44, 1.38, 0.44, darkMetal, hydraulicChrome, shadowMat, 0.21);
 
     addBox(chassis, 3.88, 0.28, 1.66, darkMetal, -0.05, 0.56, 0);
-    addBox(chassis, 1.06, 1.06, 1.72, natoMat, 1.32, 1.16, 0);
+    addBox(chassis, 1.06, 1.06, 1.72, pixelMat, 1.32, 1.16, 0);
     addBox(chassis, 0.08, 0.42, 0.68, glassMat, 1.85, 1.32, -0.4);
     addBox(chassis, 0.08, 0.42, 0.68, glassMat, 1.85, 1.32, 0.4);
-    addBox(chassis, 0.06, 0.13, 0.22, lightGlow, 1.86, 0.82, -0.6);
-    addBox(chassis, 0.06, 0.13, 0.22, lightGlow, 1.86, 0.82, 0.6);
+    addCagedHeadlight(chassis, 1.86, 0.82, -0.6, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 1.86, 0.82, 0.6, lightGlow, darkMetal);
     addCabDetails(chassis, {
       cabFrontX: 1.85,
       cabRoofY: 1.69,
       cabCenterX: 1.32,
       cabWidth: 1.72,
       glassY: 1.32,
-      hatchMat: hullOlive,
+      hatchMat: pixelTurretMat,
       darkMetal,
-      steelMat: gunSteel,
+      steelMat: exhaustSteelMat,
+      perfMetal: perfMetalMat,
+      exhaustPos: [0.74, 1.38, -0.8],
+      fuelTankPos: [-0.04, 0.64, 0.84],
       includeWhip: true,
     });
-    addBox(chassis, 2.38, 0.32, 1.68, natoMat, -0.68, 0.84, 0);
+    addBox(chassis, 2.38, 0.32, 1.68, pixelMat, -0.68, 0.84, 0);
     addBox(chassis, 0.32, 0.66, 0.34, darkMetal, -1.62, 1.24, 0);
     addBox(chassis, 0.16, 0.36, 0.94, mats.searchBarMat, -1.62, 1.68, 0);
+    addBox(chassis, 0.04, 0.3, 0.88, perfMetalMat, -1.53, 1.68, 0);
 
-    addBox(turret, 1.56, 0.56, 1.36, natoMat, -0.05, 0.32, 0);
+    addBox(turret, 1.56, 0.56, 1.36, pixelTurretMat, -0.05, 0.32, 0);
     addBox(turret, 0.92, 0.34, 1.12, mats.radarLightMetal, 0.12, 0.66, 0);
     addBox(turret, 0.44, 0.32, 0.32, darkMetal, 0.44, 0.56, 0.66);
-    addBox(turret, 0.12, 0.22, 0.22, mats.radarArrayMat, 0.66, 0.56, 0.66);
+    addBox(turret, 0.12, 0.22, 0.22, lensGlassMat, 0.66, 0.56, 0.66);
     const gunCradle = new THREE.Group();
     gunCradle.position.set(0.55, 0.44, 0);
     gunCradle.rotation.z = isMenuShowcase ? 0.28 : 0.34;
     addBox(gunCradle, 0.54, 0.28, 0.34, hullOlive, 0.1, 0, 0);
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.078, 1.86, 12), gunSteel);
-    barrel.rotation.z = -Math.PI / 2;
-    barrel.position.set(1.12, 0, 0);
-    barrel.castShadow = true;
-    gunCradle.add(barrel);
-    addBox(gunCradle, 0.3, 0.17, 0.17, darkMetal, 1.98, 0, 0);
+    addPerforatedAutocannon(gunCradle, 0.28, 0, 0, 1.78, 0.06, gunSteel, perfMetalMat, darkMetal);
     turret.add(gunCradle);
 
     return {
@@ -1317,36 +1759,38 @@ export function buildPvo3DAssembly(
   }
 
   if (id === 'nasams') {
-    // 6x6 Tactical Truck + Splayed Outriggers + Generator + Rotating 6-cell AIM-120 Canister Rack
+    // 6x6 Tactical Truck: UA pixel camo cab + contrasting woodland canisters + hydraulic rams + 6-cell AIM-120 rack
     for (const wx of [-1.32, -0.1, 1.24]) {
       for (const wz of [-0.94, 0.94]) {
-        addWheel(chassis, wx, 0.38, wz, 0.38, 0.28, tireMat, hullOlive, darkMetal, shadowMat);
+        addWheel(chassis, wx, 0.38, wz, 0.38, 0.28, tireMat, hullOlive, darkMetal, shadowMat, hydraulicChrome);
       }
     }
-    addOutriggerLeg(chassis, -1.45, -0.78, -1.78, -1.38, 0.42, darkMetal, gunSteel, shadowMat, 0.22);
-    addOutriggerLeg(chassis, -1.45, 0.78, -1.78, 1.38, 0.42, darkMetal, gunSteel, shadowMat, 0.22);
-    addOutriggerLeg(chassis, 0.32, -0.78, 0.42, -1.36, 0.42, darkMetal, gunSteel, shadowMat, 0.22);
-    addOutriggerLeg(chassis, 0.32, 0.78, 0.42, 1.36, 0.42, darkMetal, gunSteel, shadowMat, 0.22);
+    addOutriggerLeg(chassis, -1.45, -0.78, -1.78, -1.38, 0.42, darkMetal, hydraulicChrome, shadowMat, 0.22);
+    addOutriggerLeg(chassis, -1.45, 0.78, -1.78, 1.38, 0.42, darkMetal, hydraulicChrome, shadowMat, 0.22);
+    addOutriggerLeg(chassis, 0.32, -0.78, 0.42, -1.36, 0.42, darkMetal, hydraulicChrome, shadowMat, 0.22);
+    addOutriggerLeg(chassis, 0.32, 0.78, 0.42, 1.36, 0.42, darkMetal, hydraulicChrome, shadowMat, 0.22);
 
     addBox(chassis, 3.74, 0.28, 1.62, darkMetal, -0.05, 0.54, 0);
-    addBox(chassis, 0.98, 0.98, 1.62, natoMat, 1.28, 1.1, 0);
+    addBox(chassis, 0.98, 0.98, 1.62, pixelMat, 1.28, 1.1, 0);
     addBox(chassis, 0.08, 0.4, 1.44, glassMat, 1.78, 1.24, 0);
-    addBox(chassis, 0.06, 0.12, 0.22, lightGlow, 1.8, 0.8, -0.58);
-    addBox(chassis, 0.06, 0.12, 0.22, lightGlow, 1.8, 0.8, 0.58);
+    addCagedHeadlight(chassis, 1.8, 0.8, -0.58, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 1.8, 0.8, 0.58, lightGlow, darkMetal);
     addCabDetails(chassis, {
       cabFrontX: 1.78,
       cabRoofY: 1.59,
       cabCenterX: 1.28,
       cabWidth: 1.62,
       glassY: 1.24,
-      hatchMat: hullOlive,
+      hatchMat: pixelTurretMat,
       darkMetal,
-      steelMat: gunSteel,
+      steelMat: exhaustSteelMat,
+      perfMetal: perfMetalMat,
+      exhaustPos: [0.74, 1.32, -0.76],
+      fuelTankPos: [0.02, 0.62, 0.8],
       includeWhip: true,
     });
-    // Generator behind cab
     addBox(chassis, 0.54, 0.74, 1.44, hullOlive, 0.42, 0.96, 0);
-    addBox(chassis, 0.4, 0.06, 1.05, meshGrilleMat, 0.42, 1.35, 0);
+    addBox(chassis, 0.4, 0.06, 1.05, perfMetalMat, 0.42, 1.35, 0);
     const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.62, 0.2, 16), darkMetal);
     ring.position.set(-0.62, 0.76, 0);
     chassis.add(ring);
@@ -1377,6 +1821,15 @@ export function buildPvo3DAssembly(
       }
     }
     turret.add(cradle);
+    addHydraulicElevCylinder(turret, -0.34, 0.1, -0.48, 0.22, 0.52, -0.48, darkMetal, hydraulicChrome);
+    addHydraulicElevCylinder(turret, -0.34, 0.1, 0.48, 0.22, 0.52, 0.48, darkMetal, hydraulicChrome);
+    addUmbilicalCable(
+      turret,
+      new THREE.Vector3(-0.38, 0.08, 0.65),
+      new THREE.Vector3(-0.62, 0.35, 0.78),
+      new THREE.Vector3(-0.24, 0.52, 0.66),
+      umbilicalMat,
+    );
 
     return {
       chassis,
@@ -1387,20 +1840,22 @@ export function buildPvo3DAssembly(
   }
 
   if (id === 'buk-m1') {
-    // Tracked GM-569 Chassis + Rotating 9A310M1 TELAR w/ White Fire Dome Radar + 4 Exposed 9M38M1 Missiles
+    // Tracked GM-569 Chassis w/ UA pixel camo, grouser tracks + 9A310M1 Fire Dome Turret + 4 Exposed 9M38M1 Missiles
     for (const tz of [-1.06, 1.06]) {
-      addTrackedRun(chassis, 3.86, tz, 0.25, 7, pixelMat, tireMat, darkMetal, hullOlive);
+      addTrackedRun(chassis, 3.86, tz, 0.25, 7, pixelMat, tireMat, darkMetal, hullOlive, hydraulicChrome);
     }
     addBox(chassis, 3.6, 0.54, 1.7, pixelMat, -0.05, 0.68, 0);
-    addBox(chassis, 0.92, 0.08, 1.3, meshGrilleMat, -1.16, 0.96, 0);
-    addBox(chassis, 0.06, 0.14, 0.22, lightGlow, 1.76, 0.7, -0.58);
-    addBox(chassis, 0.06, 0.14, 0.22, lightGlow, 1.76, 0.7, 0.58);
+    addBox(chassis, 0.92, 0.08, 1.3, perfMetalMat, -1.16, 0.96, 0);
+    addCagedHeadlight(chassis, 1.76, 0.7, -0.58, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 1.76, 0.7, 0.58, lightGlow, darkMetal);
 
-    addBox(turret, 1.64, 0.38, 1.56, pixelMat, -0.05, 0.22, 0);
+    addBox(turret, 1.64, 0.38, 1.56, pixelTurretMat, -0.05, 0.22, 0);
     const dome = new THREE.Mesh(new THREE.SphereGeometry(0.36, 16, 12), mats.patriotNoseMat);
     dome.scale.set(1.2, 0.78, 0.95);
     dome.position.set(0.92, 0.42, 0);
     turret.add(dome);
+    addBox(turret, 0.24, 0.2, 0.22, darkMetal, 0.98, 0.56, 0.42);
+    addBox(turret, 0.05, 0.14, 0.14, lensGlassMat, 1.1, 0.56, 0.42);
 
     const cradle = new THREE.Group();
     cradle.rotation.z = isMenuShowcase ? 0.44 : 0.54;
@@ -1426,6 +1881,8 @@ export function buildPvo3DAssembly(
       }
     }
     turret.add(cradle);
+    addHydraulicElevCylinder(turret, -0.3, 0.18, -0.44, 0.24, 0.48, -0.44, darkMetal, hydraulicChrome);
+    addHydraulicElevCylinder(turret, -0.3, 0.18, 0.44, 0.24, 0.48, 0.44, darkMetal, hydraulicChrome);
 
     return {
       chassis,
@@ -1439,20 +1896,20 @@ export function buildPvo3DAssembly(
     // 6x6 Amphibious BAZ-5937 Boat-Hull Chassis + Central Radar Mast + 2x3 Boxed 9M33M3 Missiles
     for (const wx of [-1.28, 0.02, 1.28]) {
       for (const wz of [-0.94, 0.94]) {
-        addWheel(chassis, wx, 0.38, wz, 0.38, 0.28, tireMat, hullOlive, darkMetal, shadowMat);
+        addWheel(chassis, wx, 0.38, wz, 0.38, 0.28, tireMat, hullOlive, darkMetal, shadowMat, hydraulicChrome);
       }
     }
-    addBox(chassis, 3.66, 0.72, 1.66, hullOlive, -0.04, 0.78, 0);
-    const bow = addBox(chassis, 0.84, 0.54, 1.6, hullOlive, 1.54, 0.72, 0);
+    addBox(chassis, 3.66, 0.72, 1.66, natoMat, -0.04, 0.78, 0);
+    const bow = addBox(chassis, 0.84, 0.54, 1.6, natoMat, 1.54, 0.72, 0);
     bow.rotation.z = -0.34;
     for (const vz of [-0.4, 0.4]) {
       addBox(chassis, 0.08, 0.26, 0.42, glassMat, 1.56, 1.04, vz);
     }
-    addBox(chassis, 0.06, 0.12, 0.2, lightGlow, 1.94, 0.66, -0.58);
-    addBox(chassis, 0.06, 0.12, 0.2, lightGlow, 1.94, 0.66, 0.58);
-    addBox(chassis, 0.82, 0.07, 1.24, meshGrilleMat, -1.2, 1.15, 0);
+    addCagedHeadlight(chassis, 1.94, 0.66, -0.58, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 1.94, 0.66, 0.58, lightGlow, darkMetal);
+    addBox(chassis, 0.82, 0.07, 1.24, perfMetalMat, -1.2, 1.15, 0);
 
-    addBox(turret, 1.32, 0.44, 1.05, hullOlive, 0, 0.24, 0);
+    addBox(turret, 1.32, 0.44, 1.05, natoTurretMat, 0, 0.24, 0);
     const trackDish = new THREE.Mesh(
       new THREE.CylinderGeometry(0.24, 0.24, 0.14, 14),
       mats.radarLightMetal,
@@ -1462,6 +1919,7 @@ export function buildPvo3DAssembly(
     turret.add(trackDish);
     addBox(turret, 0.16, 0.58, 0.22, darkMetal, -0.18, 0.74, 0);
     addBox(turret, 0.14, 0.52, 1.2, mats.searchBarMat, -0.18, 1.12, 0);
+    addBox(turret, 0.04, 0.46, 1.14, perfMetalMat, -0.11, 1.12, 0);
 
     const podGroup = new THREE.Group();
     podGroup.position.set(0.05, 0.46, 0);
@@ -1473,6 +1931,8 @@ export function buildPvo3DAssembly(
         idx++;
         const cz = side * (0.66 + col * 0.24);
         addBox(podGroup, 1.88, 0.24, 0.2, loaded ? mats.tubeOliveMat : darkMetal, 0.1, 0, cz);
+        addBox(podGroup, 0.08, 0.26, 0.22, mats.patriotBandMat, 0.58, 0, cz);
+        addBox(podGroup, 0.08, 0.26, 0.22, mats.patriotBandMat, -0.38, 0, cz);
         addBox(
           podGroup,
           0.06,
@@ -1498,20 +1958,23 @@ export function buildPvo3DAssembly(
   if (id === 'tunguska') {
     // Tracked GM-352 Chassis + 2K22M1 Tunguska Turret (Twin Dual 30mm 2A38 + 2x4 9M311 SAM Tubes + Rear Radar)
     for (const tz of [-1.05, 1.05]) {
-      addTrackedRun(chassis, 3.78, tz, 0.25, 6, hullOlive, tireMat, darkMetal, hullOlive);
+      addTrackedRun(chassis, 3.78, tz, 0.25, 6, natoMat, tireMat, darkMetal, hullOlive, hydraulicChrome);
     }
-    addBox(chassis, 3.52, 0.54, 1.66, hullOlive, -0.05, 0.68, 0);
-    addBox(chassis, 0.88, 0.08, 1.24, meshGrilleMat, -1.16, 0.96, 0);
-    addBox(chassis, 0.06, 0.12, 0.2, lightGlow, 1.72, 0.7, -0.58);
-    addBox(chassis, 0.06, 0.12, 0.2, lightGlow, 1.72, 0.7, 0.58);
+    addBox(chassis, 3.52, 0.54, 1.66, natoMat, -0.05, 0.68, 0);
+    addBox(chassis, 0.88, 0.08, 1.24, perfMetalMat, -1.16, 0.96, 0);
+    addCagedHeadlight(chassis, 1.72, 0.7, -0.58, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 1.72, 0.7, 0.58, lightGlow, darkMetal);
 
-    addBox(turret, 1.54, 0.58, 1.32, hullOlive, -0.06, 0.32, 0);
+    addBox(turret, 1.54, 0.58, 1.32, natoTurretMat, -0.06, 0.32, 0);
     const trackDish = new THREE.Mesh(new THREE.SphereGeometry(0.25, 14, 10), mats.radarLightMetal);
     trackDish.scale.set(0.55, 1, 1);
     trackDish.position.set(0.84, 0.48, 0);
     turret.add(trackDish);
+    addBox(turret, 0.22, 0.2, 0.2, darkMetal, 0.72, 0.64, -0.34);
+    addBox(turret, 0.04, 0.14, 0.14, lensGlassMat, 0.84, 0.64, -0.34);
     addBox(turret, 0.14, 0.46, 0.18, darkMetal, -0.68, 0.74, 0);
     addBox(turret, 0.16, 0.36, 1.18, mats.searchBarMat, -0.68, 1.04, 0);
+    addBox(turret, 0.04, 0.32, 1.12, perfMetalMat, -0.6, 1.04, 0);
 
     for (const gz of [-0.74, 0.74]) {
       const gun = new THREE.Group();
@@ -1519,10 +1982,7 @@ export function buildPvo3DAssembly(
       gun.rotation.z = isMenuShowcase ? 0.32 : 0.36;
       addBox(gun, 0.54, 0.24, 0.22, hullOlive, 0, 0, 0);
       for (const bz of [-0.055, 0.055]) {
-        const bbl = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 1.48, 8), gunSteel);
-        bbl.rotation.z = -Math.PI / 2;
-        bbl.position.set(0.92, 0, bz);
-        gun.add(bbl);
+        addPerforatedAutocannon(gun, 0.2, 0, bz, 1.44, 0.032, gunSteel, perfMetalMat, darkMetal);
       }
       turret.add(gun);
     }
@@ -1553,6 +2013,14 @@ export function buildPvo3DAssembly(
             cap.rotation.z = -Math.PI / 2;
             cap.position.set(0.94, ty, tz);
             rack.add(cap);
+          } else {
+            const bore = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.072, 0.072, 0.04, 10),
+              mats.openHoleMat,
+            );
+            bore.rotation.z = -Math.PI / 2;
+            bore.position.set(0.93, ty, tz);
+            rack.add(bore);
           }
         }
       }
@@ -1570,9 +2038,9 @@ export function buildPvo3DAssembly(
   if (id === 's300vm') {
     // Wide Tracked GM-830 Heavy Chassis (S-300V4) + Splayed Spades + Guidance Radar Mast + 4 Canisters
     for (const tz of [-1.14, 1.14]) {
-      addTrackedRun(chassis, 4.12, tz, 0.27, 7, hullOlive, tireMat, darkMetal, hullOlive);
+      addTrackedRun(chassis, 4.12, tz, 0.27, 7, natoMat, tireMat, darkMetal, hullOlive, hydraulicChrome);
     }
-    addBox(chassis, 3.86, 0.7, 1.82, hullOlive, -0.05, 0.78, 0);
+    addBox(chassis, 3.86, 0.7, 1.82, natoMat, -0.05, 0.78, 0);
     addBox(chassis, 1.06, 0.58, 1.72, hullOlive, 1.38, 1.18, 0);
     for (const wz of [-0.42, 0.42]) {
       addBox(chassis, 0.08, 0.3, 0.54, glassMat, 1.9, 1.24, wz);
@@ -1585,20 +2053,22 @@ export function buildPvo3DAssembly(
       glassY: 1.24,
       hatchMat: hullOlive,
       darkMetal,
-      steelMat: gunSteel,
+      steelMat: exhaustSteelMat,
+      perfMetal: perfMetalMat,
       includeWhip: true,
     });
-    addBox(chassis, 0.06, 0.13, 0.22, lightGlow, 1.92, 0.84, -0.64);
-    addBox(chassis, 0.06, 0.13, 0.22, lightGlow, 1.92, 0.84, 0.64);
-    addOutriggerLeg(chassis, -1.78, -0.88, -2.04, -1.42, 0.62, darkMetal, gunSteel, shadowMat, 0.25);
-    addOutriggerLeg(chassis, -1.78, 0.88, -2.04, 1.42, 0.62, darkMetal, gunSteel, shadowMat, 0.25);
+    addCagedHeadlight(chassis, 1.92, 0.84, -0.64, lightGlow, darkMetal);
+    addCagedHeadlight(chassis, 1.92, 0.84, 0.64, lightGlow, darkMetal);
+    addOutriggerLeg(chassis, -1.78, -0.88, -2.04, -1.42, 0.62, darkMetal, hydraulicChrome, shadowMat, 0.25);
+    addOutriggerLeg(chassis, -1.78, 0.88, -2.04, 1.42, 0.62, darkMetal, hydraulicChrome, shadowMat, 0.25);
 
     addBox(chassis, 0.18, 1.55, 0.18, darkMetal, 0.58, 1.75, 0);
     addBox(chassis, 0.18, 0.48, 0.88, mats.radarArrayMat, 0.66, 2.52, 0);
+    addBox(chassis, 0.04, 0.38, 0.78, perfMetalMat, 0.76, 2.52, 0);
 
     const elevGroup = new THREE.Group();
     elevGroup.rotation.z = isMenuShowcase ? 0.36 : 0.44;
-    addBox(elevGroup, 0.34, 2.2, 1.36, hullOlive, -0.14, 1.15, 0);
+    addBox(elevGroup, 0.34, 2.2, 1.36, natoTurretMat, -0.14, 1.15, 0);
     for (let i = 0; i < 4; i++) {
       const cz = -0.68 + i * 0.45;
       const loaded = i < ammo;
@@ -1624,9 +2094,25 @@ export function buildPvo3DAssembly(
         );
         cap.position.set(0.06, 2.52, cz);
         elevGroup.add(cap);
+      } else {
+        const bore = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.165, 0.165, 0.08, 14),
+          mats.openHoleMat,
+        );
+        bore.position.set(0.06, 2.51, cz);
+        elevGroup.add(bore);
       }
     }
     turret.add(elevGroup);
+    addHydraulicElevCylinder(turret, 0.46, -0.14, -0.48, -0.22, 0.82, -0.48, darkMetal, hydraulicChrome);
+    addHydraulicElevCylinder(turret, 0.46, -0.14, 0.48, -0.22, 0.82, 0.48, darkMetal, hydraulicChrome);
+    addUmbilicalCable(
+      turret,
+      new THREE.Vector3(0.32, -0.06, 0.62),
+      new THREE.Vector3(0.48, 0.5, 0.8),
+      new THREE.Vector3(-0.1, 0.9, 0.66),
+      umbilicalMat,
+    );
 
     return {
       chassis,
@@ -1637,39 +2123,38 @@ export function buildPvo3DAssembly(
   }
 
   // 'patriot' — Full Articulated M983 HEMTT 8x8 Tractor + Fifth Wheel + M860 Semi-Trailer +
-  // 4 Diagonally Splayed Outriggers w/ Circular Ground Footpads + Rear EPP Generator + M901 4x4 Rack!
-  // (Matches reference photo /assets/aistudio/image_2f9939d6.png!)
-  // 1) M983 HEMTT 8x8 Tractor (front +x side: x from +1.15 to +2.85)
+  // 4 Diagonally Splayed Outriggers w/ Circular Footpads + U-Shaped Turntable Cradle + Split 2+2 Quad-Pack!
   for (const wx of [1.22, 1.62, 2.28, 2.68]) {
-    for (const wz of [-0.74, 0.74]) {
-      addWheel(chassis, wx, 0.28, wz, 0.28, 0.22, tireMat, hullOlive, darkMetal, shadowMat);
+    for (const wz of [-0.76, 0.76]) {
+      addWheel(chassis, wx, 0.28, wz, 0.28, 0.22, tireMat, hullOlive, darkMetal, shadowMat, hydraulicChrome);
     }
   }
-  // Tractor spine frame & fifth-wheel hitch neck connecting to trailer
-  addBox(chassis, 2.35, 0.18, 1.18, darkMetal, 1.78, 0.42, 0);
-  addBox(chassis, 0.56, 0.12, 0.72, darkMetal, 0.94, 0.52, 0); // Fifth-wheel hitch plate
-  // M983 armored cab (wide boxy cab w/ split windshield, wipers, mirrors, roof hatches & bumper)
-  addBox(chassis, 0.98, 0.78, 1.42, natoMat, 2.36, 0.88, 0);
-  addBox(chassis, 0.08, 0.3, 0.54, glassMat, 2.85, 0.98, -0.34);
-  addBox(chassis, 0.08, 0.3, 0.54, glassMat, 2.85, 0.98, 0.34);
-  addBox(chassis, 0.06, 0.18, 1.12, meshGrilleMat, 2.86, 0.68, 0);
-  addBox(chassis, 0.14, 0.14, 1.48, darkMetal, 2.9, 0.44, 0);
-  addBox(chassis, 0.05, 0.1, 0.18, lightGlow, 2.86, 0.56, -0.52);
-  addBox(chassis, 0.05, 0.1, 0.18, lightGlow, 2.86, 0.56, 0.52);
+  addBox(chassis, 2.38, 0.18, 1.2, darkMetal, 1.78, 0.42, 0);
+  addBox(chassis, 0.58, 0.14, 0.78, darkMetal, 0.94, 0.52, 0);
+  addBox(chassis, 1.02, 0.78, 1.46, natoMat, 2.36, 0.88, 0);
+  addBox(chassis, 0.88, 0.05, 1.32, mats.patriotNoseMat, 2.35, 1.28, 0);
+  addBox(chassis, 0.08, 0.3, 0.54, glassMat, 2.86, 0.98, -0.34);
+  addBox(chassis, 0.08, 0.3, 0.54, glassMat, 2.86, 0.98, 0.34);
+  addBox(chassis, 0.06, 0.18, 1.12, perfMetalMat, 2.87, 0.68, 0);
+  addBox(chassis, 0.14, 0.14, 1.5, darkMetal, 2.91, 0.44, 0);
+  addCagedHeadlight(chassis, 2.87, 0.56, -0.52, lightGlow, darkMetal);
+  addCagedHeadlight(chassis, 2.87, 0.56, 0.52, lightGlow, darkMetal);
   addCabDetails(chassis, {
-    cabFrontX: 2.85,
-    cabRoofY: 1.27,
+    cabFrontX: 2.86,
+    cabRoofY: 1.3,
     cabCenterX: 2.36,
-    cabWidth: 1.42,
+    cabWidth: 1.46,
     glassY: 0.98,
-    hatchMat: hullOlive,
+    hatchMat: natoTurretMat,
     darkMetal,
-    steelMat: gunSteel,
+    steelMat: exhaustSteelMat,
+    perfMetal: perfMetalMat,
+    fuelTankPos: [1.55, 0.48, 0.72],
     includeWhip: false,
   });
-  // Tractor mid-chassis equipment boxes, fuel tanks, spare tire & vertical exhaust stacks behind cab
-  addBox(chassis, 0.82, 0.62, 1.38, hullOlive, 1.42, 0.78, 0);
-  addBox(chassis, 0.52, 0.06, 1.05, meshGrilleMat, 1.42, 1.11, 0);
+  addBox(chassis, 0.86, 0.62, 1.4, natoMat, 1.42, 0.78, 0);
+  addBox(chassis, 0.56, 0.06, 1.08, perfMetalMat, 1.42, 1.11, 0);
+  addBox(chassis, 0.36, 0.08, 0.42, mats.patriotBandMat, 1.62, 1.12, -0.44);
   for (const ez of [-0.66, 0.66]) {
     const stack = new THREE.Mesh(
       new THREE.CylinderGeometry(0.048, 0.048, 0.72, 10),
@@ -1677,65 +2162,91 @@ export function buildPvo3DAssembly(
     );
     stack.position.set(1.86, 1.08, ez);
     chassis.add(stack);
+    const shield = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.068, 0.068, 0.42, 10),
+      perfMetalMat,
+    );
+    shield.position.set(1.86, 1.04, ez);
+    chassis.add(shield);
   }
 
   // 2) M860 Semi-Trailer (rear -x side: x from -2.65 to +0.85)
   for (const wx of [-2.22, -1.72]) {
-    for (const wz of [-0.76, 0.76]) {
-      addWheel(chassis, wx, 0.28, wz, 0.28, 0.22, tireMat, hullOlive, darkMetal, shadowMat);
+    for (const wz of [-0.78, 0.78]) {
+      addWheel(chassis, wx, 0.28, wz, 0.28, 0.22, tireMat, hullOlive, darkMetal, shadowMat, hydraulicChrome);
     }
   }
-  // Long flatbed trailer deck + raised front gooseneck + side tool lockers
-  addBox(chassis, 3.45, 0.22, 1.48, natoMat, -0.92, 0.5, 0);
-  addBox(chassis, 0.88, 0.16, 1.24, darkMetal, 0.55, 0.58, 0);
-  addBox(chassis, 0.95, 0.34, 1.56, hullOlive, -0.45, 0.66, 0);
-  // 4 Diagonally X-Splayed Hydraulic Outriggers w/ Circular Footpads & Ground Contact Shadows!
-  addOutriggerLeg(chassis, -1.72, -0.68, -2.18, -1.32, 0.48, darkMetal, gunSteel, shadowMat, 0.22);
-  addOutriggerLeg(chassis, -1.72, 0.68, -2.18, 1.32, 0.48, darkMetal, gunSteel, shadowMat, 0.22);
-  addOutriggerLeg(chassis, 0.08, -0.68, 0.46, -1.3, 0.48, darkMetal, gunSteel, shadowMat, 0.22);
-  addOutriggerLeg(chassis, 0.08, 0.68, 0.46, 1.3, 0.48, darkMetal, gunSteel, shadowMat, 0.22);
+  addBox(chassis, 3.5, 0.22, 1.52, natoMat, -0.92, 0.5, 0);
+  addBox(chassis, 0.88, 0.16, 1.26, darkMetal, 0.55, 0.58, 0);
+  addBox(chassis, 0.98, 0.34, 1.58, hullOlive, -0.42, 0.66, 0);
+  addBox(chassis, 0.76, 0.08, 1.2, perfMetalMat, -0.42, 0.84, 0);
+  addOutriggerLeg(chassis, -1.68, -0.7, -2.08, -1.42, 0.48, mats.capLightMat, hydraulicChrome, shadowMat, 0.25);
+  addOutriggerLeg(chassis, -1.68, 0.7, -2.08, 1.42, 0.48, mats.capLightMat, hydraulicChrome, shadowMat, 0.25);
+  addOutriggerLeg(chassis, 0.08, -0.7, 0.42, -1.4, 0.48, mats.capLightMat, hydraulicChrome, shadowMat, 0.25);
+  addOutriggerLeg(chassis, 0.08, 0.7, 0.42, 1.4, 0.48, mats.capLightMat, hydraulicChrome, shadowMat, 0.25);
 
-  // Rear 15kW Diesel Generator EPP unit + louvers + rear mast dish + protruding side whip antenna!
-  addBox(chassis, 0.74, 0.66, 1.26, hullOlive, -2.26, 0.92, 0);
-  addBox(chassis, 0.52, 0.06, 0.92, meshGrilleMat, -2.26, 1.26, 0);
+  addBox(chassis, 0.78, 0.66, 1.3, natoMat, -2.26, 0.92, 0);
+  addBox(chassis, 0.54, 0.06, 0.94, perfMetalMat, -2.26, 1.26, 0);
   addBox(chassis, 0.42, 0.46, 0.46, mats.patriotCanMat, -2.42, 1.36, -0.22);
+  addBox(chassis, 0.3, 0.24, 0.38, darkMetal, -2.42, 1.28, 0.34);
   const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.02, 1.25, 8), darkMetal);
   ant.rotation.x = Math.PI / 2;
   ant.rotation.z = -0.18;
   ant.position.set(-2.05, 0.95, 1.05);
   chassis.add(ant);
 
-  // Turntable pedestal ring on trailer deck
-  const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.66, 0.2, 18), darkMetal);
-  ring.position.set(-0.78, 0.72, 0);
+  const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.7, 0.2, 20), mats.capLightMat);
+  ring.position.set(-0.82, 0.72, 0);
   chassis.add(ring);
 
-  // 3) Turret: Rotating elevation cradle + 4x4 canted rectangular M901 Patriot canisters w/ rib bands
+  // 3) Turret: Visible U-shaped Rear Elevation Cradle Ring + Hydraulic Cylinders + Umbilical Cables + Split 2+2 Quad-Pack!
+  const uArc = new THREE.Mesh(
+    new THREE.TorusGeometry(0.56, 0.11, 10, 20, Math.PI * 1.15),
+    mats.capLightMat,
+  );
+  uArc.rotation.x = Math.PI / 2;
+  uArc.rotation.z = Math.PI * 0.425;
+  uArc.position.set(-0.62, 0.24, 0);
+  turret.add(uArc);
+  addBox(turret, 0.85, 0.16, 0.18, mats.capLightMat, -0.22, 0.24, -0.56);
+  addBox(turret, 0.85, 0.16, 0.18, mats.capLightMat, -0.22, 0.24, 0.56);
+  addBox(turret, 0.26, 0.18, 0.95, darkMetal, -1.04, 0.26, 0);
+
   const cradle = new THREE.Group();
-  cradle.rotation.z = isMenuShowcase ? 0.64 : 0.66;
-  addBox(cradle, 1.38, 0.22, 1.36, darkMetal, 0, 0.11, 0);
+  cradle.rotation.z = isMenuShowcase ? 0.58 : 0.6;
+  addBox(cradle, 1.46, 0.2, 1.46, darkMetal, 0.06, 0.12, 0);
 
   const canMat = mats.patriotCanMat;
   const bandMat = mats.patriotBandMat;
   const noseCapMat = mats.patriotNoseMat;
   const openHoleMat = mats.openHoleMat;
 
+  const canisterZs = [-0.57, -0.22, 0.22, 0.57];
   for (let i = 0; i < 4; i++) {
-    const cz = -0.54 + i * 0.36;
+    const cz = canisterZs[i];
     const loaded = i < ammo;
-    // Upper+lower twin-stack quad-pack silhouette matching top-down 4x4 grid!
-    addBox(cradle, 2.35, 0.42, 0.3, loaded ? canMat : darkMetal, 0.22, 0.44, cz);
-    for (const bx of [-0.55, 0.0, 0.55, 1.08]) {
-      addBox(cradle, 0.09, 0.45, 0.33, bandMat, bx, 0.44, cz);
+    addBox(cradle, 2.42, 0.42, 0.3, loaded ? canMat : darkMetal, 0.24, 0.44, cz);
+    for (const bx of [-0.62, -0.04, 0.54, 1.12]) {
+      addBox(cradle, 0.085, 0.45, 0.325, bandMat, bx, 0.44, cz);
     }
-    addBox(cradle, 0.07, 0.34, 0.24, loaded ? noseCapMat : openHoleMat, 1.42, 0.44, cz);
+    addBox(cradle, 0.07, 0.35, 0.25, loaded ? noseCapMat : openHoleMat, 1.46, 0.44, cz);
+    addBox(cradle, 0.07, 0.35, 0.25, darkMetal, -0.97, 0.44, cz);
   }
   turret.add(cradle);
+  addHydraulicElevCylinder(turret, -0.45, 0.24, -0.56, 0.15, 0.62, -0.56, darkMetal, hydraulicChrome);
+  addHydraulicElevCylinder(turret, -0.45, 0.24, 0.56, 0.15, 0.62, 0.56, darkMetal, hydraulicChrome);
+  addUmbilicalCable(
+    turret,
+    new THREE.Vector3(-0.72, 0.18, 0.55),
+    new THREE.Vector3(-0.88, 0.48, 0.72),
+    new THREE.Vector3(-0.35, 0.58, 0.62),
+    umbilicalMat,
+  );
 
   return {
     chassis,
     turret,
-    turretAnchor: new THREE.Vector3(-0.78, 0.82, 0),
+    turretAnchor: new THREE.Vector3(-0.82, 0.82, 0),
     turretRotates: true,
   };
 }

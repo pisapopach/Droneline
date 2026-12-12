@@ -2,13 +2,14 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { RussianAircraftId } from '../data/airfields';
 import type { AirDefenseId, BuildingId, MunitionId } from '../data/munitions';
-import { buildBuilding3DGroup } from './threeBuildingModels';
+import { buildAirfieldMap3DGroup, buildBuilding3DGroup } from './threeBuildingModels';
 import {
   buildAircraft3DGroup,
   buildMunition3DGroup,
+  buildSamInterceptor3DGroup,
   setMunitionTextureAnisotropy,
 } from './threeMunitionModels';
-import { buildLauncher3DAssembly } from './threeLauncherModels';
+import { buildLauncher3DAssembly, buildNavalShip3DAssembly } from './threeLauncherModels';
 import { buildPvo3DAssembly } from './threePvoModels';
 import { setTextureMaxAnisotropy } from './threeTextures';
 
@@ -17,6 +18,7 @@ const Y_AXIS = new THREE.Vector3(0, 1, 0);
 interface BakerContext {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
+  sun: THREE.DirectionalLight;
   envTexture: THREE.Texture;
   isSoftwareGl: boolean;
 }
@@ -55,7 +57,7 @@ function getBakerContext(): BakerContext | null {
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
+    renderer.toneMappingExposure = 1.12;
     renderer.setPixelRatio(1);
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -71,17 +73,17 @@ function getBakerContext(): BakerContext | null {
     scene.environment = envTexture;
     pmremGenerator.dispose();
 
-    // 3-point balanced outdoor tactical lighting rig (warm sun from NW, cool hemisphere fill, subtle rim)
-    const hemi = new THREE.HemisphereLight(0xbfe0ff, 0x3b352c, 0.95);
+    // Natural balanced overcast-daylight tactical lighting rig (warm sun, neutral sky fill)
+    const hemi = new THREE.HemisphereLight(0xdce6f0, 0x454038, 0.92);
     scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfff1dc, 2.35);
-    sun.position.set(-7, 12, -5.5);
+    const sun = new THREE.DirectionalLight(0xfff4e4, 2.35);
+    sun.position.set(-7.5, 11.8, -5.6);
     sun.castShadow = !isSoftwareGl;
     sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 30;
-    const d = 4.2;
+    sun.shadow.camera.far = 32;
+    const d = 4.25;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
@@ -90,11 +92,11 @@ function getBakerContext(): BakerContext | null {
     sun.shadow.normalBias = 0.02;
     scene.add(sun);
 
-    const rim = new THREE.DirectionalLight(0x93c5fd, 0.72);
+    const rim = new THREE.DirectionalLight(0xcbd5e1, 0.58);
     rim.position.set(6, 5, 7);
     scene.add(rim);
 
-    bakerCtx = { renderer, scene, envTexture, isSoftwareGl };
+    bakerCtx = { renderer, scene, sun, envTexture, isSoftwareGl };
     return bakerCtx;
   } catch {
     bakerCtx = null;
@@ -140,9 +142,9 @@ export function bakeBuilding3DCanvas(id: BuildingId | 'airfield'): HTMLCanvasEle
   const H = 434;
   ctx3d.renderer.setSize(W, H, false);
 
-  const camera = new THREE.PerspectiveCamera(31, W / H, 0.5, 40);
-  camera.position.set(6.75, 5.85, 6.75);
-  camera.lookAt(0, 0.62, 0);
+  const camera = new THREE.PerspectiveCamera(31, W / H, 0.5, 45);
+  camera.position.set(7.25, 6.18, 7.25);
+  camera.lookAt(0, 0.72, 0);
   camera.updateProjectionMatrix();
 
   const model = buildBuilding3DGroup(id);
@@ -150,6 +152,50 @@ export function bakeBuilding3DCanvas(id: BuildingId | 'airfield'): HTMLCanvasEle
   model.rotation.y = 0;
   ctx3d.scene.add(model);
   ctx3d.renderer.render(ctx3d.scene, camera);
+
+  const result = copyRendererToCanvas(ctx3d.renderer, W, H);
+  ctx3d.scene.remove(model);
+  disposeGroup(model);
+  return result;
+}
+
+export const AIRFIELD_MAP_HALF_W = 4.95;
+export const AIRFIELD_MAP_RUNWAY_HALF_W = 4.15;
+
+export function bakeAirfieldMap3DCanvas(): HTMLCanvasElement | null {
+  const ctx3d = getBakerContext();
+  if (!ctx3d) return null;
+
+  const W = 800;
+  const H = 400;
+  ctx3d.renderer.setSize(W, H, false);
+
+  const halfW = AIRFIELD_MAP_HALF_W;
+  const halfH = halfW * (H / W); // 2.475
+  const camera = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 0.5, 40);
+  camera.up.set(0, 0, -1);
+  camera.position.set(0, 14.0, 1.55);
+  camera.lookAt(0, 0.18, 0);
+  camera.updateProjectionMatrix();
+
+  // Temporarily widen directional shadow frustum to cover the full 9.36-unit airfield
+  const sc = ctx3d.sun.shadow.camera;
+  const prevD = sc.right;
+  sc.left = -5.6;
+  sc.right = 5.6;
+  sc.top = 5.6;
+  sc.bottom = -5.6;
+  sc.updateProjectionMatrix();
+
+  const model = buildAirfieldMap3DGroup();
+  ctx3d.scene.add(model);
+  ctx3d.renderer.render(ctx3d.scene, camera);
+
+  sc.left = -prevD;
+  sc.right = prevD;
+  sc.top = prevD;
+  sc.bottom = -prevD;
+  sc.updateProjectionMatrix();
 
   const result = copyRendererToCanvas(ctx3d.renderer, W, H);
   ctx3d.scene.remove(model);
@@ -197,8 +243,8 @@ export function bakeMunitionMenu3DCanvas(id: MunitionId): HTMLCanvasElement | nu
   const ctx3d = getBakerContext();
   if (!ctx3d) return null;
 
-  const W = 380;
-  const H = 220;
+  const W = 440;
+  const H = 256;
   ctx3d.renderer.setSize(W, H, false);
 
   const camera = new THREE.PerspectiveCamera(28, W / H, 0.5, 40);
@@ -224,7 +270,7 @@ export function bakeMunitionMenu3DCanvas(id: MunitionId): HTMLCanvasElement | nu
     camera.position.set(2.15, 1.55, 4.15);
     camera.lookAt(0.04, 0.02, 0);
     model.rotation.set(0.08, -0.38, 0.05);
-  } else if (id === 'bober' || id === 'lyutyi' || id === 'recon-drone' || id === 'orlan-recon') {
+  } else if (id === 'bober' || id === 'lyutyi' || id === 'fp-1' || id === 'recon-drone' || id === 'orlan-recon') {
     // Elevated 3/4 showcase revealing twin booms/winglets/gear or canards & exposed boxer engine
     camera.position.set(2.55, 1.85, 4.35);
     camera.lookAt(0, -0.04, 0);
@@ -240,10 +286,15 @@ export function bakeMunitionMenu3DCanvas(id: MunitionId): HTMLCanvasElement | nu
     camera.lookAt(0, 0, 0);
     model.rotation.y = -0.35;
   } else if (id === 'geran-5') {
-    // Showcase 3/4 view matching NV infographic (cylindrical fuselage, long straight wings, twin H-tail, dorsal pod & belly jet)
+    // Showcase 3/4 view matching Geran-5 (cylindrical black fuselage, long straight wings, twin H-tail, dorsal pod & belly jet)
     camera.position.set(2.45, 2.05, 4.15);
     camera.lookAt(0, 0.03, 0);
     model.rotation.set(0.08, -0.42, 0.04);
+  } else if (id === 'geran-5-k5k') {
+    // Showcase 3/4 view matching Geran-5 K5-K NV infographic (grey cruise fuselage, swept high-wing, single vertical fin, tan TRD-200 nozzle)
+    camera.position.set(2.22, 1.82, 3.88);
+    camera.lookAt(-0.04, 0.06, 0);
+    model.rotation.set(0.08, -0.44, 0.04);
   } else if (id === 'heli-ammo') {
     // 3/4 showcase angle showing olive ammo box and linked brass cartridge belt
     camera.position.set(2.05, 1.45, 3.65);
@@ -274,13 +325,14 @@ export function bakeMunitionTopDown3DCanvas(id: MunitionId): HTMLCanvasElement |
   const ctx3d = getBakerContext();
   if (!ctx3d) return null;
 
-  const W = 220;
-  const H = 150;
+  const W = 400;
+  const H = 270;
   ctx3d.renderer.setSize(W, H, false);
 
   const aspect = W / H;
   const isWideWing =
     id === 'lyutyi' ||
+    id === 'fp-1' ||
     id === 'recon-drone' ||
     id === 'orlan-recon' ||
     id === 'bober' ||
@@ -288,6 +340,7 @@ export function bakeMunitionTopDown3DCanvas(id: MunitionId): HTMLCanvasElement |
     id === 'flamingo' ||
     id === 'palyanytsya' ||
     id === 'geran-5' ||
+    id === 'geran-5-k5k' ||
     id === 'kh101' ||
     id === 'storm-shadow';
   const halfH = id === 'airstrike' || id === 'su57-kab' ? 2.65 : isWideWing ? 2.15 : 1.88;
@@ -300,7 +353,7 @@ export function bakeMunitionTopDown3DCanvas(id: MunitionId): HTMLCanvasElement |
     30,
   );
   camera.up.set(0, 0, -1);
-  camera.position.set(0, 8.5, 0.32);
+  camera.position.set(0, 10.2, 0.22);
   camera.lookAt(0, 0, 0);
   camera.updateProjectionMatrix();
 
@@ -318,8 +371,42 @@ export function bakeMunitionTopDown3DCanvas(id: MunitionId): HTMLCanvasElement |
     id === 'r77' ||
     id === 'aasm-hammer'
   ) {
-    model.rotation.x = -0.32;
+    model.rotation.x = -0.3;
   }
+  ctx3d.scene.add(model);
+  ctx3d.renderer.render(ctx3d.scene, camera);
+
+  const result = copyRendererToCanvas(ctx3d.renderer, W, H);
+  ctx3d.scene.remove(model);
+  disposeGroup(model);
+  return result;
+}
+
+export function bakeSamInterceptor3DCanvas(airDefenseId?: AirDefenseId): HTMLCanvasElement | null {
+  const ctx3d = getBakerContext();
+  if (!ctx3d) return null;
+
+  const W = 240;
+  const H = 128;
+  ctx3d.renderer.setSize(W, H, false);
+
+  const aspect = W / H;
+  const halfH = 0.92;
+  const camera = new THREE.OrthographicCamera(
+    -halfH * aspect,
+    halfH * aspect,
+    halfH,
+    -halfH,
+    0.5,
+    30,
+  );
+  camera.up.set(0, 0, -1);
+  camera.position.set(0, 9.2, 0.14);
+  camera.lookAt(0, 0, 0);
+  camera.updateProjectionMatrix();
+
+  const model = buildSamInterceptor3DGroup(airDefenseId);
+  model.rotation.x = -0.24;
   ctx3d.scene.add(model);
   ctx3d.renderer.render(ctx3d.scene, camera);
 
@@ -364,14 +451,14 @@ export function bakeAircraftTopDown3DCanvas(id: RussianAircraftId): HTMLCanvasEl
   const ctx3d = getBakerContext();
   if (!ctx3d) return null;
 
-  const W = 240;
-  const H = 180;
+  const W = 360;
+  const H = 270;
   ctx3d.renderer.setSize(W, H, false);
 
   const aspect = W / H;
   const isHeli = id === 'ka52-hunter' || id === 'mi8-hunter' || id === 'mi28nm';
   const isWide = id === 'orion' || id === 'tu95' || id === 'tu160';
-  const halfH = isWide ? 2.55 : isHeli ? 2.35 : 2.15;
+  const halfH = isWide ? 2.52 : isHeli ? 2.32 : 2.12;
   const camera = new THREE.OrthographicCamera(
     -halfH * aspect,
     halfH * aspect,
@@ -381,7 +468,7 @@ export function bakeAircraftTopDown3DCanvas(id: RussianAircraftId): HTMLCanvasEl
     30,
   );
   camera.up.set(0, 0, -1);
-  camera.position.set(0, 9.0, 0.45);
+  camera.position.set(0, 9.6, 0.36);
   camera.lookAt(0, 0, 0);
   camera.updateProjectionMatrix();
 
@@ -396,9 +483,9 @@ export function bakeAircraftTopDown3DCanvas(id: RussianAircraftId): HTMLCanvasEl
 }
 
 const DIRECTION_BINS = 16; // Every 22.5 deg -> max 11.25 deg residual rotation
-const PVO_MAP_SIZE = 224;
-const RU_PVO_ORTHO_HALF = 3.25;
-const RU_PVO_CAM_POS = new THREE.Vector3(0, 9.6, 0.72);
+const PVO_MAP_SIZE = 320;
+const RU_PVO_ORTHO_HALF = 3.28;
+const RU_PVO_CAM_POS = new THREE.Vector3(0, 12.2, 0.08);
 const RU_PVO_CAM_LOOK = new THREE.Vector3(0, 0, 0);
 
 let sharedRuTopDownCam: THREE.OrthographicCamera | null = null;
@@ -590,7 +677,7 @@ export function getPvo3DMapLayers(
 // GROUND STRIKE LAUNCHER 3D DIRECTIONAL MAP SPRITE BAKER
 // ============================================================================
 
-const LAUNCHER_ORTHO_HALF = 3.55;
+const LAUNCHER_ORTHO_HALF = 3.9;
 let sharedLauncherCam: THREE.OrthographicCamera | null = null;
 function getTopDownLauncherOrthoCam(): THREE.OrthographicCamera {
   if (sharedLauncherCam) return sharedLauncherCam;
@@ -615,9 +702,9 @@ const launcherAssemblyPool = new Map<string, THREE.Group>();
 function normalizeLauncherAmmoKey(id: MunitionId, ammo: number): number {
   const rounded = Math.max(0, Math.round(ammo));
   if (id === 'iskander' || id === 'sapsan' || id === 'flamingo') return Math.min(2, rounded);
-  if (id === 'neptune' || id === 'shahed-238' || id === 'geran-5' || id === 'palyanytsya') return Math.min(4, rounded);
+  if (id === 'neptune' || id === 'shahed-238' || id === 'geran-5' || id === 'geran-5-k5k' || id === 'palyanytsya') return Math.min(4, rounded);
   if (id === 'shahed-136' || id === 'peklo') return Math.min(5, rounded);
-  if (id === 'lyutyi' || id === 'bober' || id === 'recon-drone' || id === 'orlan-recon') return Math.min(3, rounded);
+  if (id === 'lyutyi' || id === 'fp-1' || id === 'bober' || id === 'recon-drone' || id === 'orlan-recon') return Math.min(3, rounded);
   return Math.min(4, rounded);
 }
 
@@ -625,19 +712,24 @@ export function getLauncher3DMapSprite(
   id: MunitionId,
   angleRad: number,
   ammo: number,
+  erectProgress = 0,
 ): { sprite: HTMLCanvasElement; binRad: number } | null {
   const ctx3d = getBakerContext();
   if (!ctx3d) return null;
 
   const ammoKey = normalizeLauncherAmmoKey(id, ammo);
+  const erectStep =
+    id === 'iskander' || id === 'sapsan'
+      ? Math.round(Math.max(0, Math.min(1, erectProgress)) * 6)
+      : 0;
   const { bin, binRad } = quantizeAngleBin(angleRad);
-  const cacheKey = `${id}_${bin}_${ammoKey}`;
+  const cacheKey = `${id}_${bin}_${ammoKey}_${erectStep}`;
   let sprite = launcherSpriteCache.get(cacheKey);
   if (!sprite) {
-    const poolKey = `${id}_${ammoKey}`;
+    const poolKey = `${id}_${ammoKey}_${erectStep}`;
     let group = launcherAssemblyPool.get(poolKey);
     if (!group) {
-      group = buildLauncher3DAssembly(id, ammoKey);
+      group = buildLauncher3DAssembly(id, ammoKey, erectStep / 6);
       launcherAssemblyPool.set(poolKey, group);
     }
     const cam = getTopDownLauncherOrthoCam();
@@ -651,3 +743,96 @@ export function getLauncher3DMapSprite(
   }
   return { sprite, binRad };
 }
+
+// ============================================================================
+// NAVAL FRIGATE ("ADMIRAL MAKAROV" #799) TOP-DOWN 3D MAP & MENU SPRITE BAKER
+// ============================================================================
+
+const SHIP_ORTHO_HALF = 4.15;
+let sharedShipCam: THREE.OrthographicCamera | null = null;
+function getTopDownShipOrthoCam(): THREE.OrthographicCamera {
+  if (sharedShipCam) return sharedShipCam;
+  sharedShipCam = new THREE.OrthographicCamera(
+    -SHIP_ORTHO_HALF,
+    SHIP_ORTHO_HALF,
+    SHIP_ORTHO_HALF,
+    -SHIP_ORTHO_HALF,
+    0.5,
+    30,
+  );
+  sharedShipCam.position.copy(RU_PVO_CAM_POS);
+  sharedShipCam.lookAt(RU_PVO_CAM_LOOK);
+  sharedShipCam.updateProjectionMatrix();
+  sharedShipCam.updateMatrixWorld();
+  return sharedShipCam;
+}
+
+const shipSpriteCache = new Map<string, HTMLCanvasElement>();
+const shipAssemblyPool = new Map<string, THREE.Group>();
+
+export function bakeNavalShipMenu3DCanvas(): HTMLCanvasElement | null {
+  const ctx3d = getBakerContext();
+  if (!ctx3d) return null;
+
+  const W = 440;
+  const H = 220;
+  ctx3d.renderer.setSize(W, H, false);
+
+  const aspect = W / H;
+  const halfH = 1.92;
+  const cam = new THREE.OrthographicCamera(
+    -halfH * aspect,
+    halfH * aspect,
+    halfH,
+    -halfH,
+    0.5,
+    30,
+  );
+  cam.up.set(0, 0, -1);
+  // Crisp top-down showcase with tiny angle revealing stealth hull flare, A-190 gun, UKSK VLS, Fregat radar & helipad
+  cam.position.set(0, 11.2, 1.35);
+  cam.lookAt(0.05, 0.36, 0);
+  cam.updateProjectionMatrix();
+
+  const model = buildNavalShip3DAssembly(8, 0);
+  ctx3d.scene.add(model);
+  ctx3d.renderer.render(ctx3d.scene, cam);
+
+  const result = copyRendererToCanvas(ctx3d.renderer, W, H);
+  ctx3d.scene.remove(model);
+  disposeGroup(model);
+  return result;
+}
+
+export function getNavalShip3DMapSprite(
+  angleRad: number,
+  ammo: number,
+  vlsOpenProgress = 0,
+): { sprite: HTMLCanvasElement; binRad: number } | null {
+  const ctx3d = getBakerContext();
+  if (!ctx3d) return null;
+
+  const ammoKey = Math.max(0, Math.min(8, Math.round(ammo)));
+  const vlsStep = Math.round(Math.max(0, Math.min(1, vlsOpenProgress)) * 4);
+  const { bin, binRad } = quantizeAngleBin(angleRad);
+  const cacheKey = `ship_${bin}_${ammoKey}_${vlsStep}`;
+  let sprite = shipSpriteCache.get(cacheKey);
+  if (!sprite) {
+    const poolKey = `ship_${ammoKey}_${vlsStep}`;
+    let group = shipAssemblyPool.get(poolKey);
+    if (!group) {
+      group = buildNavalShip3DAssembly(ammoKey, vlsStep / 4);
+      shipAssemblyPool.set(poolKey, group);
+    }
+    const cam = getTopDownShipOrthoCam();
+    ctx3d.renderer.setSize(PVO_MAP_SIZE, PVO_MAP_SIZE, false);
+    group.rotation.y = -binRad;
+    ctx3d.scene.add(group);
+    ctx3d.renderer.render(ctx3d.scene, cam);
+    sprite = copyRendererToCanvas(ctx3d.renderer, PVO_MAP_SIZE, PVO_MAP_SIZE);
+    ctx3d.scene.remove(group);
+    shipSpriteCache.set(cacheKey, sprite);
+  }
+  return { sprite, binRad };
+}
+

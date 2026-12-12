@@ -10,6 +10,7 @@ export interface SmoothTileOptions extends L.GridLayerOptions {
   maxNativeZoom: number;
   transparent?: boolean;
   crossOrigin?: boolean;
+  shouldLoad?: () => boolean;
   clipPolygonsProvider?: (z: number, x: number, y: number) => TileClipPolygonsResult;
   tileTransform?: (
     img: HTMLImageElement,
@@ -144,52 +145,49 @@ export function transformDarkGrayToNightCityLights(
     const tileSeed = ((tx * 83492791) ^ (ty * 2971215073) ^ (z * 49979687)) >>> 0;
 
     if (z <= 11) {
-      // Regional/city-scale view (z=8..11): urban polygons are ~77..82, roads >=83, rural fields <=74, sea ~35
+      // Regional/city-scale view (z=6..11): extract crisp highway webs & dense urban streetlamp pinpoints with zero hazy mud
       for (let p = 0; p < TILE_CELLS; p++) {
         const q = p << 2;
         const v = (srcData[q] * 77 + srcData[q + 1] * 150 + srcData[q + 2] * 29) >> 8;
-        if (v < 77) continue;
+        if (v < 76) continue;
 
         const x = p & 255;
         const y = p >> 8;
         const h = ((x * 73856093) ^ (y * 19349663) ^ tileSeed) >>> 0;
 
-        if (v >= 92) {
+        if (v >= 89) {
+          // Primary motorways & major arterial corridors: bright warm-white ribbons
           out[q] = 255;
-          out[q + 1] = 247;
-          out[q + 2] = 216;
-          out[q + 3] = 240;
-        } else if (v >= 83) {
-          if ((h % 5) < 2) {
+          out[q + 1] = 250;
+          out[q + 2] = 224;
+          out[q + 3] = 250;
+        } else if (v >= 82) {
+          // Secondary highways & urban ring roads
+          if ((h % 7) < 5) {
             out[q] = 255;
             out[q + 1] = 236;
             out[q + 2] = 176;
-            out[q + 3] = 225;
+            out[q + 3] = 228;
           } else {
-            out[q] = 242;
-            out[q + 1] = 184;
-            out[q + 2] = 78;
-            out[q + 3] = 115;
+            out[q] = 250;
+            out[q + 1] = 198;
+            out[q + 2] = 96;
+            out[q + 3] = 152;
           }
         } else {
-          // Dense urban footprint points inside city borders (keeps rural countryside dark)
-          const mod = z <= 9 ? 7 : 10;
+          // Dense urban pinpoint streetlamps inside city borders (keeps rural terrain obsidian black)
+          const mod = z <= 8 ? 5 : z <= 10 ? 6 : 8;
           if ((h % mod) === 0) {
             if (((h >>> 8) & 7) === 0) {
-              out[q] = 246;
-              out[q + 1] = 250;
+              out[q] = 248;
+              out[q + 1] = 252;
               out[q + 2] = 255;
             } else {
               out[q] = 255;
               out[q + 1] = 228;
-              out[q + 2] = 152;
+              out[q + 2] = 150;
             }
-            out[q + 3] = 155 + ((h >>> 12) & 63);
-          } else if (v >= 78) {
-            out[q] = 212;
-            out[q + 1] = 148;
-            out[q + 2] = 56;
-            out[q + 3] = 24;
+            out[q + 3] = 178 + ((h >>> 12) & 75);
           }
         }
       }
@@ -204,7 +202,7 @@ export function transformDarkGrayToNightCityLights(
       const q = p << 2;
       const v = (srcData[q] * 77 + srcData[q + 1] * 150 + srcData[q + 2] * 29) >> 8;
       bufLuma[p] = v;
-      if (v >= 85) bufStreet[p] = 1;
+      if (v >= 84) bufStreet[p] = 1;
     }
 
     // Fast separable 19x19 (radius 9) street-density filter: identifies dense urban blocks vs open countryside
@@ -233,7 +231,7 @@ export function transformDarkGrayToNightCityLights(
       }
     }
 
-    const urbanChance = z <= 12 ? 15 : 18;
+    const urbanChance = z <= 12 ? 12 : 15;
     for (let p = 0; p < TILE_CELLS; p++) {
       const v = bufLuma[p];
       if (v < 74) continue;
@@ -242,55 +240,55 @@ export function transformDarkGrayToNightCityLights(
       const y = p >> 8;
       const h = ((x * 73856093) ^ (y * 19349663) ^ tileSeed) >>> 0;
 
-      if (v >= 97) {
+      if (v >= 95) {
         // Main city avenues, boulevards & major intersections
-        const t = Math.min(1, (v - 97) / 28);
-        bufA[p] = 0.78 + t * 0.22;
+        const t = Math.min(1, (v - 95) / 28);
+        bufA[p] = 0.84 + t * 0.16;
         if ((h & 7) === 0) {
           bufR[p] = 255;
           bufG[p] = 254;
-          bufB[p] = 244;
+          bufB[p] = 246;
         } else {
           bufR[p] = 255;
-          bufG[p] = 240;
-          bufB[p] = 192;
+          bufG[p] = 242;
+          bufB[p] = 198;
         }
-      } else if (v >= 85) {
+      } else if (v >= 84) {
         // Secondary & residential streets: crisp bead chains of streetlights + warm sodium strip
-        const t = (v - 85) / 12;
-        if ((h % 6) < 2) {
-          bufA[p] = 0.62 + t * 0.36;
+        const t = (v - 84) / 11;
+        if ((h % 5) < 2) {
+          bufA[p] = 0.68 + t * 0.30;
           bufR[p] = 255;
           bufG[p] = 238;
-          bufB[p] = 180;
-        } else if ((h % 13) === 0) {
-          bufA[p] = 0.5 + t * 0.35;
-          bufR[p] = 246;
-          bufG[p] = 251;
+          bufB[p] = 182;
+        } else if ((h % 11) === 0) {
+          bufA[p] = 0.56 + t * 0.34;
+          bufR[p] = 248;
+          bufG[p] = 252;
           bufB[p] = 255;
         } else {
-          bufA[p] = 0.2 + t * 0.22;
-          bufR[p] = 240;
-          bufG[p] = 180;
-          bufB[p] = 74;
-        }
-      } else if (v >= 79 && z >= 13) {
-        // Real urban building footprints at z >= 13
-        if ((h % 11) === 0) {
-          bufA[p] = 0.58;
-          bufR[p] = 255;
-          bufG[p] = 228;
-          bufB[p] = 148;
-        } else if ((h % 29) === 1) {
-          bufA[p] = 0.44;
+          bufA[p] = 0.24 + t * 0.24;
           bufR[p] = 245;
-          bufG[p] = 249;
+          bufG[p] = 186;
+          bufB[p] = 82;
+        }
+      } else if (v >= 78 && z >= 13) {
+        // Real urban building footprints at z >= 13
+        if ((h % 9) === 0) {
+          bufA[p] = 0.64;
+          bufR[p] = 255;
+          bufG[p] = 232;
+          bufB[p] = 154;
+        } else if ((h % 23) === 1) {
+          bufA[p] = 0.48;
+          bufR[p] = 246;
+          bufG[p] = 250;
           bufB[p] = 255;
         }
-      } else if (bufDensity[p] >= 18) {
+      } else if (bufDensity[p] >= 16) {
         // Dense residential quarters between streets (parks v <= 73 & rural fields stay dark)
         if ((h % urbanChance) === 0) {
-          const urbanStrength = Math.min(1, (bufDensity[p] - 18) / 48);
+          const urbanStrength = Math.min(1, (bufDensity[p] - 16) / 46);
           bufA[p] = (0.34 + urbanStrength * 0.42) * ((((h >>> 8) & 15) / 15) * 0.55 + 0.45);
           if (((h >>> 12) & 7) === 0) {
             bufR[p] = 246;
@@ -408,6 +406,40 @@ function resolveTileUrl(
     .replace('{y}', String(y));
 }
 
+// Frame-budgeted queue for pixel-heavy tileTransform jobs so panning stays locked at 60fps
+const pendingTransformJobs: Array<() => void> = [];
+let transformRafScheduled = false;
+
+function pumpTransformJobs() {
+  transformRafScheduled = false;
+  const startMs = typeof performance !== 'undefined' ? performance.now() : 0;
+  let processed = 0;
+  while (pendingTransformJobs.length > 0 && processed < 2) {
+    const next = pendingTransformJobs.shift();
+    next?.();
+    processed++;
+    if (typeof performance !== 'undefined' && performance.now() - startMs >= 3.2) {
+      break;
+    }
+  }
+  if (pendingTransformJobs.length > 0 && typeof requestAnimationFrame !== 'undefined') {
+    transformRafScheduled = true;
+    requestAnimationFrame(pumpTransformJobs);
+  }
+}
+
+function scheduleTransformJob(job: () => void) {
+  pendingTransformJobs.push(job);
+  if (typeof requestAnimationFrame === 'undefined') {
+    const next = pendingTransformJobs.shift();
+    next?.();
+    return;
+  }
+  if (transformRafScheduled) return;
+  transformRafScheduled = true;
+  requestAnimationFrame(pumpTransformJobs);
+}
+
 function loadTileImage(
   styleKey: string,
   template: string,
@@ -436,9 +468,16 @@ function loadTileImage(
     img.onload = () => {
       inFlightLoads.delete(key);
       if (img.naturalWidth > 0) {
-        const finalTile: CachedTile = (tileTransform ? tileTransform(img, z, x, y) : null) ?? img;
-        setCachedTile(key, z, finalTile);
-        resolve(finalTile);
+        if (!tileTransform) {
+          setCachedTile(key, z, img);
+          resolve(img);
+          return;
+        }
+        scheduleTransformJob(() => {
+          const finalTile: CachedTile = tileTransform(img, z, x, y) ?? img;
+          setCachedTile(key, z, finalTile);
+          resolve(finalTile);
+        });
       } else {
         resolve(null);
       }
@@ -479,15 +518,17 @@ export function prewarmTheaterOverviewTiles(
 
 /**
  * Synchronous canvas fallback drawer:
- * Draws highest-resolution cached ancestor quadrant (or child mosaic on zoom-out)
- * onto the tile <canvas> BEFORE it enters the DOM, eliminating black frames on zoom.
+ * Draws highest-resolution cached ancestor quadrant (or child tile/mosaic on zoom-out)
+ * onto the tile <canvas> BEFORE it enters the DOM, eliminating black frames on zoom/pan.
  */
 function paintFallbackFromCache(
   ctx: CanvasRenderingContext2D,
   styleKey: string,
-  z: number,
-  x: number,
-  y: number,
+  reqZ: number,
+  gridZ: number,
+  rawX: number,
+  rawY: number,
+  gridScaleDiff: number,
   tileSize: number,
   transparent: boolean,
 ): boolean {
@@ -499,17 +540,21 @@ function paintFallbackFromCache(
   }
 
   // 1. Check highest-resolution cached ancestor tile (zooming in / panning)
-  for (let dz = 1; dz <= z; dz++) {
-    const az = z - dz;
-    const scale = 1 << dz;
-    const ax = Math.floor(x / scale);
-    const ay = Math.floor(y / scale);
-    const key = makeCacheKey(styleKey, az, ax, ay);
+  let drewCloseAncestor = false;
+  for (let dz = 1; dz <= reqZ; dz++) {
+    const az = reqZ - dz;
+    const shiftFromAz = gridZ - az;
+    const scale = 1 << shiftFromAz;
+    const ax = Math.floor(rawX / scale);
+    const ay = Math.floor(rawY / scale);
+    const azWrap = 1 << az;
+    const normAx = ((ax % azWrap) + azWrap) % azWrap;
+    const key = makeCacheKey(styleKey, az, normAx, ay);
     const ancestor = imageCache.get(key);
     if (isTileReady(ancestor)) {
       const dims = getTileDims(ancestor);
-      const ox = x - ax * scale;
-      const oy = y - ay * scale;
+      const ox = rawX - ax * scale;
+      const oy = rawY - ay * scale;
       const sw = dims.w / scale;
       const sh = dims.h / scale;
       ctx.drawImage(
@@ -524,21 +569,36 @@ function paintFallbackFromCache(
         tileSize,
       );
       drewAnything = true;
+      drewCloseAncestor = dz === 1;
       break;
     }
   }
 
-  // 2. Check immediate cached children (z+1) for crisp mosaic when zooming out
-  const childZ = z + 1;
-  const half = tileSize / 2;
-  for (let dx = 0; dx < 2; dx++) {
-    for (let dy = 0; dy < 2; dy++) {
-      const cx = x * 2 + dx;
-      const cy = y * 2 + dy;
-      const childTile = imageCache.get(makeCacheKey(styleKey, childZ, cx, cy));
+  // 2. Check immediate cached children (reqZ+1) when zooming out
+  if (!drewCloseAncestor) {
+    const childZ = reqZ + 1;
+    const childWrap = 1 << childZ;
+    if (gridScaleDiff === 1) {
+      // 128px sub-tile at native zoom maps 1:1 to a single cached 256px child tile at reqZ+1
+      const normCx = ((rawX % childWrap) + childWrap) % childWrap;
+      const childTile = imageCache.get(makeCacheKey(styleKey, childZ, normCx, rawY));
       if (isTileReady(childTile)) {
-        ctx.drawImage(childTile, dx * half, dy * half, half, half);
+        ctx.drawImage(childTile, 0, 0, tileSize, tileSize);
         drewAnything = true;
+      }
+    } else if (gridScaleDiff === 0) {
+      const half = tileSize / 2;
+      for (let dx = 0; dx < 2; dx++) {
+        for (let dy = 0; dy < 2; dy++) {
+          const cx = rawX * 2 + dx;
+          const cy = rawY * 2 + dy;
+          const normCx = ((cx % childWrap) + childWrap) % childWrap;
+          const childTile = imageCache.get(makeCacheKey(styleKey, childZ, normCx, cy));
+          if (isTileReady(childTile)) {
+            ctx.drawImage(childTile, dx * half, dy * half, half, half);
+            drewAnything = true;
+          }
+        }
       }
     }
   }
@@ -581,9 +641,29 @@ function applyGeoClipToTileCanvas(
   ctx.clip('evenodd');
 }
 
+interface GridLayerInternal {
+  _map?: L.Map;
+  _tileZoom?: number;
+  _loading?: boolean;
+  _level?: { el: HTMLElement };
+  _tiles: Record<string, { el: HTMLElement; coords: L.Coords; current?: boolean; loaded?: number }>;
+  _clampZoom: (zoom: number) => number;
+  _getTiledPixelBounds: (center: L.LatLng) => L.Bounds;
+  _pxBoundsToTileRange: (bounds: L.Bounds) => L.Bounds;
+  _isValidTile: (coords: L.Coords) => boolean;
+  _tileCoordsToKey: (coords: L.Coords) => string;
+  _addTile: (coords: L.Coords, container: DocumentFragment | HTMLElement) => void;
+  _setZoomTransforms: (center: L.LatLng, zoom: number) => void;
+  _setView: (center: L.LatLng, zoom: number, noPrune?: boolean, noUpdate?: boolean) => void;
+  _pruneTiles: () => void;
+}
+
 export class SmoothCachedTileLayer extends L.GridLayer {
   private tileOpts: SmoothTileOptions;
   private isZoomActiveFn: () => boolean;
+  private pendingTileQueue: L.Coords[] = [];
+  private pendingTileZoom: number | undefined = undefined;
+  private pendingQueueRafId: number | null = null;
 
   constructor(options: SmoothTileOptions, isZoomActiveFn: () => boolean) {
     super(options);
@@ -591,30 +671,67 @@ export class SmoothCachedTileLayer extends L.GridLayer {
     this.isZoomActiveFn = isZoomActiveFn;
   }
 
+  private cancelPendingQueue() {
+    this.pendingTileQueue = [];
+    if (this.pendingQueueRafId !== null && typeof cancelAnimationFrame !== 'undefined') {
+      cancelAnimationFrame(this.pendingQueueRafId);
+    }
+    this.pendingQueueRafId = null;
+  }
+
+  onRemove(map: L.Map): this {
+    this.cancelPendingQueue();
+    return super.onRemove(map);
+  }
+
+  protected _noTilesToLoad(): boolean {
+    if (this.pendingTileQueue.length > 0) return false;
+    const protoNoTiles = (
+      L.GridLayer.prototype as unknown as { _noTilesToLoad: () => boolean }
+    )._noTilesToLoad;
+    return protoNoTiles.call(this);
+  }
+
   protected _invalidateAll() {
-    const map = (this as unknown as { _map?: L.Map })._map;
-    const tileZoom = (this as unknown as { _tileZoom?: number })._tileZoom;
-    if (this.isZoomActiveFn() && map && tileZoom !== undefined) {
+    const gl = this as unknown as GridLayerInternal;
+    if (this.isZoomActiveFn() && gl._map && gl._tileZoom !== undefined) {
       return;
     }
+    this.cancelPendingQueue();
     const protoInvalidate = (
       L.GridLayer.prototype as unknown as { _invalidateAll: () => void }
     )._invalidateAll;
     protoInvalidate.call(this);
   }
 
+  protected _setView(
+    center: L.LatLng,
+    zoom: number,
+    noPrune?: boolean,
+    noUpdate?: boolean,
+  ) {
+    const gl = this as unknown as GridLayerInternal;
+    const prevZoom = gl._tileZoom;
+    const protoSetView = (
+      L.GridLayer.prototype as unknown as {
+        _setView: (c: L.LatLng, z: number, np?: boolean, nu?: boolean) => void;
+      }
+    )._setView;
+    protoSetView.call(this, center, zoom, noPrune, noUpdate);
+    if (gl._tileZoom !== prevZoom) {
+      this.cancelPendingQueue();
+    }
+  }
+
   protected _resetView(e: L.LeafletEvent) {
-    const map = (this as unknown as { _map?: L.Map })._map;
-    const tileZoom = (this as unknown as { _tileZoom?: number })._tileZoom;
-    if (this.isZoomActiveFn() && map && tileZoom !== undefined) {
+    const gl = this as unknown as GridLayerInternal;
+    if (this.isZoomActiveFn() && gl._map && gl._tileZoom !== undefined) {
       const targetZoom = Math.min(
         this.tileOpts.maxNativeZoom,
-        Math.max(this.tileOpts.minZoom ?? 0, Math.round(map.getZoom())),
+        Math.max(this.tileOpts.minZoom ?? 0, Math.round(gl._map.getZoom())),
       );
-      if (Math.abs(targetZoom - tileZoom) <= 1.45) {
-        (
-          this as unknown as { _setZoomTransforms: (c: L.LatLng, z: number) => void }
-        )._setZoomTransforms(map.getCenter(), map.getZoom());
+      if (Math.abs(targetZoom - gl._tileZoom) <= 1.45) {
+        gl._setZoomTransforms(gl._map.getCenter(), gl._map.getZoom());
         return;
       }
     }
@@ -624,40 +741,200 @@ export class SmoothCachedTileLayer extends L.GridLayer {
     protoReset.call(this, e);
   }
 
+  private scheduleQueueDrain() {
+    if (this.pendingQueueRafId !== null) return;
+    if (typeof requestAnimationFrame === 'undefined') {
+      this.drainPendingTileQueue();
+      return;
+    }
+    this.pendingQueueRafId = requestAnimationFrame(() => {
+      this.pendingQueueRafId = null;
+      this.drainPendingTileQueue();
+    });
+  }
+
+  private drainPendingTileQueue() {
+    const gl = this as unknown as GridLayerInternal;
+    if (
+      !gl._map ||
+      !gl._level?.el ||
+      gl._tileZoom === undefined ||
+      gl._tileZoom !== this.pendingTileZoom ||
+      (this.tileOpts.shouldLoad && !this.tileOpts.shouldLoad())
+    ) {
+      this.pendingTileQueue = [];
+      return;
+    }
+
+    if (this.isZoomActiveFn()) {
+      this.scheduleQueueDrain();
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    const startMs = typeof performance !== 'undefined' ? performance.now() : 0;
+    let added = 0;
+    const maxBatch = 8;
+    const minBatch = 4;
+
+    while (this.pendingTileQueue.length > 0 && added < maxBatch) {
+      const coords = this.pendingTileQueue.shift()!;
+      const key = gl._tileCoordsToKey(coords);
+      if (gl._tiles[key]) continue;
+      gl._addTile(coords, fragment);
+      added++;
+      if (
+        added >= minBatch &&
+        typeof performance !== 'undefined' &&
+        performance.now() - startMs >= 2.8
+      ) {
+        break;
+      }
+    }
+
+    if (added > 0) {
+      gl._level.el.appendChild(fragment);
+    }
+
+    if (this.pendingTileQueue.length > 0) {
+      this.scheduleQueueDrain();
+    } else if (gl._loading && this._noTilesToLoad()) {
+      gl._loading = false;
+      this.fire('load');
+      gl._pruneTiles();
+    }
+  }
+
   protected _update(center?: L.LatLng) {
-    const map = (this as unknown as { _map?: L.Map })._map;
-    const tileZoom = (this as unknown as { _tileZoom?: number })._tileZoom;
-    if (this.isZoomActiveFn() && map && tileZoom !== undefined) {
+    const gl = this as unknown as GridLayerInternal;
+    const map = gl._map;
+    if (!map) return;
+
+    const tileZoom = gl._tileZoom;
+    if (this.isZoomActiveFn() && tileZoom !== undefined) {
       if (Math.abs(map.getZoom() - tileZoom) <= 1.45) {
-        (
-          this as unknown as { _setZoomTransforms: (c: L.LatLng, z: number) => void }
-        )._setZoomTransforms(map.getCenter(), map.getZoom());
+        gl._setZoomTransforms(map.getCenter(), map.getZoom());
         return;
       }
     }
-    const protoUpdate = (
-      L.GridLayer.prototype as unknown as { _update: (c?: L.LatLng) => void }
-    )._update;
-    protoUpdate.call(this, center);
+
+    if (this.tileOpts.shouldLoad && !this.tileOpts.shouldLoad()) {
+      this.cancelPendingQueue();
+      return;
+    }
+
+    if (tileZoom === undefined) return;
+
+    const zoom = gl._clampZoom(map.getZoom());
+    const targetCenter = center ?? map.getCenter();
+    const pixelBounds = gl._getTiledPixelBounds(targetCenter);
+    const tileRange = gl._pxBoundsToTileRange(pixelBounds);
+    if (!tileRange.min || !tileRange.max) return;
+    if (
+      !(
+        isFinite(tileRange.min.x) &&
+        isFinite(tileRange.min.y) &&
+        isFinite(tileRange.max.x) &&
+        isFinite(tileRange.max.y)
+      )
+    ) {
+      throw new Error('Attempted to load an infinite number of tiles');
+    }
+
+    const tileCenter = tileRange.getCenter();
+    const margin = this.tileOpts.keepBuffer ?? 2;
+    const noPruneRange = L.bounds(
+      tileRange.getBottomLeft().subtract([margin, -margin]),
+      tileRange.getTopRight().add([margin, -margin]),
+    );
+
+    let existingCount = 0;
+    for (const key in gl._tiles) {
+      existingCount++;
+      const c = gl._tiles[key].coords;
+      if (c.z !== tileZoom || !noPruneRange.contains(L.point(c.x, c.y))) {
+        gl._tiles[key].current = false;
+      }
+    }
+
+    if (Math.abs(zoom - tileZoom) > 1) {
+      gl._setView(targetCenter, zoom);
+      return;
+    }
+
+    const queue: L.Coords[] = [];
+    for (let j = tileRange.min.y; j <= tileRange.max.y; j++) {
+      for (let i = tileRange.min.x; i <= tileRange.max.x; i++) {
+        const coords = L.point(i, j) as L.Coords;
+        coords.z = tileZoom;
+        if (!gl._isValidTile(coords)) continue;
+
+        const tile = gl._tiles[gl._tileCoordsToKey(coords)];
+        if (tile) {
+          tile.current = true;
+        } else {
+          queue.push(coords);
+        }
+      }
+    }
+
+    queue.sort((a, b) => a.distanceTo(tileCenter) - b.distanceTo(tileCenter));
+
+    this.cancelPendingQueue();
+
+    if (queue.length === 0) return;
+
+    if (!gl._loading) {
+      gl._loading = true;
+      this.fire('loading');
+    }
+
+    const fragment = document.createDocumentFragment();
+    const startMs = typeof performance !== 'undefined' ? performance.now() : 0;
+    const maxSyncTiles = existingCount === 0 ? 18 : 8;
+    const minSyncTiles = existingCount === 0 ? 8 : 4;
+    const maxBudgetMs = existingCount === 0 ? 4.2 : 2.8;
+    let idx = 0;
+
+    while (idx < queue.length && idx < maxSyncTiles) {
+      gl._addTile(queue[idx], fragment);
+      idx++;
+      if (
+        idx >= minSyncTiles &&
+        typeof performance !== 'undefined' &&
+        performance.now() - startMs >= maxBudgetMs
+      ) {
+        break;
+      }
+    }
+
+    if (gl._level?.el) {
+      gl._level.el.appendChild(fragment);
+    }
+
+    if (idx < queue.length) {
+      this.pendingTileQueue = queue.slice(idx);
+      this.pendingTileZoom = tileZoom;
+      this.scheduleQueueDrain();
+    }
   }
 
   flushAfterZoom() {
-    const map = (this as unknown as { _map?: L.Map })._map;
+    const gl = this as unknown as GridLayerInternal;
+    const map = gl._map;
     if (!map) return;
-    const targetZoom = Math.min(
-      this.tileOpts.maxNativeZoom,
-      Math.max(this.tileOpts.minZoom ?? 0, Math.round(map.getZoom())),
-    );
-    const tileZoom = (this as unknown as { _tileZoom?: number })._tileZoom;
-    if (tileZoom !== targetZoom) {
-      (
-        this as unknown as { _setView: (c: L.LatLng, z: number) => void }
-      )._setView(map.getCenter(), map.getZoom());
+    if (this.tileOpts.shouldLoad && !this.tileOpts.shouldLoad()) return;
+
+    const minZ = this.tileOpts.minZoom ?? 0;
+    const maxZ = this.tileOpts.maxZoom ?? 18;
+    const rounded = Math.round(map.getZoom());
+    if (rounded < minZ || rounded > maxZ) return;
+
+    const targetZoom = Math.min(this.tileOpts.maxNativeZoom, Math.max(minZ, rounded));
+    if (gl._tileZoom !== targetZoom) {
+      gl._setView(map.getCenter(), map.getZoom());
     } else {
-      const protoUpdate = (
-        L.GridLayer.prototype as unknown as { _update: (c?: L.LatLng) => void }
-      )._update;
-      protoUpdate.call(this, map.getCenter());
+      this._update(map.getCenter());
     }
   }
 
@@ -672,11 +949,18 @@ export class SmoothCachedTileLayer extends L.GridLayer {
 
     const ctx = canvas.getContext('2d');
     const maxZ = this.tileOpts.maxNativeZoom;
+    const subShift = size.x < 256 ? Math.max(0, Math.round(Math.log2(256 / size.x))) : 0;
+    const gridZ = coords.z + subShift;
     const reqZ = Math.min(coords.z, maxZ);
-    const scaleDiff = Math.max(0, coords.z - reqZ);
-    const divisor = 1 << scaleDiff;
+    const gridScaleDiff = Math.max(0, gridZ - reqZ);
+    const divisor = 1 << gridScaleDiff;
     const reqX = Math.floor(coords.x / divisor);
     const reqY = Math.floor(coords.y / divisor);
+
+    if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = coords.z > maxZ ? 'medium' : 'low';
+    }
 
     const wrapCount = 1 << reqZ;
     const normX = ((reqX % wrapCount) + wrapCount) % wrapCount;
@@ -696,18 +980,16 @@ export class SmoothCachedTileLayer extends L.GridLayer {
       tileTransform,
     } = this.tileOpts;
 
-    let clipPolys: Position[][][] | null = null;
     if (clipPolygonsProvider) {
-      const fullWrap = 1 << coords.z;
+      const fullWrap = 1 << gridZ;
       const normScreenX = ((coords.x % fullWrap) + fullWrap) % fullWrap;
-      const clipRes = clipPolygonsProvider(coords.z, normScreenX, coords.y);
+      const clipRes = clipPolygonsProvider(gridZ, normScreenX, coords.y);
       if (clipRes === 'none') {
         queueMicrotask(() => done(undefined, canvas));
         return canvas;
       }
       if (clipRes !== 'all') {
-        clipPolys = clipRes;
-        applyGeoClipToTileCanvas(ctx, coords.z, normScreenX, coords.y, size.x, clipPolys);
+        applyGeoClipToTileCanvas(ctx, gridZ, normScreenX, coords.y, size.x, clipRes);
       }
     }
 
@@ -715,7 +997,7 @@ export class SmoothCachedTileLayer extends L.GridLayer {
     const exactTile = imageCache.get(exactKey);
 
     const drawSubTile = (tileSrc: CachedTile) => {
-      if (scaleDiff === 0) {
+      if (gridScaleDiff === 0) {
         ctx.drawImage(tileSrc, 0, 0, size.x, size.y);
       } else {
         const dims = getTileDims(tileSrc);
@@ -734,7 +1016,17 @@ export class SmoothCachedTileLayer extends L.GridLayer {
     }
 
     // Synchronous ancestor/child paint -> 0ms non-black tile immediately on screen
-    paintFallbackFromCache(ctx, styleKey, reqZ, normX, reqY, size.x, transparent);
+    paintFallbackFromCache(
+      ctx,
+      styleKey,
+      reqZ,
+      gridZ,
+      coords.x,
+      coords.y,
+      gridScaleDiff,
+      size.x,
+      transparent,
+    );
 
     loadTileImage(
       styleKey,

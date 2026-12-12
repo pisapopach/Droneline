@@ -62,10 +62,60 @@ interface ActiveSessionState {
 }
 
 const PROFILE_STORAGE_KEY = 'airdef_player_profile_v2';
+const SESSION_STORAGE_KEY = 'airdef_auth_session_v1';
 const LOCAL_ENTRIES_STORAGE_KEY = 'airdef_leaderboard_cache_v2';
 
-// Stored strictly in JS memory (never written to localStorage, sessionStorage, or cookies)
 let activeSession: ActiveSessionState | null = null;
+
+function isValidAccountKey(key: string): boolean {
+  return typeof key === 'string' && key.length === 35 && /^nk_[a-f0-9]{32}$/.test(key);
+}
+
+function isValidVerifierHex(verifier: string): boolean {
+  return typeof verifier === 'string' && verifier.length === 64 && /^[a-f0-9]{64}$/.test(verifier);
+}
+
+function loadPersistedSession(): ActiveSessionState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveSessionState>;
+    const accountKey = typeof parsed.accountKey === 'string' && isValidAccountKey(parsed.accountKey) ? parsed.accountKey : '';
+    const playerId = typeof parsed.playerId === 'string' && isValidPublicId(parsed.playerId) ? parsed.playerId : '';
+    const nickname = typeof parsed.nickname === 'string' ? sanitizeNicknameInput(parsed.nickname) : '';
+    const verifier = typeof parsed.verifier === 'string' && isValidVerifierHex(parsed.verifier) ? parsed.verifier : '';
+    const totalSeconds =
+      typeof parsed.totalSeconds === 'number' && Number.isFinite(parsed.totalSeconds) && parsed.totalSeconds >= 0
+        ? Math.min(LEADERBOARD_MAX_TOTAL_SECONDS, Math.floor(parsed.totalSeconds))
+        : 0;
+    if (!accountKey || !playerId || !nickname || !verifier) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
+    return { accountKey, playerId, nickname, totalSeconds, verifier };
+  } catch {
+    return null;
+  }
+}
+
+function setActiveSession(session: ActiveSessionState | null): void {
+  activeSession = session;
+  if (typeof window === 'undefined') return;
+  try {
+    if (!session) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      return;
+    }
+    window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function hasSavedAuthSession(): boolean {
+  return loadPersistedSession() !== null;
+}
 
 const CALLSIGN_PREFIXES_RU = [
   'Сокол',
@@ -440,25 +490,57 @@ export async function fetchSessionLeaderboardProfile(): Promise<{
   authenticated: boolean;
   entry: LeaderboardEntry | null;
 }> {
-  if (!activeSession) {
+  const session = activeSession ?? loadPersistedSession();
+  if (!session) {
     return { reachable: true, authenticated: false, entry: null };
   }
-  const docPath = `leaderboard/${activeSession.accountKey}`;
+  activeSession = session;
+
   try {
-    const snap = await getDoc(doc(db, 'leaderboard', activeSession.accountKey));
+    const snap = await getDoc(doc(db, 'leaderboard', session.accountKey));
     if (!snap.exists()) {
-      activeSession = null;
+      setActiveSession(null);
       return { reachable: true, authenticated: false, entry: null };
     }
     const parsed = parseLeaderboardEntry(snap.data());
     if (!parsed) {
+      setActiveSession(null);
       return { reachable: true, authenticated: false, entry: null };
     }
-    activeSession.totalSeconds = Math.max(activeSession.totalSeconds, parsed.totalSeconds);
-    return { reachable: true, authenticated: true, entry: parsed };
+
+    try {
+      await updateDoc(doc(db, 'player_secrets', session.accountKey), {
+        verifier: session.verifier,
+        markedDeleted: false,
+        lastSyncAt: serverTimestamp(),
+      });
+    } catch (verifyErr) {
+      if (isPermissionDeniedError(verifyErr)) {
+        setActiveSession(null);
+        return { reachable: true, authenticated: false, entry: null };
+      }
+      throw verifyErr;
+    }
+
+    const updatedSession: ActiveSessionState = {
+      ...session,
+      playerId: parsed.playerId,
+      nickname: parsed.nickname,
+      totalSeconds: Math.max(session.totalSeconds, parsed.totalSeconds),
+    };
+    setActiveSession(updatedSession);
+    return {
+      reachable: true,
+      authenticated: true,
+      entry: {
+        ...parsed,
+        totalSeconds: updatedSession.totalSeconds,
+      },
+    };
   } catch (error) {
     if (isPermissionDeniedError(error)) {
-      handleFirestoreError(error, OperationType.GET, docPath);
+      setActiveSession(null);
+      return { reachable: true, authenticated: false, entry: null };
     }
     return { reachable: false, authenticated: false, entry: null };
   }
@@ -516,13 +598,13 @@ export async function registerPasswordAccount(
       totalSeconds: 0,
       updatedAt: Date.now(),
     };
-    activeSession = {
+    setActiveSession({
       accountKey,
       playerId,
       nickname: cleanedNick,
       totalSeconds: 0,
       verifier,
-    };
+    });
 
     const entries = await fetchLeaderboardEntries();
     const merged = upsertLocalLeaderboardEntry(entries, {
@@ -571,13 +653,13 @@ export async function loginPasswordAccount(
       throw verifyErr;
     }
 
-    activeSession = {
+    setActiveSession({
       accountKey,
       playerId: parsedEntry.playerId,
       nickname: parsedEntry.nickname,
       totalSeconds: parsedEntry.totalSeconds,
       verifier,
-    };
+    });
 
     const entries = await fetchLeaderboardEntries();
     return { ok: true, entry: parsedEntry, entries };
@@ -587,20 +669,21 @@ export async function loginPasswordAccount(
 }
 
 export async function logoutPasswordAccount(): Promise<void> {
-  activeSession = null;
+  setActiveSession(null);
 }
 
 export async function syncAuthenticatedPlaytime(
   addSeconds: number,
 ): Promise<{ entry: LeaderboardEntry; entries: LeaderboardEntry[]; unauthorized?: boolean } | null> {
-  if (!activeSession) return null;
-  const session = activeSession;
+  const session = activeSession ?? loadPersistedSession();
+  if (!session) return null;
+  activeSession = session;
   const delta = Math.max(0, Math.min(LEADERBOARD_MAX_SYNC_DELTA_SECONDS, Math.floor(addSeconds)));
 
   try {
     const snap = await getDoc(doc(db, 'leaderboard', session.accountKey));
     if (!snap.exists()) {
-      activeSession = null;
+      setActiveSession(null);
       return null;
     }
     const current = parseLeaderboardEntry(snap.data());
@@ -621,7 +704,11 @@ export async function syncAuthenticatedPlaytime(
       await batch.commit();
     }
 
-    session.totalSeconds = nextTotal;
+    const updatedSession: ActiveSessionState = {
+      ...session,
+      totalSeconds: nextTotal,
+    };
+    setActiveSession(updatedSession);
     const updatedEntry: LeaderboardEntry = {
       playerId: session.playerId,
       nickname: session.nickname,
@@ -639,7 +726,7 @@ export async function syncAuthenticatedPlaytime(
     };
   } catch (error) {
     if (isPermissionDeniedError(error)) {
-      activeSession = null;
+      setActiveSession(null);
     }
     return null;
   }
@@ -649,8 +736,8 @@ export async function deleteAuthenticatedAccount(): Promise<{
   ok: boolean;
   entries?: LeaderboardEntry[];
 }> {
-  if (!activeSession) return { ok: false };
-  const session = activeSession;
+  const session = activeSession ?? loadPersistedSession();
+  if (!session) return { ok: false };
   try {
     await updateDoc(doc(db, 'player_secrets', session.accountKey), {
       verifier: session.verifier,
@@ -663,7 +750,7 @@ export async function deleteAuthenticatedAccount(): Promise<{
     batch.delete(doc(db, 'player_secrets', session.accountKey));
     await batch.commit();
 
-    activeSession = null;
+    setActiveSession(null);
     const entries = await fetchLeaderboardEntries();
     return { ok: true, entries };
   } catch {

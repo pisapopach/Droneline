@@ -3,15 +3,20 @@ import type { RussianAircraftId } from '../data/airfields';
 import {
   bakeAircraftMenu3DCanvas,
   bakeAircraftTopDown3DCanvas,
+  bakeAirfieldMap3DCanvas,
   bakeBuilding3DCanvas,
   bakeMunitionMenu3DCanvas,
   bakeMunitionTopDown3DCanvas,
+  bakeNavalShipMenu3DCanvas,
   bakePvoMenu3DCanvas,
+  bakeSamInterceptor3DCanvas,
 } from './threeModelBaker';
+import { getSamInterceptorFamily, type SamInterceptorFamily } from './threeMunitionModels';
 
 // Cached offscreen canvases & data URLs (populated lazily on first use in browser)
 const buildingCanvasCache: Partial<Record<BuildingId | 'airfield', HTMLCanvasElement>> = {};
 const buildingUrlCache: Partial<Record<BuildingId | 'airfield', string>> = {};
+let airfieldMapCanvasCache: HTMLCanvasElement | null | undefined = undefined;
 
 const munitionCanvasCache: Partial<Record<MunitionId, HTMLCanvasElement>> = {};
 const munitionUrlCache: Partial<Record<MunitionId, string>> = {};
@@ -21,6 +26,7 @@ const aircraftUrlCache: Partial<Record<RussianAircraftId, string>> = {};
 
 const launcherUrlCache: Partial<Record<MunitionId, string>> = {};
 const pvoUrlCache: Partial<Record<AirDefenseId, string>> = {};
+const samInterceptorCanvasCache: Partial<Record<SamInterceptorFamily, HTMLCanvasElement>> = {};
 let shipUrlCache: string | null = null;
 
 let cachedNoisePattern: CanvasPattern | null | undefined = undefined;
@@ -1186,6 +1192,14 @@ export function getBuildingSpriteCanvas(id: BuildingId | 'airfield'): HTMLCanvas
   return buildingCanvasCache[id] ?? null;
 }
 
+export function getAirfieldMapSpriteCanvas(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (airfieldMapCanvasCache === undefined) {
+    airfieldMapCanvasCache = bakeAirfieldMap3DCanvas();
+  }
+  return airfieldMapCanvasCache ?? null;
+}
+
 export function getBuildingSpriteDataUrl(id: BuildingId | 'airfield'): string {
   if (buildingUrlCache[id]) return buildingUrlCache[id]!;
   const c = getBuildingSpriteCanvas(id);
@@ -1456,7 +1470,7 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
       ctx.fill();
     }
   } else if (id === 'geran-5') {
-    // Geran-5 top-down fallback matching NV infographic: carbon-black cylindrical body, long straight black wings, twin-fin H-tail, silver-white dorsal pod
+    // Geran-5 top-down fallback: carbon-black cylindrical body, long straight black wings, twin-fin H-tail, silver-white dorsal pod
     ctx.strokeStyle = 'rgba(12, 16, 22, 0.88)';
     ctx.lineWidth = 0.65;
     const wg = ctx.createLinearGradient(0, -24, 0, 24);
@@ -1464,7 +1478,6 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
     wg.addColorStop(0.5, '#1E2329');
     wg.addColorStop(1, '#121519');
     ctx.fillStyle = wg;
-    // Long straight mid-wings
     ctx.beginPath();
     ctx.moveTo(4.2, -2.2);
     ctx.lineTo(2.4, -23.5);
@@ -1478,14 +1491,12 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
     ctx.fill();
     ctx.stroke();
 
-    // Horizontal tailplane + twin endplate fins
     ctx.fillRect(-21.5, -7.5, 4.4, 15);
     ctx.strokeRect(-21.5, -7.5, 4.4, 15);
     ctx.fillStyle = '#12151A';
     ctx.fillRect(-22.2, -8.5, 5.4, 1.6);
     ctx.fillRect(-22.2, 6.9, 5.4, 1.6);
 
-    // Cylindrical black fuselage + pointed nose
     paintCylindricalMissile(ctx, -21, 25, 2.9, 10, {
       top: '#474F59',
       mid: '#232830',
@@ -1493,11 +1504,106 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
       nose: '#171B20',
     });
 
-    // Silver-white rear dorsal pod & jet tailpipe
     ctx.fillStyle = '#E2E8F0';
     ctx.fillRect(-20, -1.6, 6.8, 3.2);
     ctx.fillStyle = '#94A3B8';
     ctx.fillRect(-24.2, -1.7, 3.2, 3.4);
+  } else if (id === 'geran-5-k5k') {
+    // Geran-5 K5-K top-down fallback: matte tactical grey fuselage, swept high-mounted wings (4:3), swept tailplane, single central fin, tan TRD-200 nozzle
+    ctx.strokeStyle = 'rgba(22, 28, 36, 0.72)';
+    ctx.lineWidth = 0.65;
+
+    // Swept horizontal tailplane (no endplates)
+    const tg = ctx.createLinearGradient(0, -8, 0, 8);
+    tg.addColorStop(0, '#96A0AA');
+    tg.addColorStop(0.5, '#7E8791');
+    tg.addColorStop(1, '#5F6872');
+    ctx.fillStyle = tg;
+    ctx.beginPath();
+    ctx.moveTo(-13.5, -1.8);
+    ctx.lineTo(-17.8, -7.8);
+    ctx.lineTo(-20.4, -7.8);
+    ctx.lineTo(-18.2, -1.8);
+    ctx.lineTo(-18.2, 1.8);
+    ctx.lineTo(-20.4, 7.8);
+    ctx.lineTo(-17.8, 7.8);
+    ctx.lineTo(-13.5, 1.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Sculpted grey fuselage + pointed ogive nose
+    paintCylindricalMissile(ctx, -19.5, 24.5, 3.0, 10, {
+      top: '#A4ADB6',
+      mid: '#848C95',
+      dark: '#575F68',
+      nose: '#7A828C',
+    });
+
+    // High-mounted swept wings (верхньоплан)
+    const wg = ctx.createLinearGradient(0, -18, 0, 18);
+    wg.addColorStop(0, '#9FA8B2');
+    wg.addColorStop(0.5, '#838C96');
+    wg.addColorStop(1, '#616973');
+    ctx.fillStyle = wg;
+    ctx.beginPath();
+    ctx.moveTo(4.2, -2.0);
+    ctx.lineTo(-5.2, -17.5);
+    ctx.lineTo(-8.8, -17.5);
+    ctx.lineTo(-4.8, -2.0);
+    ctx.lineTo(-4.8, 2.0);
+    ctx.lineTo(-8.8, 17.5);
+    ctx.lineTo(-5.2, 17.5);
+    ctx.lineTo(4.2, 2.0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Single central vertical tail fin edge & tan TRD-200 exhaust cone
+    ctx.fillStyle = '#565F68';
+    ctx.fillRect(-19.5, -0.75, 5.5, 1.5);
+    ctx.fillStyle = '#B8A07A';
+    ctx.beginPath();
+    ctx.moveTo(-19.5, -1.85);
+    ctx.lineTo(-23.2, -1.25);
+    ctx.lineTo(-23.2, 1.25);
+    ctx.lineTo(-19.5, 1.85);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#20242A';
+    ctx.fillRect(-23.6, -0.9, 0.8, 1.8);
+  } else if (id === 'fp-1') {
+    // Ukrainian FP-1 twin-boom high-wing pusher UAV
+    const bg = ctx.createLinearGradient(0, -18, 0, 18);
+    bg.addColorStop(0, '#DCE2E8');
+    bg.addColorStop(0.5, '#BCC4CD');
+    bg.addColorStop(1, '#858E99');
+    ctx.fillStyle = '#252A30';
+    ctx.fillRect(-22, -6.5, 16, 1.3);
+    ctx.fillRect(-22, 5.2, 16, 1.3);
+    ctx.fillStyle = '#9EA7B1';
+    ctx.strokeStyle = 'rgba(18, 24, 32, 0.72)';
+    ctx.lineWidth = 0.6;
+    ctx.fillRect(-23.5, -7.2, 3.6, 14.4);
+    ctx.strokeRect(-23.5, -7.2, 3.6, 14.4);
+    // Straight high-mounted 6m rectangular wing
+    ctx.fillStyle = bg;
+    ctx.fillRect(-2.5, -24, 6.8, 48);
+    ctx.strokeRect(-2.5, -24, 6.8, 48);
+    // Central fuselage pod + rounded nose
+    paintCylindricalMissile(ctx, -9, 25, 3.4, 8, {
+      top: '#DCE2E8',
+      mid: '#B6BFC8',
+      dark: '#757E88',
+      nose: '#8A939E',
+    });
+    // Twin dorsal booster tubes
+    ctx.fillStyle = '#6D7680';
+    ctx.fillRect(-2, -1.6, 6.2, 1.1);
+    ctx.fillRect(-2, 0.5, 6.2, 1.1);
+    // Rear pusher prop
+    ctx.fillStyle = '#181C22';
+    ctx.fillRect(-11.5, -5.2, 1.6, 10.4);
   } else if (id === 'lyutyi' || id === 'recon-drone' || id === 'orlan-recon') {
     // Ukrainian An-196 Lyutyi twin-boom pusher UAV
     const bg = ctx.createLinearGradient(0, -18, 0, 18);
@@ -2555,6 +2661,18 @@ export function getMunitionSpriteCanvas(id: MunitionId): HTMLCanvasElement | nul
   return munitionCanvasCache[id] ?? null;
 }
 
+export function getSamInterceptorSpriteCanvas(airDefenseId?: AirDefenseId): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const family = getSamInterceptorFamily(airDefenseId);
+  if (!samInterceptorCanvasCache[family]) {
+    const baked = bakeSamInterceptor3DCanvas(airDefenseId);
+    if (baked) {
+      samInterceptorCanvasCache[family] = baked;
+    }
+  }
+  return samInterceptorCanvasCache[family] ?? null;
+}
+
 export function getMunitionSpriteDataUrl(id: MunitionId): string {
   if (munitionUrlCache[id]) return munitionUrlCache[id]!;
   const c = getMunitionSpriteCanvas(id);
@@ -2607,7 +2725,9 @@ export function drawRealisticLauncherChassis(
     id === 'shahed-136' ||
     id === 'shahed-238' ||
     id === 'geran-5' ||
+    id === 'geran-5-k5k' ||
     id === 'lyutyi' ||
+    id === 'fp-1' ||
     id === 'recon-drone' ||
     id === 'orlan-recon' ||
     id === 'bober' ||
@@ -3080,6 +3200,11 @@ export function drawNavalMissileShipTopDown(
 export function getShipSpriteDataUrl(): string {
   if (shipUrlCache) return shipUrlCache;
   if (typeof document === 'undefined') return '';
+  const baked3d = bakeNavalShipMenu3DCanvas();
+  if (baked3d) {
+    shipUrlCache = baked3d.toDataURL('image/png');
+    return shipUrlCache;
+  }
   const W = 220;
   const H = 150;
   const c = document.createElement('canvas');
@@ -3136,7 +3261,7 @@ export function drawRealisticPvoTopDown(
 ) {
   const rim = 'rgba(10, 14, 20, 0.9)';
 
-  if (id === 'mg-pickup') {
+  if (id === 'mg-pickup' || id === 'ru-mg-pickup') {
     // 4x4 Tactical Technical Pickup (Hilux / HMMWV-style)
     ctx.fillStyle = '#11151A';
     for (const wx of [-9.2, 7.2]) {

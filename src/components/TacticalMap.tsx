@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import { Globe, LocateFixed, Minus, Plus } from 'lucide-react';
+import { LocateFixed, Minus, Plus } from 'lucide-react';
 import {
   AIR_DEFENSE_BY_ID,
   BUILDING_BY_ID,
@@ -32,6 +32,7 @@ import {
   RUSSIA_SETTLEMENTS,
   UKRAINE_SETTLEMENTS,
   computeCompassDirectionRu,
+  computeObjectStrikeCasualties,
   findNearestSettlementInfo,
   findNearestTelegramChannelByCountry,
   findProjectedCityAlongCourse,
@@ -39,6 +40,7 @@ import {
   resolveTelegramChannelForRegion,
   type TelegramAlertSubtype,
   type TelegramCountryOblastSummary,
+  type TelegramFirefighterStage,
   type TelegramIntelEventKind,
   type TelegramTargetGroup,
 } from '../utils/telegramIntel';
@@ -60,12 +62,13 @@ import {
   type TerritoryCode,
 } from '../utils/geoBoundaries';
 import {
+  CONTROLLED_UA_RAION_IDS,
   computeRaionThreatLevels,
   getAlertBoundaryArcs,
   getRaionAt,
   getRaionMetaById,
   russiaRegionsGeoJson,
-  ukraineControlledRaionsGeoJson,
+  ukraineDisplayRaionsGeoJson,
   ukraineOblastsGeoJson,
   type AlertBoundaryArc,
   type RaionMeta,
@@ -93,17 +96,21 @@ import {
   FRONTLINE_DATE_LABEL,
   getFrontlineZoneAt,
   isFactionPlacementAllowed,
+  isFactionTargetAllowed,
   uaRuBorderGeoJson,
   unifiedOccupiedGeoJson,
   type FrontlineZoneStatus,
 } from '../utils/frontline2026';
 import {
   AIRFIELD_RUNWAY_TILT_RAD,
+  computeBallisticClimbLiftPx,
+  computeGroundObjectZoomScale,
   createExplosionParticles,
   drawAirDefenseUnit,
   drawAirfield,
   drawAirInterceptBurst,
   drawBuilding,
+  drawCrashingTarget,
   drawDtekRepairBeam,
   drawDtekRepairTruck,
   drawExplosion,
@@ -139,6 +146,9 @@ export type PendingPlacement =
 export interface AiIntelUpdateEntry {
   id: string;
   isRevealed: boolean;
+  intelStale?: boolean;
+  reconDestroyedConfirmed?: boolean;
+  reconRemainingSec?: number;
   lastSeenAtSimMin?: number;
   lastSeenLat?: number;
   lastSeenLng?: number;
@@ -192,6 +202,7 @@ export interface PlacedAirfield {
   ferriedArrivals?: FerriedArrivalEntry[];
   isAi?: boolean;
   isRevealed?: boolean;
+  reconRemainingSec?: number;
   isRevealedToAi?: boolean;
   lastSeenAtSimMin?: number;
   lastSeenLat?: number;
@@ -210,6 +221,7 @@ export interface PlacedLauncher {
   isAi?: boolean;
   isNavalShip?: boolean;
   isRevealed?: boolean;
+  reconRemainingSec?: number;
   isRevealedToAi?: boolean;
   lastSeenAtSimMin?: number;
   lastSeenLat?: number;
@@ -228,6 +240,9 @@ export interface PlacedAirDefense {
   headingDeg: number;
   isAi?: boolean;
   isRevealed?: boolean;
+  intelStale?: boolean;
+  reconDestroyedConfirmed?: boolean;
+  reconRemainingSec?: number;
   isRevealedToAi?: boolean;
   lastSeenAtSimMin?: number;
   lastSeenLat?: number;
@@ -246,6 +261,7 @@ export interface PlacedBuilding {
   level?: 1 | 2 | 3;
   isAi?: boolean;
   isRevealed?: boolean;
+  reconRemainingSec?: number;
   isRevealedToAi?: boolean;
   lastSeenAtSimMin?: number;
   lastSeenLat?: number;
@@ -329,9 +345,15 @@ export interface ActiveFlight {
   heliBulletTimerSec?: number;
   currentSpeedKmPerSec?: number;
   aiEvadePvo?: boolean;
+  autoEvadeRoute?: boolean;
   preferEvadeSide?: -1 | 1;
   nextDynamicEvadeAtSec?: number;
   reconLoiterRemainingSec?: number;
+  aiAutonomousHunt?: boolean;
+  aiHuntState?: 'patrol' | 'attack' | 'fallback_strike';
+  aiHuntElapsedSec?: number;
+  aiHuntMaxSec?: number;
+  aiHuntNextScanAtSec?: number;
 }
 
 interface FallingBomb {
@@ -385,6 +407,26 @@ interface InterceptBurst {
   flipX?: boolean;
 }
 
+interface CrashingTarget {
+  id: string;
+  munitionId: MunitionId;
+  carrierAircraftId?: RussianAircraftId;
+  crashMode: 'spin-drop' | 'damaged-glide';
+  lat: number;
+  lng: number;
+  bearingDeg: number;
+  visualHeadingDeg: number;
+  baseHeadingDeg: number;
+  spinRateDegPerSec: number;
+  turnDriftDegPerSec: number;
+  forwardSpeedKmPerSec: number;
+  startLiftPx: number;
+  fallDurationSec: number;
+  ageSec: number;
+  trail: Array<{ lat: number; lng: number; altPx: number }>;
+  seed: number;
+}
+
 interface FireTruckEntity {
   id: string;
   stationId: string;
@@ -395,6 +437,25 @@ interface FireTruckEntity {
   headingDeg: number;
   standoffAngleRad: number;
   isAi?: boolean;
+}
+
+interface PendingBuildingRescueReport {
+  idBase: string;
+  buildingId: BuildingId;
+  buildingShortName: string;
+  munitionId: MunitionId;
+  oblast: string;
+  raionName?: string;
+  nearCity: string;
+  isDestroyed: boolean;
+  isNight: boolean;
+  targetKilled: number;
+  targetWounded: number;
+  reportedKilled: number;
+  reportedWounded: number;
+  stage: 0 | 1 | 2 | 3;
+  firstSprayAtSimSec: number | null;
+  lastReportAtSimSec: number;
 }
 
 interface DtekTruckEntity {
@@ -420,6 +481,8 @@ interface PvoLaunchPlume {
   isGun: boolean;
   isSmallBullet: boolean;
   accentColor: string;
+  isBallistic?: boolean;
+  isNavalVls?: boolean;
 }
 
 interface ScheduledRouteSalvo {
@@ -444,7 +507,11 @@ interface ScheduledRouteSalvo {
   bearingDeg: number;
   delayRemainingSec: number;
   aiEvadePvo?: boolean;
+  autoEvadeRoute?: boolean;
   preferEvadeSide?: -1 | 1;
+  aiAutonomousHunt?: boolean;
+  aiHuntState?: 'patrol' | 'attack' | 'fallback_strike';
+  aiHuntMaxSec?: number;
 }
 
 export type TacticalEventKind = 'launch' | 'intercept' | 'miss' | 'impact';
@@ -468,7 +535,15 @@ export interface TelegramIntelPayload {
   targetCity?: string;
   nearCity?: string;
   transitOblast?: string;
+  targetBuildingId?: BuildingId;
   targetBuildingName?: string;
+  buildingDestroyed?: boolean;
+  casualtiesKilled?: number;
+  casualtiesWounded?: number;
+  prevCasualtiesKilled?: number;
+  prevCasualtiesWounded?: number;
+  firefighterReportStage?: TelegramFirefighterStage;
+  isNightStrike?: boolean;
   altitudeMode: AltitudeMode;
   eventKind: TelegramIntelEventKind;
   alertSubtype?: TelegramAlertSubtype;
@@ -492,23 +567,8 @@ export const MAP_STYLES: Array<{
   {
     id: 'arcgis-sat',
     label: 'Спутник',
-    title: 'Спутниковая карта (ArcGIS HD)',
+    title: 'Реалистичная спутниковая карта рельефа (HD)',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    maxNativeZoom: 17,
-  },
-  {
-    id: 'google-sat',
-    label: 'Спутник 2',
-    title: 'Спутниковая карта (Google Satellite)',
-    url: 'https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
-    subdomains: ['0', '1', '2', '3'],
-    maxNativeZoom: 19,
-  },
-  {
-    id: 'arcgis-topo',
-    label: 'Рельеф',
-    title: 'Детальная рельефно-топографическая карта (почти как спутник)',
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
     maxNativeZoom: 17,
   },
 ];
@@ -531,6 +591,8 @@ export interface SelectedFlightInfo {
   speedKmh: number;
   altitudeMeters: number;
   etaSec: number;
+  aiAutonomousHunt?: boolean;
+  aiHuntState?: 'patrol' | 'attack' | 'fallback_strike';
 }
 
 export interface MapStats {
@@ -579,13 +641,15 @@ interface TacticalMapProps {
   flightAltitudeCommand?: { id: string; altitudeMode: AltitudeMode; seq: number } | null;
   exitFollowCamSignal: number;
   detonateFlightSignal: number;
+  launchAiHuntSignal?: number;
+  handOverFlightToAiSignal?: number;
   aiWaveSignal: number;
   pendingAiWaveOrders: AiWaveStrikeOrder[];
   pendingAiSorties: AiAirfieldSortieOrder[];
   buildingScale: number;
   timeScale: number;
   simTimeMinutes: number;
-  mapStyle: MapStyleId;
+  mapStyle?: MapStyleId;
   showLabels: boolean;
   showRaions: boolean;
   showFrontline: boolean;
@@ -597,7 +661,7 @@ interface TacticalMapProps {
   focusCoords: { lat: number; lng: number; zoom?: number } | null;
   isMobile?: boolean;
   mobileSteerDir?: -1 | 0 | 1;
-  onChangeMapStyle: (style: MapStyleId) => void;
+  onChangeMapStyle?: (style: MapStyleId) => void;
   onPlaceStrikeLauncher: (munitionId: MunitionId, lat: number, lng: number) => void;
   onPlaceNavalShip: (lat: number, lng: number) => void;
   onPlaceAirfield: (lat: number, lng: number, faction?: 'RU' | 'UA') => void;
@@ -646,6 +710,7 @@ interface TacticalMapProps {
   onStatsChange: (stats: MapStats) => void;
   onAiIntelSync?: (patch: AiIntelPatch) => void;
   onDecoyPopped?: (pvoId: string) => void;
+  onMapReady?: () => void;
 }
 
 const DEFAULT_CENTER: [number, number] = [49.4, 34.8];
@@ -904,6 +969,7 @@ function getInterceptHitChance(
       else base = 0.82;
       break;
     case 'mg-pickup':
+    case 'ru-mg-pickup':
       if (effProfile === 'kab') base = 0.03;
       else if (effProfile === 'cruise' || effProfile === 'airstrike') base = 0.05;
       else if (effProfile === 'jet-drone') base = 0.09;
@@ -926,8 +992,10 @@ function buildSmoothRoute(points: RoutePoint[]): RoutePoint[] {
 function getLivePvosForPlanner(
   airDefenses: PlacedAirDefense[],
   mobileState: Record<string, { lat: number; lng: number }>,
+  gameMode: 'sandbox' | 'ai' = 'sandbox',
 ): PlacedAirDefense[] {
   return airDefenses.map((p) => {
+    if (gameMode === 'ai' && p.isAi) return p;
     const m = mobileState[p.id];
     return m ? { ...p, lat: m.lat, lng: m.lng } : p;
   });
@@ -1456,6 +1524,21 @@ function getFlightCurrentPosition(flt: ActiveFlight): RoutePoint {
 }
 
 const SCRATCH_TRAIL_PTS: Array<{ x: number; y: number }> = [];
+const TRAIL_POINT_POOL: Array<{ x: number; y: number }> = [];
+const SCRATCH_PROJ_A = { x: 0, y: 0 };
+const SCRATCH_PROJ_B = { x: 0, y: 0 };
+const pushScratchTrailPt = (x: number, y: number) => {
+  const idx = SCRATCH_TRAIL_PTS.length;
+  let pt = TRAIL_POINT_POOL[idx];
+  if (!pt) {
+    pt = { x, y };
+    TRAIL_POINT_POOL[idx] = pt;
+  } else {
+    pt.x = x;
+    pt.y = y;
+  }
+  SCRATCH_TRAIL_PTS.push(pt);
+};
 
 function getPixelRadiusKm(
   map: L.Map,
@@ -1469,14 +1552,18 @@ function getPixelRadiusKm(
   return Math.max(12, Math.hypot(pEdge.x - pCenter.x, pEdge.y - pCenter.y));
 }
 
-function getRaionStyle(level: ThreatLevel, isUa = true): L.PolylineOptions {
+function getRaionStyle(
+  level: ThreatLevel,
+  isUa = true,
+  suppressIdleStroke = false,
+): L.PolylineOptions {
   if (level === 'missile') {
     return {
       stroke: false,
       fill: true,
       fillColor: '#EF4444',
-      fillOpacity: 0.28,
-      smoothFactor: 0.35,
+      fillOpacity: 0.32,
+      smoothFactor: 0.55,
     };
   }
   if (level === 'drone') {
@@ -1484,12 +1571,12 @@ function getRaionStyle(level: ThreatLevel, isUa = true): L.PolylineOptions {
       stroke: false,
       fill: true,
       fillColor: '#F59E0B',
-      fillOpacity: 0.24,
-      smoothFactor: 0.35,
+      fillOpacity: 0.27,
+      smoothFactor: 0.55,
     };
   }
   return {
-    stroke: true,
+    stroke: !suppressIdleStroke,
     color: isUa ? 'rgba(226, 232, 240, 0.18)' : 'rgba(203, 213, 225, 0.11)',
     weight: isUa ? 0.72 : 0.55,
     opacity: 1,
@@ -1498,7 +1585,7 @@ function getRaionStyle(level: ThreatLevel, isUa = true): L.PolylineOptions {
     fillOpacity: 0,
     lineCap: 'round',
     lineJoin: 'round',
-    smoothFactor: 0.35,
+    smoothFactor: 0.55,
   };
 }
 
@@ -1588,7 +1675,7 @@ function getFlightAltitudeMode(flt: {
 }
 
 function isShahedMunition(id: MunitionId): boolean {
-  return id === 'shahed-136' || id === 'shahed-238' || id === 'geran-5';
+  return id === 'shahed-136' || id === 'shahed-238' || id === 'geran-5' || id === 'geran-5-k5k';
 }
 
 function isManuallySteerableFlight(flt: {
@@ -1684,6 +1771,8 @@ function buildSelectedFlightInfo(
     speedKmh,
     altitudeMeters: estimateFlightAltitudeMeters(flt, altMode),
     etaSec,
+    aiAutonomousHunt: flt.aiAutonomousHunt,
+    aiHuntState: flt.aiHuntState,
   };
 }
 
@@ -1790,25 +1879,91 @@ function computeAirfieldTakeoffWaypoints(
   };
 }
 
+function computeSmoothUturnPoints(
+  fromLat: number,
+  fromLng: number,
+  entryHeadingDeg: number,
+  targetLat: number,
+  targetLng: number,
+): RoutePoint[] {
+  const distToTargetKm = haversineDistanceKm(fromLat, fromLng, targetLat, targetLng);
+  if (distToTargetKm < 4) return [];
+
+  const directBearing = computeBearingDeg(fromLat, fromLng, targetLat, targetLng);
+  const signedDelta = ((directBearing - entryHeadingDeg + 540) % 360) - 180;
+  if (Math.abs(signedDelta) <= 20) return [];
+
+  // Continue flying forward briefly past the launch point while missiles clear pylons
+  const leadKm = Math.min(11, Math.max(4.5, distToTargetKm * 0.085));
+  const pLead = computePointAheadKm(fromLat, fromLng, entryHeadingDeg, leadKm);
+
+  const turnSign = signedDelta >= 0 ? 1 : -1;
+  const radiusKm = Math.min(24, Math.max(8.5, distToTargetKm * 0.14));
+  const centerBearing = (entryHeadingDeg + turnSign * 90 + 360) % 360;
+  const centerPt = computePointAheadKm(pLead.lat, pLead.lng, centerBearing, radiusKm);
+  const dCenter = haversineDistanceKm(centerPt.lat, centerPt.lng, targetLat, targetLng);
+  const radialStart = (entryHeadingDeg - turnSign * 90 + 360) % 360;
+
+  let radialExit: number;
+  if (dCenter > radiusKm * 1.15) {
+    const bearingCenterToTarget = computeBearingDeg(
+      centerPt.lat,
+      centerPt.lng,
+      targetLat,
+      targetLng,
+    );
+    const phiDeg =
+      (Math.acos(Math.min(1, Math.max(-1, radiusKm / dCenter))) * 180) / Math.PI;
+    radialExit = (bearingCenterToTarget - turnSign * phiDeg + 360) % 360;
+  } else {
+    radialExit = (radialStart + turnSign * 175 + 360) % 360;
+  }
+
+  const rawSweepDeg = ((radialExit - radialStart) * turnSign + 360) % 360;
+  if (rawSweepDeg < 18) return [pLead];
+
+  const sweepDeg = Math.min(255, Math.max(40, rawSweepDeg));
+  const steps = Math.max(4, Math.min(9, Math.ceil(sweepDeg / 24)));
+  const pts: RoutePoint[] = [pLead];
+  for (let i = 1; i <= steps; i++) {
+    const radial = (radialStart + turnSign * ((sweepDeg * i) / steps) + 360) % 360;
+    pts.push(computePointAheadKm(centerPt.lat, centerPt.lng, radial, radiusKm));
+  }
+  return pts;
+}
+
 function computeAirfieldRtbWaypoints(
   map: L.Map | null,
   af: { lat: number; lng: number },
   fromLat: number,
   fromLng: number,
+  entryHeadingDeg?: number,
 ): { waypoints: RoutePoint[]; hasRunwayLanding: boolean } {
   const leg = resolveLegRoute(fromLat, fromLng, af.lat, af.lng);
   const midPts = leg.route.length > 2 ? leg.route.slice(1, -1) : [];
   const approachOrigin = midPts.length > 0 ? midPts[midPts.length - 1] : { lat: fromLat, lng: fromLng };
 
   if (!map) {
+    const uturnNoMap =
+      entryHeadingDeg !== undefined && Number.isFinite(entryHeadingDeg)
+        ? computeSmoothUturnPoints(
+            fromLat,
+            fromLng,
+            entryHeadingDeg,
+            (midPts[0] ?? af).lat,
+            (midPts[0] ?? af).lng,
+          )
+        : [];
     return {
       waypoints:
-        leg.route.length >= 2
-          ? leg.route
-          : [
-              { lat: fromLat, lng: fromLng },
-              { lat: af.lat, lng: af.lng },
-            ],
+        uturnNoMap.length > 0
+          ? [{ lat: fromLat, lng: fromLng }, ...uturnNoMap, ...midPts, { lat: af.lat, lng: af.lng }]
+          : leg.route.length >= 2
+            ? leg.route
+            : [
+                { lat: fromLat, lng: fromLng },
+                { lat: af.lat, lng: af.lng },
+              ],
       hasRunwayLanding: false,
     };
   }
@@ -1832,23 +1987,37 @@ function computeAirfieldRtbWaypoints(
   const touchdown: RoutePoint = { lat: touchdownLL.lat, lng: touchdownLL.lng };
   const rolloutStop: RoutePoint = { lat: rolloutLL.lat, lng: rolloutLL.lng };
   const distToAfKm = haversineDistanceKm(approachOrigin.lat, approachOrigin.lng, af.lat, af.lng);
-  if (distToAfKm > 24) {
-    const finalAlignLL = map.containerPointToLatLng(
-      L.point(afPt.x + approachSide * ux * (thrOffset * 2.0), afPt.y + approachSide * uy * (thrOffset * 2.0)),
-    );
-    return {
-      waypoints: [
-        { lat: fromLat, lng: fromLng },
-        ...midPts,
-        { lat: finalAlignLL.lat, lng: finalAlignLL.lng },
-        touchdown,
-        rolloutStop,
-      ],
-      hasRunwayLanding: true,
-    };
-  }
+  const finalAlignPt: RoutePoint | null =
+    distToAfKm > 24
+      ? (() => {
+          const ll = map.containerPointToLatLng(
+            L.point(afPt.x + approachSide * ux * (thrOffset * 2.0), afPt.y + approachSide * uy * (thrOffset * 2.0)),
+          );
+          return { lat: ll.lat, lng: ll.lng };
+        })()
+      : null;
+
+  const firstRtbTarget = midPts[0] ?? finalAlignPt ?? touchdown;
+  const uturnPts =
+    entryHeadingDeg !== undefined && Number.isFinite(entryHeadingDeg)
+      ? computeSmoothUturnPoints(
+          fromLat,
+          fromLng,
+          entryHeadingDeg,
+          firstRtbTarget.lat,
+          firstRtbTarget.lng,
+        )
+      : [];
+
   return {
-    waypoints: [{ lat: fromLat, lng: fromLng }, ...midPts, touchdown, rolloutStop],
+    waypoints: [
+      { lat: fromLat, lng: fromLng },
+      ...uturnPts,
+      ...midPts,
+      ...(finalAlignPt ? [finalAlignPt] : []),
+      touchdown,
+      rolloutStop,
+    ],
     hasRunwayLanding: true,
   };
 }
@@ -1883,6 +2052,8 @@ export const TacticalMap = memo(function TacticalMap({
   flightAltitudeCommand = null,
   exitFollowCamSignal,
   detonateFlightSignal,
+  launchAiHuntSignal = 0,
+  handOverFlightToAiSignal = 0,
   aiWaveSignal,
   pendingAiWaveOrders,
   pendingAiSorties,
@@ -1941,6 +2112,7 @@ export const TacticalMap = memo(function TacticalMap({
   onStatsChange,
   onAiIntelSync,
   onDecoyPopped,
+  onMapReady,
 }: TacticalMapProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1978,9 +2150,11 @@ export const TacticalMap = memo(function TacticalMap({
   const fallingBombsRef = useRef<FallingBomb[]>([]);
   const interceptorsRef = useRef<SamInterceptor[]>([]);
   const interceptBurstsRef = useRef<InterceptBurst[]>([]);
+  const crashingTargetsRef = useRef<CrashingTarget[]>([]);
   const pvoLaunchFlashesRef = useRef<PvoLaunchPlume[]>([]);
   const explosionsRef = useRef<ActiveExplosion[]>([]);
   const flashRevealedUntilMsRef = useRef<Map<string, number>>(new Map());
+  const reconExpiresRemainingRef = useRef<Map<string, number>>(new Map());
   const decoyPopsRef = useRef<
     Array<{
       id: string;
@@ -1996,6 +2170,7 @@ export const TacticalMap = memo(function TacticalMap({
   const buildingFireBaseIntensityRef = useRef<Map<string, number>>(new Map());
   const buildingFireDurationSimSecRef = useRef<Map<string, number>>(new Map());
   const buildingFireDispatchReadyAtRef = useRef<Map<string, number>>(new Map());
+  const buildingRescueReportRef = useRef<Map<string, PendingBuildingRescueReport>>(new Map());
   const extinguishedBuildingsRef = useRef<Set<string>>(new Set());
   const dtekTrucksRef = useRef<DtekTruckEntity[]>([]);
   const dtekDispatchReadyAtRef = useRef<Map<string, number>>(new Map());
@@ -2012,6 +2187,7 @@ export const TacticalMap = memo(function TacticalMap({
   nightEnabledRef.current = nightEnabled;
   const lastMapFilterRef = useRef<string>('');
   const lastLabelOpacityRef = useRef<string>('');
+  const isPanningRef = useRef(false);
   const pvoCooldownsRef = useRef<Record<string, number>>({});
   const mgBurstRemainingRef = useRef<Record<string, number>>({});
   const mobilePvoStateRef = useRef<
@@ -2029,6 +2205,17 @@ export const TacticalMap = memo(function TacticalMap({
       }
     >
   >({});
+  const ballisticTelStateRef = useRef<
+    Map<
+      string,
+      {
+        targetHeadingDeg: number;
+        erectProgress: number;
+        phase: 'erecting' | 'holding' | 'retracting';
+        holdSec: number;
+      }
+    >
+  >(new Map());
   const totalExplosionsRef = useRef(0);
   const totalInterceptsRef = useRef(0);
   const totalMissesRef = useRef(0);
@@ -2164,6 +2351,10 @@ export const TacticalMap = memo(function TacticalMap({
   const mobileSteerDirRef = useRef<-1 | 0 | 1>(mobileSteerDir);
   mobileSteerDirRef.current = mobileSteerDir;
 
+  const onMapReadyRef = useRef(onMapReady);
+  onMapReadyRef.current = onMapReady;
+  const firstTickPaintedRef = useRef(false);
+  const mapReadyNotifiedRef = useRef(false);
   const callbacksRef = useRef({
     onPlaceStrikeLauncher,
     onPlaceNavalShip,
@@ -2276,6 +2467,9 @@ export const TacticalMap = memo(function TacticalMap({
       id: string;
       isAi?: boolean;
       isRevealed?: boolean;
+      intelStale?: boolean;
+      reconDestroyedConfirmed?: boolean;
+      reconRemainingSec?: number;
       lastSeenLat?: number;
       lastSeenLng?: number;
       lastSeenAtSimMin?: number;
@@ -2286,7 +2480,14 @@ export const TacticalMap = memo(function TacticalMap({
   ):
     | { mode: 'live'; lat: number; lng: number }
     | { mode: 'flash'; lat: number; lng: number }
-    | { mode: 'ghost'; lat: number; lng: number; lastSeenAtSimMin?: number }
+    | {
+        mode: 'ghost';
+        lat: number;
+        lng: number;
+        lastSeenAtSimMin?: number;
+        reconRemainingSec?: number;
+        intelStale?: boolean;
+      }
     | { mode: 'hidden'; lat: number; lng: number } => {
     if (gameModeRef.current !== 'ai' || !obj.isAi) {
       return { mode: 'live', lat: liveLat, lng: liveLng };
@@ -2298,12 +2499,15 @@ export const TacticalMap = memo(function TacticalMap({
     if (flashUntil > nowPerfMs) {
       return { mode: 'flash', lat: liveLat, lng: liveLng };
     }
-    if (obj.isRevealed) {
+    const remSec = reconExpiresRemainingRef.current.get(obj.id) ?? obj.reconRemainingSec;
+    if (obj.isRevealed && !obj.reconDestroyedConfirmed && (remSec === undefined || remSec > 0 || obj.intelStale)) {
       return {
         mode: 'ghost',
         lat: obj.lastSeenLat ?? liveLat,
         lng: obj.lastSeenLng ?? liveLng,
         lastSeenAtSimMin: obj.lastSeenAtSimMin,
+        reconRemainingSec: remSec,
+        intelStale: obj.intelStale,
       };
     }
     return { mode: 'hidden', lat: liveLat, lng: liveLng };
@@ -2362,6 +2566,7 @@ export const TacticalMap = memo(function TacticalMap({
       if (!isAiMode && isAiLauncher && b.isAi) continue;
       const tgtLat = isAiMode && b.isAi && b.lastSeenLat !== undefined && !isPointInActiveRecon(b.lat, b.lng) ? b.lastSeenLat : b.lat;
       const tgtLng = isAiMode && b.isAi && b.lastSeenLng !== undefined && !isPointInActiveRecon(b.lat, b.lng) ? b.lastSeenLng : b.lng;
+      if (!isFactionTargetAllowed(launcherSpec.faction, tgtLat, tgtLng).allowed) continue;
       const distC = haversineDistanceKm(centerLat, centerLng, tgtLat, tgtLng);
       if (distC > radiusKm) continue;
       if (anchorPt) {
@@ -2392,6 +2597,7 @@ export const TacticalMap = memo(function TacticalMap({
         isAiMode && !isAiLauncher && p.isAi && !isPointInActiveRecon(liveLat, liveLng);
       const pLat = useGhost && p.lastSeenLat !== undefined ? p.lastSeenLat : liveLat;
       const pLng = useGhost && p.lastSeenLng !== undefined ? p.lastSeenLng : liveLng;
+      if (!isFactionTargetAllowed(launcherSpec.faction, pLat, pLng).allowed) continue;
       const distC = haversineDistanceKm(centerLat, centerLng, pLat, pLng);
       if (distC > radiusKm) continue;
       if (anchorPt) {
@@ -2410,6 +2616,217 @@ export const TacticalMap = memo(function TacticalMap({
 
     out.sort((a, b) => a.distFromCenterKm - b.distFromCenterKm);
     return out;
+  };
+
+  const isMunitionEligibleForAiHunt = (munitionId: MunitionId): boolean => {
+    const s = MUNITION_BY_ID[munitionId];
+    return !s.isRecon && (s.profile === 'prop-drone' || s.profile === 'jet-drone' || s.profile === 'cruise');
+  };
+
+  const computeDefaultAiHuntMaxSec = (munitionId: MunitionId): number => {
+    const s = MUNITION_BY_ID[munitionId];
+    return s.profile === 'prop-drone' ? 54 + Math.random() * 14 : 34 + Math.random() * 12;
+  };
+
+  const pickEnemyPatrolPoint = (
+    attackerFaction: 'UA' | 'RU',
+    fromLat: number,
+    fromLng: number,
+    headingHintDeg?: number,
+    minDistKm = 65,
+    maxDistKm = 165,
+  ): RoutePoint => {
+    const baseHeading =
+      headingHintDeg !== undefined
+        ? headingHintDeg
+        : attackerFaction === 'UA'
+          ? 72
+          : 252;
+    const offsets = [0, 35, -35, 70, -70, 105, -105, 140, -140, 175];
+    for (const off of offsets) {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const ang = (baseHeading + off + (Math.random() - 0.5) * 26 + 360) % 360;
+        const dist = minDistKm + Math.random() * Math.max(12, maxDistKm - minDistKm);
+        const cand = computePointAheadKm(fromLat, fromLng, ang, dist);
+        if (cand.lat < 44.6 || cand.lat > 54.6 || cand.lng < 22.8 || cand.lng > 41.2) continue;
+        if (!isFactionTargetAllowed(attackerFaction, cand.lat, cand.lng).allowed) continue;
+        if (!resolveLegRoute(fromLat, fromLng, cand.lat, cand.lng).allowed) continue;
+        return cand;
+      }
+    }
+    const anchorPool: RoutePoint[] =
+      attackerFaction === 'UA'
+        ? [
+            { lat: 51.35 + (Math.random() - 0.5) * 1.4, lng: 36.6 + (Math.random() - 0.5) * 2.2 },
+            { lat: 49.9 + (Math.random() - 0.5) * 1.3, lng: 38.6 + (Math.random() - 0.5) * 2.0 },
+            { lat: 47.4 + (Math.random() - 0.5) * 1.1, lng: 37.9 + (Math.random() - 0.5) * 1.6 },
+            { lat: 45.4 + (Math.random() - 0.5) * 0.7, lng: 34.3 + (Math.random() - 0.5) * 1.4 },
+          ]
+        : [
+            { lat: 50.15 + (Math.random() - 0.5) * 1.4, lng: 32.8 + (Math.random() - 0.5) * 2.2 },
+            { lat: 49.1 + (Math.random() - 0.5) * 1.4, lng: 31.4 + (Math.random() - 0.5) * 2.2 },
+            { lat: 48.2 + (Math.random() - 0.5) * 1.2, lng: 33.8 + (Math.random() - 0.5) * 1.8 },
+            { lat: 47.5 + (Math.random() - 0.5) * 1.0, lng: 30.8 + (Math.random() - 0.5) * 1.8 },
+          ];
+    for (const pt of anchorPool) {
+      if (isFactionTargetAllowed(attackerFaction, pt.lat, pt.lng).allowed) {
+        return pt;
+      }
+    }
+    return attackerFaction === 'UA' ? { lat: 51.35, lng: 36.6 } : { lat: 49.35, lng: 32.1 };
+  };
+
+  const pickBestHuntTarget = (
+    attackerFaction: 'UA' | 'RU',
+    isAiStrike: boolean,
+    fromLat: number,
+    fromLng: number,
+    claimedIds: Set<string>,
+  ): {
+    lat: number;
+    lng: number;
+    targetBuildingId?: string;
+    targetPvoId?: string;
+    claimKey: string;
+  } | null => {
+    const isAiMode = gameModeRef.current === 'ai';
+    const candidates: Array<{
+      lat: number;
+      lng: number;
+      targetBuildingId?: string;
+      targetPvoId?: string;
+      claimKey: string;
+      score: number;
+    }> = [];
+
+    for (const b of buildingsRef.current) {
+      if (b.hp <= 0) continue;
+      if (isAiMode) {
+        if (isAiStrike ? b.isAi : !b.isAi) continue;
+        if (isAiStrike && !b.isRevealedToAi) continue;
+        if (!isAiStrike && !b.isRevealed) continue;
+      }
+      const useGhost = isAiMode && !isAiStrike && b.isAi && !isPointInActiveRecon(b.lat, b.lng);
+      const tLat = useGhost && b.lastSeenLat !== undefined ? b.lastSeenLat : b.lat;
+      const tLng = useGhost && b.lastSeenLng !== undefined ? b.lastSeenLng : b.lng;
+      if (!isFactionTargetAllowed(attackerFaction, tLat, tLng).allowed) continue;
+      const d = haversineDistanceKm(fromLat, fromLng, tLat, tLng);
+      const claimKey = `b:${b.id}`;
+      candidates.push({
+        lat: tLat,
+        lng: tLng,
+        targetBuildingId: b.id,
+        claimKey,
+        score: d + (claimedIds.has(claimKey) ? 260 : 0),
+      });
+    }
+
+    for (const p of airDefensesRef.current) {
+      if (p.hp <= 0 || p.decoyPopped) continue;
+      const pSpec = AIR_DEFENSE_BY_ID[p.airDefenseId];
+      if (pSpec.isRadar) continue;
+      if (isAiMode) {
+        if (isAiStrike ? p.isAi : !p.isAi) continue;
+        if (isAiStrike && !p.isRevealedToAi) continue;
+        if (!isAiStrike && (!p.isRevealed || p.reconDestroyedConfirmed)) continue;
+      } else if (pSpec.faction === attackerFaction) {
+        continue;
+      }
+      const m = mobilePvoStateRef.current[p.id];
+      const liveLat = m ? m.lat : p.lat;
+      const liveLng = m ? m.lng : p.lng;
+      const useGhost = isAiMode && !isAiStrike && p.isAi && !isPointInActiveRecon(liveLat, liveLng);
+      const tLat = useGhost && p.lastSeenLat !== undefined ? p.lastSeenLat : liveLat;
+      const tLng = useGhost && p.lastSeenLng !== undefined ? p.lastSeenLng : liveLng;
+      if (!isFactionTargetAllowed(attackerFaction, tLat, tLng).allowed) continue;
+      const d = haversineDistanceKm(fromLat, fromLng, tLat, tLng);
+      const claimKey = `p:${p.id}`;
+      candidates.push({
+        lat: tLat,
+        lng: tLng,
+        targetPvoId: p.id,
+        claimKey,
+        score: d + 85 + (claimedIds.has(claimKey) ? 260 : 0),
+      });
+    }
+
+    for (const l of launchersRef.current) {
+      if (l.ammo <= 0) continue;
+      const lSpec = MUNITION_BY_ID[l.munitionId];
+      if (isAiMode) {
+        if (isAiStrike ? l.isAi : !l.isAi) continue;
+        if (isAiStrike && !l.isRevealedToAi) continue;
+        if (!isAiStrike && !l.isRevealed) continue;
+      } else if (lSpec.faction === attackerFaction) {
+        continue;
+      }
+      const tLat = l.lat;
+      const tLng = l.lng;
+      if (!isFactionTargetAllowed(attackerFaction, tLat, tLng).allowed) continue;
+      const d = haversineDistanceKm(fromLat, fromLng, tLat, tLng);
+      const claimKey = `l:${l.id}`;
+      candidates.push({
+        lat: tLat,
+        lng: tLng,
+        claimKey,
+        score: d + 145 + (claimedIds.has(claimKey) ? 260 : 0),
+      });
+    }
+
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => a.score - b.score);
+    const chosen = candidates[0];
+    return {
+      lat: chosen.lat,
+      lng: chosen.lng,
+      targetBuildingId: chosen.targetBuildingId,
+      targetPvoId: chosen.targetPvoId,
+      claimKey: chosen.claimKey,
+    };
+  };
+
+  const buildAiHuntWaypoints = (
+    fromLat: number,
+    fromLng: number,
+    currentBearingDeg: number | null,
+    destPt: RoutePoint,
+    isAiStrike: boolean,
+    launcherId: string,
+    munitionId: MunitionId,
+    preferEvadeSide?: -1 | 1,
+  ): RoutePoint[] => {
+    const livePvos = getLivePvosForPlanner(
+      airDefensesRef.current,
+      mobilePvoStateRef.current,
+      gameModeRef.current,
+    );
+    const pvoCircles = buildThreateningPvoCircles(
+      { id: launcherId, lat: fromLat, lng: fromLng, munitionId, isAi: isAiStrike },
+      livePvos,
+      gameModeRef.current,
+    );
+    const plan = computeAiEvadePvoRoute(
+      { lat: fromLat, lng: fromLng },
+      [destPt],
+      pvoCircles,
+      MUNITION_BY_ID[munitionId].maxRangeKm,
+      preferEvadeSide ? { preferSide: preferEvadeSide } : undefined,
+    );
+    const planPts = plan.waypoints.length > 0 ? plan.waypoints : [destPt];
+    const firstLegTarget = planPts[0];
+    const uturn =
+      currentBearingDeg !== null
+        ? computeSmoothUturnPoints(
+            fromLat,
+            fromLng,
+            currentBearingDeg,
+            firstLegTarget.lat,
+            firstLegTarget.lng,
+          )
+        : [];
+    const raw: RoutePoint[] = [{ lat: fromLat, lng: fromLng }, ...uturn, ...planPts];
+    const smooth = buildSmoothRoute(raw);
+    return smooth.length >= 2 ? smooth : [{ lat: fromLat, lng: fromLng }, destPt];
   };
 
   const resolveSalvoCircleAssignments = (
@@ -2478,7 +2895,7 @@ export const TacticalMap = memo(function TacticalMap({
           ((baseAngle * 180) / Math.PI + 360) % 360,
           rKm,
         );
-        if (getTerritoryAt(cand.lat, cand.lng) !== null) {
+        if (isFactionTargetAllowed(spec.faction, cand.lat, cand.lng).allowed) {
           const leg = resolveLegRoute(anchorPt.lat, anchorPt.lng, cand.lat, cand.lng);
           if (leg.allowed && (!maxLegKm || leg.totalKm <= maxLegKm)) {
             chosenDest = cand;
@@ -2519,11 +2936,19 @@ export const TacticalMap = memo(function TacticalMap({
       const altMode = getFlightAltitudeMode(f);
       if (altMode === 'ultra-low') continue;
       if (altMode === 'low') {
-        const detected = activeRadars.some(
-          (r) =>
-            haversineDistanceKm(r.lat, r.lng, f.lat, f.lng) <=
-            AIR_DEFENSE_BY_ID[r.airDefenseId].rangeKm,
-        );
+        const fltSpec = MUNITION_BY_ID[f.munitionId];
+        const fltFaction = f.carrierAircraftId
+          ? RUSSIAN_AIRCRAFT_BY_ID[f.carrierAircraftId].faction
+          : fltSpec.faction;
+        const detected = activeRadars.some((r) => {
+          const rSpec = AIR_DEFENSE_BY_ID[r.airDefenseId];
+          if (gameModeRef.current === 'ai') {
+            if (Boolean(r.isAi) === Boolean(f.isAiStrike)) return false;
+          } else {
+            if ((rSpec.faction ?? 'UA') === fltFaction) return false;
+          }
+          return haversineDistanceKm(r.lat, r.lng, f.lat, f.lng) <= rSpec.rangeKm;
+        });
         if (!detected) continue;
       }
       if (f.carrierAircraftId || f.munitionId === 'su57-kab' || f.munitionId === 'airstrike') {
@@ -2617,9 +3042,11 @@ export const TacticalMap = memo(function TacticalMap({
     fallingBombsRef.current = [];
     interceptorsRef.current = [];
     interceptBurstsRef.current = [];
+    crashingTargetsRef.current = [];
     pvoLaunchFlashesRef.current = [];
     explosionsRef.current = [];
     flashRevealedUntilMsRef.current.clear();
+    reconExpiresRemainingRef.current.clear();
     decoyPopsRef.current = [];
     lastIntelSyncAtMsRef.current = 0;
     fireTrucksRef.current = [];
@@ -2627,6 +3054,7 @@ export const TacticalMap = memo(function TacticalMap({
     buildingFireBaseIntensityRef.current.clear();
     buildingFireDurationSimSecRef.current.clear();
     buildingFireDispatchReadyAtRef.current.clear();
+    buildingRescueReportRef.current.clear();
     extinguishedBuildingsRef.current.clear();
     dtekTrucksRef.current = [];
     dtekDispatchReadyAtRef.current.clear();
@@ -2635,6 +3063,7 @@ export const TacticalMap = memo(function TacticalMap({
     pvoCooldownsRef.current = {};
     mgBurstRemainingRef.current = {};
     mobilePvoStateRef.current = {};
+    ballisticTelStateRef.current.clear();
     followCamFlightIdRef.current = null;
     keysHeldRef.current = { a: false, d: false };
     pendingDetonateFlightIdRef.current = null;
@@ -2767,6 +3196,257 @@ export const TacticalMap = memo(function TacticalMap({
   }, [detonateFlightSignal]);
 
   useEffect(() => {
+    if (launchAiHuntSignal === 0) return;
+    const selectedLaunchers = getSelectedPlayerLaunchers();
+    if (selectedLaunchers.length === 0) return;
+
+    const readyLaunchers = selectedLaunchers.filter((l) => {
+      const pending = scheduledSalvoRef.current.filter((q) => q.launcherId === l.id).length;
+      return l.ammo - pending > 0 && isMunitionEligibleForAiHunt(l.munitionId);
+    });
+    if (readyLaunchers.length === 0) {
+      soundFx.playBlocked();
+      callbacksRef.current.onWarning(
+        'Для режима ИИ-охоты выберите ПУ ударных БПЛА или крылатых ракет с боекомплектом',
+      );
+      return;
+    }
+
+    const requestedSalvo = Math.max(1, Math.floor(routeLaunchCountRef.current || 1));
+    const claimedTargets = new Set<string>();
+    for (const existingFlt of flightsRef.current) {
+      if (existingFlt.isAiStrike || !existingFlt.aiAutonomousHunt) continue;
+      if (existingFlt.targetBuildingId) claimedTargets.add(`b:${existingFlt.targetBuildingId}`);
+      if (existingFlt.targetPvoId) claimedTargets.add(`p:${existingFlt.targetPvoId}`);
+    }
+
+    let firedCount = 0;
+    let firstFiredSpec: (typeof MUNITION_BY_ID)[MunitionId] | null = null;
+    let firstTargetName: string | null = null;
+
+    for (const launcher of readyLaunchers) {
+      const spec = MUNITION_BY_ID[launcher.munitionId];
+      const pendingForLauncher = scheduledSalvoRef.current.filter(
+        (q) => q.launcherId === launcher.id,
+      ).length;
+      const availableAmmo = Math.max(0, launcher.ammo - pendingForLauncher);
+      const salvoCount = Math.max(1, Math.min(availableAmmo, requestedSalvo));
+      const altMode: AltitudeMode = spec.canFlyLow ? routeAltitudeModeRef.current : 'normal';
+      const isLowAlt = altMode !== 'normal';
+
+      for (let i = 0; i < salvoCount; i += 1) {
+        const huntTarget = pickBestHuntTarget(
+          spec.faction,
+          false,
+          launcher.lat,
+          launcher.lng,
+          claimedTargets,
+        );
+        if (huntTarget) claimedTargets.add(huntTarget.claimKey);
+        const destPt = huntTarget
+          ? { lat: huntTarget.lat, lng: huntTarget.lng }
+          : pickEnemyPatrolPoint(
+              spec.faction,
+              launcher.lat,
+              launcher.lng,
+              (spec.faction === 'UA' ? 72 : 252) + (i - salvoCount * 0.5) * 28,
+            );
+        const sideChoice: -1 | 1 = (firedCount + i) % 2 === 0 ? 1 : -1;
+        const smoothPath = buildAiHuntWaypoints(
+          launcher.lat,
+          launcher.lng,
+          null,
+          destPt,
+          false,
+          launcher.id,
+          launcher.munitionId,
+          sideChoice,
+        );
+        const totalKm = computeRouteLengthKm(smoothPath);
+        const initialBearing = computeBearingDeg(
+          smoothPath[0].lat,
+          smoothPath[0].lng,
+          smoothPath[1].lat,
+          smoothPath[1].lng,
+        );
+        const initialVisual = computeVisualBearingDeg(
+          smoothPath[0].lat,
+          smoothPath[0].lng,
+          smoothPath[1].lat,
+          smoothPath[1].lng,
+        );
+        const huntState: 'patrol' | 'attack' = huntTarget ? 'attack' : 'patrol';
+        const huntMaxSec = computeDefaultAiHuntMaxSec(launcher.munitionId);
+        const isNavalShipLaunch = Boolean(launcher.isNavalShip);
+        const delaySec =
+          (isNavalShipLaunch ? 0.85 : 0) + (i === 0 ? 0 : i * (2.6 + Math.random() * 1.4));
+
+        if (delaySec <= 0.05) {
+          flightsRef.current.push({
+            id: `flt_ai_hunt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            launcherId: launcher.id,
+            munitionId: launcher.munitionId,
+            targetBuildingId: huntTarget?.targetBuildingId,
+            targetPvoId: huntTarget?.targetPvoId,
+            lowAltitude: isLowAlt,
+            altitudeMode: altMode,
+            waypoints: smoothPath,
+            rawWaypoints: smoothPath,
+            segmentIndex: 0,
+            segmentProgress: 0,
+            lat: launcher.lat,
+            lng: launcher.lng,
+            bearingDeg: initialBearing,
+            visualHeadingDeg: initialVisual,
+            totalDistanceKm: totalKm,
+            coveredKm: 0,
+            ageSec: 0,
+            trail: [{ lat: launcher.lat, lng: launcher.lng }],
+            aiEvadePvo: true,
+            autoEvadeRoute: true,
+            preferEvadeSide: sideChoice,
+            aiAutonomousHunt: true,
+            aiHuntState: huntState,
+            aiHuntElapsedSec: 0,
+            aiHuntMaxSec: huntMaxSec,
+            aiHuntNextScanAtSec: 0.45,
+          });
+          totalLaunchesRef.current += 1;
+          callbacksRef.current.onLaunchStarted(launcher.id, initialBearing);
+        } else {
+          if (isNavalShipLaunch && i === 0) {
+            const prevTel = ballisticTelStateRef.current.get(launcher.id);
+            ballisticTelStateRef.current.set(launcher.id, {
+              targetHeadingDeg: launcher.headingDeg,
+              erectProgress: prevTel?.erectProgress ?? 0,
+              phase: 'erecting',
+              holdSec: 0,
+            });
+          }
+          scheduledSalvoRef.current.push({
+            launcherId: launcher.id,
+            munitionId: launcher.munitionId,
+            targetBuildingId: huntTarget?.targetBuildingId,
+            targetPvoId: huntTarget?.targetPvoId,
+            lowAltitude: isLowAlt,
+            altitudeMode: altMode,
+            waypoints: smoothPath,
+            rawWaypoints: smoothPath,
+            totalDistanceKm: totalKm,
+            bearingDeg: initialBearing,
+            delayRemainingSec: delaySec,
+            aiEvadePvo: true,
+            autoEvadeRoute: true,
+            preferEvadeSide: sideChoice,
+            aiAutonomousHunt: true,
+            aiHuntState: huntState,
+            aiHuntMaxSec: huntMaxSec,
+          });
+        }
+
+        if (!firstFiredSpec) firstFiredSpec = spec;
+        if (!firstTargetName && huntTarget?.targetBuildingId) {
+          const b = buildingsRef.current.find((x) => x.id === huntTarget.targetBuildingId);
+          if (b) firstTargetName = BUILDING_BY_ID[b.buildingId].shortName;
+        }
+        firedCount += 1;
+      }
+    }
+
+    if (firedCount > 0 && firstFiredSpec) {
+      forceAlertUpdateRef.current = true;
+      soundFx.playLaunch(firstFiredSpec.profile);
+      callbacksRef.current.onTacticalEvent({
+        kind: 'launch',
+        munitionId: firstFiredSpec.id,
+        detail: firstTargetName
+          ? `ИИ-охота (×${firedCount}) → ${firstTargetName}`
+          : `ИИ-охота (×${firedCount}) · Барражирование и поиск цели`,
+      });
+      callbacksRef.current.onRouteLaunched();
+      emitMapStats();
+    }
+  }, [launchAiHuntSignal]);
+
+  useEffect(() => {
+    if (handOverFlightToAiSignal === 0 || !selectedFlightRef.current) return;
+    const flt = flightsRef.current.find((f) => f.id === selectedFlightRef.current);
+    if (!flt || isReadOnlyAiTarget(flt, gameModeRef.current)) return;
+    if (flt.carrierAircraftId || flt.isReturnToBase || flt.isInterceptorPatrol || flt.isFerryFlight) {
+      return;
+    }
+    if (!isMunitionEligibleForAiHunt(flt.munitionId)) {
+      soundFx.playBlocked();
+      return;
+    }
+    if (flt.aiAutonomousHunt) {
+      flt.aiAutonomousHunt = false;
+      flt.aiHuntState = undefined;
+      soundFx.playUiClick('back');
+      callbacksRef.current.onSelectFlight(buildSelectedFlightInfo(flt, timeScaleRef.current));
+      return;
+    }
+
+    const spec = MUNITION_BY_ID[flt.munitionId];
+    const claimedTargets = new Set<string>();
+    for (const other of flightsRef.current) {
+      if (other.id === flt.id || Boolean(other.isAiStrike) !== Boolean(flt.isAiStrike)) continue;
+      if (!other.aiAutonomousHunt) continue;
+      if (other.targetBuildingId) claimedTargets.add(`b:${other.targetBuildingId}`);
+      if (other.targetPvoId) claimedTargets.add(`p:${other.targetPvoId}`);
+    }
+    const huntTarget = pickBestHuntTarget(
+      spec.faction,
+      Boolean(flt.isAiStrike),
+      flt.lat,
+      flt.lng,
+      claimedTargets,
+    );
+    const destPt = huntTarget
+      ? { lat: huntTarget.lat, lng: huntTarget.lng }
+      : pickEnemyPatrolPoint(spec.faction, flt.lat, flt.lng, flt.bearingDeg);
+    const sideChoice: -1 | 1 = flt.preferEvadeSide ?? (Math.random() < 0.5 ? 1 : -1);
+    const smoothPath = buildAiHuntWaypoints(
+      flt.lat,
+      flt.lng,
+      flt.bearingDeg,
+      destPt,
+      Boolean(flt.isAiStrike),
+      flt.launcherId,
+      flt.munitionId,
+      sideChoice,
+    );
+    flt.waypoints = smoothPath;
+    flt.rawWaypoints = smoothPath;
+    flt.segmentIndex = 0;
+    flt.segmentProgress = 0;
+    flt.coveredKm = 0;
+    flt.totalDistanceKm = Math.max(1, computeRouteLengthKm(smoothPath));
+    flt.bearingDeg = computeBearingDeg(
+      smoothPath[0].lat,
+      smoothPath[0].lng,
+      smoothPath[1].lat,
+      smoothPath[1].lng,
+    );
+    flt.manualSteering = false;
+    flt.reconLoiterRemainingSec = undefined;
+    flt.aiEvadePvo = true;
+    flt.autoEvadeRoute = true;
+    flt.preferEvadeSide = sideChoice;
+    flt.aiAutonomousHunt = true;
+    flt.aiHuntState = huntTarget ? 'attack' : 'patrol';
+    flt.aiHuntElapsedSec = 0;
+    flt.aiHuntMaxSec = computeDefaultAiHuntMaxSec(flt.munitionId);
+    flt.aiHuntNextScanAtSec = flt.ageSec + 0.45;
+    flt.targetBuildingId = huntTarget?.targetBuildingId;
+    flt.targetPvoId = huntTarget?.targetPvoId;
+    flt.pendingCourseReportAtSec = flt.ageSec + 2.1;
+    forceAlertUpdateRef.current = true;
+    soundFx.playSelectLauncher();
+    callbacksRef.current.onSelectFlight(buildSelectedFlightInfo(flt, timeScaleRef.current));
+  }, [handOverFlightToAiSignal]);
+
+  useEffect(() => {
     if (!selectedFlightId) {
       if (followCamFlightIdRef.current) {
         followCamFlightIdRef.current = null;
@@ -2894,7 +3574,7 @@ export const TacticalMap = memo(function TacticalMap({
     const requestedSalvo = Math.max(1, Math.floor(routeLaunchCountRef.current || 1));
     const useAiEvade = aiEvadePvoRef.current;
     const livePvos = useAiEvade
-      ? getLivePvosForPlanner(airDefensesRef.current, mobilePvoStateRef.current)
+      ? getLivePvosForPlanner(airDefensesRef.current, mobilePvoStateRef.current, gameModeRef.current)
       : airDefensesRef.current;
     const totalEstimatedSlots = readyLaunchers.reduce(
       (acc, l) => acc + Math.max(1, Math.min(l.ammo, requestedSalvo)),
@@ -2918,6 +3598,12 @@ export const TacticalMap = memo(function TacticalMap({
         }
         const dropPt = wps[wps.length - 2];
         const kabTarget = wps[wps.length - 1];
+        const kabTargetCheck = isFactionTargetAllowed(spec.faction, kabTarget.lat, kabTarget.lng);
+        if (!kabTargetCheck.allowed) {
+          lastWarnMsg =
+            kabTargetCheck.reason ?? 'Цели можно пускать только по территории противника';
+          continue;
+        }
         const kabLegKm = haversineDistanceKm(dropPt.lat, dropPt.lng, kabTarget.lat, kabTarget.lng);
         const maxKabKm = spec.kabMaxRangeKm ?? 75;
         if (kabLegKm > maxKabKm) {
@@ -3098,6 +3784,17 @@ export const TacticalMap = memo(function TacticalMap({
         lastWarnMsg = 'Маршрут разрешён только по территории Украины и России';
         continue;
       }
+      const routeFinalWp = wps[wps.length - 1];
+      const routeTargetCheck = isFactionTargetAllowed(
+        spec.faction,
+        routeFinalWp.lat,
+        routeFinalWp.lng,
+      );
+      if (!routeTargetCheck.allowed) {
+        lastWarnMsg =
+          routeTargetCheck.reason ?? 'Цели можно пускать только по территории противника';
+        continue;
+      }
 
       const salvoCount = Math.max(1, Math.min(availableAmmo, requestedSalvo));
       const salvoSeed = Math.random() * 10;
@@ -3192,42 +3889,73 @@ export const TacticalMap = memo(function TacticalMap({
         path0[1].lng,
       );
 
-      const firstFlight: ActiveFlight = {
-        id: `flt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        launcherId: launcher.id,
-        munitionId: launcher.munitionId,
-        targetBuildingId: assign0.targetBuildingId,
-        targetPvoId: assign0.targetPvoId,
-        lowAltitude: isLowAlt,
-        altitudeMode: altMode,
-        waypoints: path0,
-        rawWaypoints: path0,
-        segmentIndex: 0,
-        segmentProgress: 0,
-        lat: launcher.lat,
-        lng: launcher.lng,
-        bearingDeg: initialBearing0,
-        visualHeadingDeg: initialVisual0,
-        totalDistanceKm: totalKm0,
-        coveredKm: 0,
-        ageSec: 0,
-        trail: [{ lat: launcher.lat, lng: launcher.lng }],
-        aiEvadePvo: useAiEvade,
-        preferEvadeSide: fan0?.preferSide,
-        ...(spec.profile === 'airstrike'
-          ? {
-              bombDropThresholds: [0.18, 0.33, 0.48, 0.63, 0.78, 0.93],
-              bombsDroppedCount: 0,
-            }
-          : {}),
-      };
+      const hasPreLaunchSequence =
+        (spec.profile === 'ballistic' && !launcher.isNavalShip) || Boolean(launcher.isNavalShip);
+      const preLaunchDelaySec = launcher.isNavalShip ? 0.85 : 1.15;
+      if (hasPreLaunchSequence) {
+        const prevTel = ballisticTelStateRef.current.get(launcher.id);
+        ballisticTelStateRef.current.set(launcher.id, {
+          targetHeadingDeg: launcher.isNavalShip ? launcher.headingDeg : initialBearing0,
+          erectProgress: prevTel?.erectProgress ?? 0,
+          phase: 'erecting',
+          holdSec: 0,
+        });
+        scheduledSalvoRef.current.push({
+          launcherId: launcher.id,
+          munitionId: launcher.munitionId,
+          targetBuildingId: assign0.targetBuildingId,
+          targetPvoId: assign0.targetPvoId,
+          lowAltitude: isLowAlt,
+          altitudeMode: altMode,
+          waypoints: path0,
+          rawWaypoints: path0,
+          totalDistanceKm: totalKm0,
+          bearingDeg: initialBearing0,
+          delayRemainingSec: preLaunchDelaySec,
+          aiEvadePvo: useAiEvade,
+          autoEvadeRoute: useAiEvade && wps.length <= 1,
+          preferEvadeSide: fan0?.preferSide,
+        });
+      } else {
+        const firstFlight: ActiveFlight = {
+          id: `flt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          launcherId: launcher.id,
+          munitionId: launcher.munitionId,
+          targetBuildingId: assign0.targetBuildingId,
+          targetPvoId: assign0.targetPvoId,
+          lowAltitude: isLowAlt,
+          altitudeMode: altMode,
+          waypoints: path0,
+          rawWaypoints: path0,
+          segmentIndex: 0,
+          segmentProgress: 0,
+          lat: launcher.lat,
+          lng: launcher.lng,
+          bearingDeg: initialBearing0,
+          visualHeadingDeg: initialVisual0,
+          totalDistanceKm: totalKm0,
+          coveredKm: 0,
+          ageSec: 0,
+          trail: [{ lat: launcher.lat, lng: launcher.lng }],
+          aiEvadePvo: useAiEvade,
+          autoEvadeRoute: useAiEvade && wps.length <= 1,
+          preferEvadeSide: fan0?.preferSide,
+          ...(spec.profile === 'airstrike'
+            ? {
+                bombDropThresholds: [0.18, 0.33, 0.48, 0.63, 0.78, 0.93],
+                bombsDroppedCount: 0,
+              }
+            : {}),
+        };
 
-      flightsRef.current.push(firstFlight);
+        flightsRef.current.push(firstFlight);
+        totalLaunchesRef.current += 1;
+        callbacksRef.current.onLaunchStarted(launcher.id, initialBearing0);
+      }
+
       globalSalvoSlot += 1;
-      totalLaunchesRef.current += 1;
       firedLauncherCount += 1;
       if (!firstFiredSpec) firstFiredSpec = spec;
-      callbacksRef.current.onLaunchStarted(launcher.id, initialBearing0);
 
       if (readyLaunchers.length === 1) {
         const circleHitsCount = salvoAssignments.filter(
@@ -3248,7 +3976,7 @@ export const TacticalMap = memo(function TacticalMap({
         });
       }
 
-      let cumDelaySec = 0;
+      let cumDelaySec = hasPreLaunchSequence ? preLaunchDelaySec : 0;
       let cumLagKm = 0;
       for (let i = 1; i < salvoCount; i++) {
         cumDelaySec += 3.0 + Math.random() * 3.0;
@@ -3295,6 +4023,7 @@ export const TacticalMap = memo(function TacticalMap({
           bearingDeg: bearingI,
           delayRemainingSec: cumDelaySec,
           aiEvadePvo: useAiEvade,
+          autoEvadeRoute: useAiEvade && wps.length <= 1,
           preferEvadeSide: fanI?.preferSide,
         });
       }
@@ -3316,7 +4045,11 @@ export const TacticalMap = memo(function TacticalMap({
     }
 
     forceAlertUpdateRef.current = true;
-    soundFx.playLaunch(firstFiredSpec?.profile ?? 'prop-drone');
+    if (firstFiredSpec?.profile === 'ballistic') {
+      soundFx.playSelectLauncher();
+    } else {
+      soundFx.playLaunch(firstFiredSpec?.profile ?? 'prop-drone');
+    }
     callbacksRef.current.onRouteLaunched();
     emitMapStats();
   }, [launchRouteSignal]);
@@ -3332,6 +4065,19 @@ export const TacticalMap = memo(function TacticalMap({
     const aircraftSpec = RUSSIAN_AIRCRAFT_BY_ID[airfield.selectedAircraftId];
     const missileSpec = MUNITION_BY_ID[aircraftSpec.missileId];
     const missileRoute = buildSmoothRoute([launchPt, ...wps]);
+    const finalTargetPt = missileRoute[missileRoute.length - 1];
+    const afTargetCheck = isFactionTargetAllowed(
+      aircraftSpec.faction,
+      finalTargetPt.lat,
+      finalTargetPt.lng,
+    );
+    if (!afTargetCheck.allowed) {
+      soundFx.playBlocked();
+      callbacksRef.current.onWarning(
+        afTargetCheck.reason ?? 'Цели можно пускать только по территории противника',
+      );
+      return;
+    }
     const missileTotalKm = computeRouteLengthKm(missileRoute);
     if (missileTotalKm < 6) {
       soundFx.playBlocked();
@@ -3558,6 +4304,22 @@ export const TacticalMap = memo(function TacticalMap({
       smoothPath[1].lng,
     );
     const dest = smoothPath[smoothPath.length - 1];
+    const isStrikeMunitionRoute =
+      !flt.carrierAircraftId &&
+      !flt.isInterceptorPatrol &&
+      !flt.isReturnToBase &&
+      !flt.isFerryFlight &&
+      flt.munitionId !== 'su57-kab';
+    if (isStrikeMunitionRoute) {
+      const redirCheck = isFactionTargetAllowed(spec.faction, dest.lat, dest.lng);
+      if (!redirCheck.allowed) {
+        soundFx.playBlocked();
+        callbacksRef.current.onWarning(
+          redirCheck.reason ?? 'Цели можно пускать только по территории противника',
+        );
+        return;
+      }
+    }
     const matchedBuilding = buildingsRef.current.find(
       (b) =>
         b.hp > 0 &&
@@ -3595,6 +4357,8 @@ export const TacticalMap = memo(function TacticalMap({
     }
     flt.totalDistanceKm = Math.max(1, computeRouteLengthKm(flt.waypoints));
     flt.manualSteering = false;
+    flt.aiAutonomousHunt = false;
+    flt.aiHuntState = undefined;
     flt.midFlightRedirectDone = true;
     flt.pendingCourseReportAtSec = flt.ageSec + 2.4;
     flt.trail.push({ lat: flt.lat, lng: flt.lng });
@@ -3653,7 +4417,9 @@ export const TacticalMap = memo(function TacticalMap({
         firstVisibleProfile = spec.profile;
       }
 
-      if (order.delaySec <= 0.05) {
+      const hasPreLaunchAi =
+        Boolean(launcher) && (spec.profile === 'ballistic' || Boolean(launcher?.isNavalShip));
+      if (order.delaySec <= 0.05 && !hasPreLaunchAi) {
         flightsRef.current.push({
           id: `flt_ai_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           launcherId: order.launcherId,
@@ -3684,6 +4450,16 @@ export const TacticalMap = memo(function TacticalMap({
           trail: [{ lat: smoothPath[0].lat, lng: smoothPath[0].lng }],
           aiEvadePvo: order.aiEvadePvo,
           preferEvadeSide: order.preferEvadeSide,
+          aiAutonomousHunt: order.aiAutonomousHunt,
+          aiHuntState:
+            order.aiAutonomousHunt
+              ? order.targetBuildingId || order.targetPvoId
+                ? 'attack'
+                : 'patrol'
+              : undefined,
+          aiHuntElapsedSec: 0,
+          aiHuntMaxSec: order.aiAutonomousHunt ? computeDefaultAiHuntMaxSec(order.munitionId) : undefined,
+          aiHuntNextScanAtSec: 0.45,
         });
         totalLaunchesRef.current += 1;
         launchedImmediate = true;
@@ -3705,6 +4481,18 @@ export const TacticalMap = memo(function TacticalMap({
           callbacksRef.current.onLaunchStarted(launcher.id, bearingDeg);
         }
       } else {
+        if (hasPreLaunchAi && launcher && order.delaySec <= 1.25) {
+          const prevTel = ballisticTelStateRef.current.get(launcher.id);
+          ballisticTelStateRef.current.set(launcher.id, {
+            targetHeadingDeg: launcher.isNavalShip ? launcher.headingDeg : bearingDeg,
+            erectProgress: prevTel?.erectProgress ?? 0,
+            phase: 'erecting',
+            holdSec: 0,
+          });
+          if (launcher.isAi) {
+            flashRevealedUntilMsRef.current.set(launcher.id, performance.now() + 3600);
+          }
+        }
         scheduledSalvoRef.current.push({
           launcherId: order.launcherId,
           munitionId: order.munitionId,
@@ -3720,9 +4508,19 @@ export const TacticalMap = memo(function TacticalMap({
           rawWaypoints: smoothPath,
           totalDistanceKm: totalKm,
           bearingDeg,
-          delayRemainingSec: order.delaySec,
+          delayRemainingSec: hasPreLaunchAi
+            ? Math.max(order.delaySec, launcher?.isNavalShip ? 0.85 : 1.15)
+            : order.delaySec,
           aiEvadePvo: order.aiEvadePvo,
           preferEvadeSide: order.preferEvadeSide,
+          aiAutonomousHunt: order.aiAutonomousHunt,
+          aiHuntState:
+            order.aiAutonomousHunt
+              ? order.targetBuildingId || order.targetPvoId
+                ? 'attack'
+                : 'patrol'
+              : undefined,
+          aiHuntMaxSec: order.aiAutonomousHunt ? computeDefaultAiHuntMaxSec(order.munitionId) : undefined,
         });
       }
     }
@@ -3970,6 +4768,9 @@ export const TacticalMap = memo(function TacticalMap({
       markerZoomAnimation: false,
       fadeAnimation: false,
       worldCopyJump: false,
+      inertia: true,
+      inertiaDeceleration: 3400,
+      inertiaMaxSpeed: 1800,
       maxBounds: [
         [-80, -30],
         [85, 200],
@@ -3988,6 +4789,7 @@ export const TacticalMap = memo(function TacticalMap({
         _map?: L.Map;
         _center?: L.LatLng;
         _zoom?: number;
+        _bounds?: L.Bounds;
         _postponeUpdatePaths?: boolean;
         _layers?: Record<string, { _reset: () => void; _project: () => void }>;
         _update: () => void;
@@ -4004,6 +4806,19 @@ export const TacticalMap = memo(function TacticalMap({
       const origGetEvents = r.getEvents.bind(r);
       let lastDrawZoom: number | null = null;
       let deferredByZoom = false;
+      let renderedBounds: L.Bounds | null = null;
+      let renderedZoom: number | null = null;
+      let renderedSize: L.Point | null = null;
+
+      const snapshotBounds = () => {
+        if (!r._map) return;
+        renderedBounds =
+          r._bounds?.min && r._bounds?.max
+            ? L.bounds(r._bounds.min.clone(), r._bounds.max.clone())
+            : null;
+        renderedZoom = r._zoom ?? null;
+        renderedSize = r._map.getSize().clone();
+      };
 
       const flushDeferred = () => {
         if (!deferredByZoom || !r._map) return;
@@ -4013,6 +4828,7 @@ export const TacticalMap = memo(function TacticalMap({
         r._postponeUpdatePaths = false;
         origOnZoomEnd();
         lastDrawZoom = r._zoom ?? null;
+        snapshotBounds();
       };
 
       const canSkipForSmoothZoom = () => {
@@ -4038,9 +4854,24 @@ export const TacticalMap = memo(function TacticalMap({
           r._updateTransform(r._map!.getCenter(), r._map!.getZoom());
           return;
         }
+        if (
+          r._map &&
+          renderedBounds &&
+          renderedZoom === r._map.getZoom() &&
+          renderedSize &&
+          renderedSize.equals(r._map.getSize())
+        ) {
+          const mapSize = r._map.getSize();
+          const vpMin = r._map.containerPointToLayerPoint(L.point(-4, -4));
+          const vpMax = r._map.containerPointToLayerPoint(L.point(mapSize.x + 4, mapSize.y + 4));
+          if (renderedBounds.contains(vpMin) && renderedBounds.contains(vpMax)) {
+            return;
+          }
+        }
         deferredByZoom = false;
         origUpdate();
         lastDrawZoom = r._zoom ?? null;
+        snapshotBounds();
       };
 
       r._reset = function () {
@@ -4054,6 +4885,7 @@ export const TacticalMap = memo(function TacticalMap({
         origReset();
         r._postponeUpdatePaths = false;
         lastDrawZoom = r._zoom ?? null;
+        snapshotBounds();
       };
 
       r._onZoomEnd = function () {
@@ -4082,13 +4914,15 @@ export const TacticalMap = memo(function TacticalMap({
       {
         styleKey: 'esri-dark-gray-ref',
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+        tileSize: 128,
         maxNativeZoom: 16,
         maxZoom: 18,
         minZoom: 3,
         opacity: 0.94,
-        keepBuffer: 6,
+        keepBuffer: 1,
         updateWhenZooming: false,
-        updateWhenIdle: true,
+        updateWhenIdle: false,
+        updateInterval: 55,
         transparent: true,
         crossOrigin: true,
         tileTransform: transformDarkGrayLabelsToLight,
@@ -4106,7 +4940,7 @@ export const TacticalMap = memo(function TacticalMap({
     nightMarblePane.style.zIndex = '205';
     nightMarblePane.style.pointerEvents = 'none';
     nightMarblePane.style.mixBlendMode = 'screen';
-    nightMarblePane.style.filter = 'brightness(0.94) contrast(1.48) saturate(1.12)';
+    nightMarblePane.style.filter = 'brightness(0.98) contrast(1.54) saturate(1.16)';
     nightMarblePane.style.willChange = 'transform';
     nightMarblePane.style.display = 'none';
     nightMarblePane.style.opacity = '0';
@@ -4118,13 +4952,16 @@ export const TacticalMap = memo(function TacticalMap({
       {
         styleKey: 'nasa-black-marble',
         url: NASA_BLACK_MARBLE_URL,
+        tileSize: 128,
         maxNativeZoom: 8,
         maxZoom: 18,
         minZoom: 3,
-        keepBuffer: 4,
+        keepBuffer: 1,
         updateWhenZooming: false,
-        updateWhenIdle: true,
+        updateWhenIdle: false,
+        updateInterval: 65,
         transparent: true,
+        shouldLoad: () => lastNightMarbleStateRef.current !== 'off',
         clipPolygonsProvider: getAllowedTileClipPolygons,
         pane: 'nightMarblePane',
       },
@@ -4148,14 +4985,17 @@ export const TacticalMap = memo(function TacticalMap({
       {
         styleKey: 'night-city-lights',
         url: ARCGIS_DARK_GRAY_URL,
+        tileSize: 128,
         maxNativeZoom: 16,
         maxZoom: 18,
-        minZoom: 8,
-        keepBuffer: 4,
+        minZoom: 6,
+        keepBuffer: 1,
         updateWhenZooming: false,
-        updateWhenIdle: true,
+        updateWhenIdle: false,
+        updateInterval: 65,
         transparent: true,
         crossOrigin: true,
+        shouldLoad: () => lastNightCityGridStateRef.current !== 'off',
         clipPolygonsProvider: getAllowedTileClipPolygons,
         tileTransform: transformDarkGrayToNightCityLights,
         pane: 'nightCityGridPane',
@@ -4165,13 +5005,15 @@ export const TacticalMap = memo(function TacticalMap({
     nightCityGridLayer.addTo(map);
     nightCityGridLayerRef.current = nightCityGridLayer;
 
-    // Dedicated panes + L.canvas renderers for smooth zero-jank zoom across vector layers
+    // Dedicated panes + L.canvas renderers with compact viewport padding for smaller, lag-free pan redraws
+    const VECTOR_CANVAS_PADDING = 0.16;
+
     const worldMaskPane = map.createPane('worldMaskPane');
     worldMaskPane.style.zIndex = '220';
     worldMaskPane.style.pointerEvents = 'none';
     worldMaskPane.style.willChange = 'transform';
     const worldMaskRenderer = wrapCanvasRendererForSmoothZoom(
-      L.canvas({ pane: 'worldMaskPane', padding: 0.35 }),
+      L.canvas({ pane: 'worldMaskPane', padding: VECTOR_CANVAS_PADDING }),
     );
 
     const blackoutPane = map.createPane('blackoutPane');
@@ -4179,15 +5021,15 @@ export const TacticalMap = memo(function TacticalMap({
     blackoutPane.style.pointerEvents = 'none';
     blackoutPane.style.willChange = 'transform';
     const blackoutRenderer = wrapCanvasRendererForSmoothZoom(
-      L.canvas({ pane: 'blackoutPane', padding: 0.35 }),
+      L.canvas({ pane: 'blackoutPane', padding: VECTOR_CANVAS_PADDING }),
     );
 
     const raionPane = map.createPane('raionPane');
-    raionPane.style.zIndex = '240';
+    raionPane.style.zIndex = '250';
     raionPane.style.pointerEvents = 'none';
     raionPane.style.willChange = 'transform';
     const raionRenderer = wrapCanvasRendererForSmoothZoom(
-      L.canvas({ pane: 'raionPane', padding: 0.35 }),
+      L.canvas({ pane: 'raionPane', padding: VECTOR_CANVAS_PADDING }),
     );
 
     const occupiedPane = map.createPane('occupiedPane');
@@ -4195,7 +5037,7 @@ export const TacticalMap = memo(function TacticalMap({
     occupiedPane.style.pointerEvents = 'none';
     occupiedPane.style.willChange = 'transform';
     const occupiedRenderer = wrapCanvasRendererForSmoothZoom(
-      L.canvas({ pane: 'occupiedPane', padding: 0.35 }),
+      L.canvas({ pane: 'occupiedPane', padding: VECTOR_CANVAS_PADDING }),
     );
 
     const alertBorderPane = map.createPane('alertBorderPane');
@@ -4203,7 +5045,7 @@ export const TacticalMap = memo(function TacticalMap({
     alertBorderPane.style.pointerEvents = 'none';
     alertBorderPane.style.willChange = 'transform';
     const alertBorderRenderer = wrapCanvasRendererForSmoothZoom(
-      L.canvas({ pane: 'alertBorderPane', padding: 0.35 }),
+      L.canvas({ pane: 'alertBorderPane', padding: VECTOR_CANVAS_PADDING }),
     );
 
     const borderPane = map.createPane('borderPane');
@@ -4211,17 +5053,17 @@ export const TacticalMap = memo(function TacticalMap({
     borderPane.style.pointerEvents = 'none';
     borderPane.style.willChange = 'transform';
     const borderRenderer = wrapCanvasRendererForSmoothZoom(
-      L.canvas({ pane: 'borderPane', padding: 0.35 }),
+      L.canvas({ pane: 'borderPane', padding: VECTOR_CANVAS_PADDING }),
     );
 
     L.geoJSON(inverseMaskGeoJson, {
       pane: 'worldMaskPane',
       renderer: worldMaskRenderer,
       style: {
-        fillColor: '#050A14',
-        fillOpacity: 0.58,
+        fillColor: '#020408',
+        fillOpacity: 0.74,
         stroke: false,
-        smoothFactor: 0.45,
+        smoothFactor: 0.95,
       } as L.PolylineOptions,
       interactive: false,
     } as L.GeoJSONOptions).addTo(map);
@@ -4241,17 +5083,20 @@ export const TacticalMap = memo(function TacticalMap({
         opacity: 0.88,
         lineCap: 'round',
         lineJoin: 'round',
-        smoothFactor: 0.35,
+        smoothFactor: 0.85,
       }),
     } as L.GeoJSONOptions);
     occupiedLayerRef.current = occupiedLayer;
 
     const raionPolyMap = new Map<string, L.Path>();
-    const raionsLayer = L.geoJSON(ukraineControlledRaionsGeoJson, {
+    const raionsLayer = L.geoJSON(ukraineDisplayRaionsGeoJson, {
       pane: 'raionPane',
       renderer: raionRenderer,
       interactive: false,
-      style: () => getRaionStyle('none', true),
+      style: (feature) => {
+        const id = String(feature?.properties?.id ?? '');
+        return getRaionStyle('none', true, !CONTROLLED_UA_RAION_IDS.has(id));
+      },
       onEachFeature: (feature, layer) => {
         const id = feature.properties?.id;
         if (id && 'setStyle' in layer) {
@@ -4478,7 +5323,7 @@ export const TacticalMap = memo(function TacticalMap({
         fill: false,
         lineCap: 'round',
         lineJoin: 'round',
-        smoothFactor: 0.35,
+        smoothFactor: 0.55,
       } as L.PolylineOptions,
       interactive: false,
     } as L.GeoJSONOptions).addTo(map);
@@ -4492,7 +5337,7 @@ export const TacticalMap = memo(function TacticalMap({
         fill: false,
         lineCap: 'round',
         lineJoin: 'round',
-        smoothFactor: 0.35,
+        smoothFactor: 0.55,
       } as L.PolylineOptions,
       interactive: false,
     } as L.GeoJSONOptions).addTo(map);
@@ -4507,7 +5352,7 @@ export const TacticalMap = memo(function TacticalMap({
         fill: false,
         lineCap: 'round',
         lineJoin: 'round',
-        smoothFactor: 0.25,
+        smoothFactor: 0.4,
       } as L.PolylineOptions,
       interactive: false,
     } as L.GeoJSONOptions).addTo(map);
@@ -4521,7 +5366,7 @@ export const TacticalMap = memo(function TacticalMap({
         fill: false,
         lineCap: 'round',
         lineJoin: 'round',
-        smoothFactor: 0.25,
+        smoothFactor: 0.4,
       } as L.PolylineOptions,
       interactive: false,
     } as L.GeoJSONOptions).addTo(map);
@@ -4585,7 +5430,10 @@ export const TacticalMap = memo(function TacticalMap({
     const findHitLauncher = (pt: L.Point): PlacedLauncher | null => {
       const nowPerf = performance.now();
       let best: PlacedLauncher | null = null;
-      let bestDist = isMobileRef.current ? 36 : 26;
+      const gHitScale =
+        buildingScaleRef.current * computeGroundObjectZoomScale(map.getZoom());
+      let bestDist =
+        (isMobileRef.current ? 36 : 26) * Math.max(0.45, Math.min(1.5, gHitScale));
       for (const l of launchersRef.current) {
         const vis = getAiVisibility(l, l.lat, l.lng, nowPerf);
         if (vis.mode === 'hidden') continue;
@@ -4628,7 +5476,10 @@ export const TacticalMap = memo(function TacticalMap({
     ): PlacedAirDefense | null => {
       const nowPerf = performance.now();
       let best: PlacedAirDefense | null = null;
-      let bestDist = isMobileRef.current ? 34 : 24;
+      const gHitScale =
+        buildingScaleRef.current * computeGroundObjectZoomScale(map.getZoom());
+      let bestDist =
+        (isMobileRef.current ? 34 : 24) * Math.max(0.45, Math.min(1.5, gHitScale));
       for (const p of airDefensesRef.current) {
         if (p.decoyPopped) continue;
         if (aliveOnly && p.hp <= 0) continue;
@@ -4651,11 +5502,14 @@ export const TacticalMap = memo(function TacticalMap({
     const findHitAirfield = (pt: L.Point): PlacedAirfield | null => {
       const nowPerf = performance.now();
       let best: PlacedAirfield | null = null;
-      let bestDist = isMobileRef.current ? 42 : 32;
-      const rwHalf = getAirfieldRunwayHalfLengthPx(map.getZoom());
+      const zNowHit = map.getZoom();
+      const gHitScale = buildingScaleRef.current * computeGroundObjectZoomScale(zNowHit);
+      let bestDist =
+        (isMobileRef.current ? 42 : 32) * Math.max(0.45, Math.min(1.5, gHitScale));
+      const rwHalf = getAirfieldRunwayHalfLengthPx(zNowHit, buildingScaleRef.current);
       const cosA = Math.cos(AIRFIELD_RUNWAY_TILT_RAD);
       const sinA = Math.sin(AIRFIELD_RUNWAY_TILT_RAD);
-      const pad = isMobileRef.current ? 16 : 10;
+      const pad = (isMobileRef.current ? 16 : 10) * Math.max(0.45, Math.min(1.3, gHitScale));
       for (const a of airfieldsRef.current) {
         const vis = getAiVisibility(a, a.lat, a.lng, nowPerf);
         if (vis.mode === 'hidden') continue;
@@ -4680,7 +5534,10 @@ export const TacticalMap = memo(function TacticalMap({
     const findHitBuilding = (pt: L.Point, aliveOnly = false): PlacedBuilding | null => {
       const nowPerf = performance.now();
       let best: PlacedBuilding | null = null;
-      let bestDist = (isMobileRef.current ? 34 : 24) * Math.max(0.7, buildingScaleRef.current);
+      const gHitScale =
+        buildingScaleRef.current * computeGroundObjectZoomScale(map.getZoom());
+      let bestDist =
+        (isMobileRef.current ? 34 : 24) * Math.max(0.45, Math.min(1.6, gHitScale));
       for (const b of buildingsRef.current) {
         if (aliveOnly && b.hp <= 0) continue;
         const vis = getAiVisibility(b, b.lat, b.lng, nowPerf);
@@ -4699,13 +5556,20 @@ export const TacticalMap = memo(function TacticalMap({
       const altMode = getFlightAltitudeMode(flt);
       if (altMode === 'ultra-low') return false;
       if (altMode === 'normal') return true;
-      return airDefensesRef.current.some(
-        (r) =>
-          AIR_DEFENSE_BY_ID[r.airDefenseId].isRadar &&
-          r.hp > 0 &&
-          haversineDistanceKm(r.lat, r.lng, flt.lat, flt.lng) <=
-            AIR_DEFENSE_BY_ID[r.airDefenseId].rangeKm,
-      );
+      const fltSpec = MUNITION_BY_ID[flt.munitionId];
+      const fltFaction = flt.carrierAircraftId
+        ? RUSSIAN_AIRCRAFT_BY_ID[flt.carrierAircraftId].faction
+        : fltSpec.faction;
+      return airDefensesRef.current.some((r) => {
+        const rSpec = AIR_DEFENSE_BY_ID[r.airDefenseId];
+        if (!rSpec.isRadar || r.hp <= 0) return false;
+        if (gameModeRef.current === 'ai') {
+          if (Boolean(r.isAi) === Boolean(flt.isAiStrike)) return false;
+        } else {
+          if ((rSpec.faction ?? 'UA') === fltFaction) return false;
+        }
+        return haversineDistanceKm(r.lat, r.lng, flt.lat, flt.lng) <= rSpec.rangeKm;
+      });
     };
 
     const isFlightVisibleToUser = (flt: ActiveFlight): boolean => {
@@ -4999,7 +5863,20 @@ export const TacticalMap = memo(function TacticalMap({
       }
     };
 
+    const onMoveStart = () => {
+      isPanningRef.current = true;
+    };
+    const onMoveEnd = () => {
+      isPanningRef.current = false;
+    };
+    const onDragEnd = () => {
+      isPanningRef.current = false;
+    };
+
     map.on('dragstart', onDragStart);
+    map.on('movestart', onMoveStart);
+    map.on('moveend', onMoveEnd);
+    map.on('dragend', onDragEnd);
     container.addEventListener('wheel', onWheel, { passive: false });
     container.addEventListener('mousedown', onMouseDown);
     container.addEventListener('contextmenu', onContextMenu);
@@ -5019,6 +5896,9 @@ export const TacticalMap = memo(function TacticalMap({
         lng: ev.latlng.lng,
         inside: true,
       };
+      if (isPanningRef.current || rightDragRef.current.active) {
+        return;
+      }
       const hitL = findHitLauncher(pt);
       const hitAf = findHitAirfield(pt);
       const hitP = findHitPvo(pt);
@@ -5033,7 +5913,7 @@ export const TacticalMap = memo(function TacticalMap({
       const hoveredMeta = getRaionAt(ev.latlng.lat, ev.latlng.lng);
       if (hoveredMeta) {
         const zoneStatus = getFrontlineZoneAt(ev.latlng.lat, ev.latlng.lng);
-        const threat = zoneStatus ? 'none' : activeThreatsRef.current.get(hoveredMeta.id) ?? 'none';
+        const threat = activeThreatsRef.current.get(hoveredMeta.id) ?? 'none';
         const isBlackout = powerGridStateRef.current.blackoutOblasts.has(
           normalizeUkraineOblastName(hoveredMeta.oblast),
         );
@@ -5135,16 +6015,28 @@ export const TacticalMap = memo(function TacticalMap({
           }
           soundFx.playPlaceLauncher();
           callbacksRef.current.onPlaceAirfield(lat, lng, 'UA');
+        } else if (pendingRef.current.kind === 'pvo') {
+          const spec = AIR_DEFENSE_BY_ID[pendingRef.current.id];
+          if (gameModeRef.current === 'ai' && spec.faction === 'RU') {
+            soundFx.playBlocked();
+            callbacksRef.current.onWarning('В режиме против ИИ российское ПВО доступно только ИИ');
+            return;
+          }
+          const pvoCheck = isFactionPlacementAllowed(spec.faction ?? 'UA', lat, lng);
+          if (!pvoCheck.allowed) {
+            soundFx.playBlocked();
+            callbacksRef.current.onWarning(
+              pvoCheck.reason ??
+                (spec.faction === 'RU'
+                  ? 'Российское ПВО можно ставить только в РФ и на оккупированной территории'
+                  : 'Украинское ПВО можно ставить только на подконтрольной территории Украины'),
+            );
+            return;
+          }
+          soundFx.playPlaceLauncher();
+          callbacksRef.current.onPlaceAirDefense(pendingRef.current.id, lat, lng);
         } else {
           if (gameModeRef.current === 'ai') {
-            if (
-              pendingRef.current.kind === 'pvo' &&
-              AIR_DEFENSE_BY_ID[pendingRef.current.id].faction === 'RU'
-            ) {
-              soundFx.playBlocked();
-              callbacksRef.current.onWarning('В режиме против ИИ российское ПВО доступно только ИИ');
-              return;
-            }
             const uaCheck = isFactionPlacementAllowed('UA', lat, lng);
             if (!uaCheck.allowed) {
               soundFx.playBlocked();
@@ -5163,13 +6055,8 @@ export const TacticalMap = memo(function TacticalMap({
               return;
             }
           }
-          if (pendingRef.current.kind === 'pvo') {
-            soundFx.playPlaceLauncher();
-            callbacksRef.current.onPlaceAirDefense(pendingRef.current.id, lat, lng);
-          } else {
-            soundFx.playPlaceLauncher();
-            callbacksRef.current.onPlaceBuilding(pendingRef.current.id, lat, lng);
-          }
+          soundFx.playPlaceLauncher();
+          callbacksRef.current.onPlaceBuilding(pendingRef.current.id, lat, lng);
         }
         return;
       }
@@ -5295,7 +6182,7 @@ export const TacticalMap = memo(function TacticalMap({
               RUSSIAN_AIRCRAFT_BY_ID[flt.carrierAircraftId].faction === hitAf.faction),
         );
         if (hitAf && isFriendlyAirfieldClick && !plottingFlightRef.current) {
-          const rtb = computeAirfieldRtbWaypoints(map, hitAf, flt.lat, flt.lng);
+          const rtb = computeAirfieldRtbWaypoints(map, hitAf, flt.lat, flt.lng, flt.bearingDeg);
           const rPath = rtb.waypoints;
           const distToAf = Math.max(1, computeRouteLengthKm(rPath));
           flt.airfieldId = hitAf.id;
@@ -5413,6 +6300,23 @@ export const TacticalMap = memo(function TacticalMap({
             'Полёты разрешены только по территории Украины и России',
           );
           return;
+        }
+        const isStrikeMunitionClickRedir =
+          !flt.carrierAircraftId &&
+          !flt.isInterceptorPatrol &&
+          !flt.isReturnToBase &&
+          !flt.isFerryFlight &&
+          flt.munitionId !== 'su57-kab';
+        if (isStrikeMunitionClickRedir) {
+          const redirFaction = MUNITION_BY_ID[flt.munitionId].faction;
+          const redirTargetCheck = isFactionTargetAllowed(redirFaction, targetLat, targetLng);
+          if (!redirTargetCheck.allowed) {
+            soundFx.playBlocked();
+            callbacksRef.current.onWarning(
+              redirTargetCheck.reason ?? 'Цели можно пускать только по территории противника',
+            );
+            return;
+          }
         }
         if (flightKabMaxKm) {
           const remRangeKm = Math.max(0, flightKabMaxKm - (flt.lifetimeFlownKm ?? flt.coveredKm));
@@ -5795,6 +6699,14 @@ export const TacticalMap = memo(function TacticalMap({
             );
             return;
           }
+          const kabTargetCheck = isFactionTargetAllowed(spec.faction, targetLat, targetLng);
+          if (!kabTargetCheck.allowed) {
+            soundFx.playBlocked();
+            callbacksRef.current.onWarning(
+              kabTargetCheck.reason ?? 'Цели можно пускать только по территории противника',
+            );
+            return;
+          }
 
           const pendingForLauncher = scheduledSalvoRef.current.filter(
             (q) => q.launcherId === launcher.id,
@@ -5833,7 +6745,7 @@ export const TacticalMap = memo(function TacticalMap({
                   curDrop,
                 ];
           const livePvosSu57 = useAiEvade
-            ? getLivePvosForPlanner(airDefensesRef.current, mobilePvoStateRef.current)
+            ? getLivePvosForPlanner(airDefensesRef.current, mobilePvoStateRef.current, gameModeRef.current)
             : airDefensesRef.current;
           const pvoCirclesSu57 = useAiEvade
             ? buildThreateningPvoCircles(launcher, livePvosSu57, gameModeRef.current)
@@ -5999,7 +6911,7 @@ export const TacticalMap = memo(function TacticalMap({
         let lastWarnMsg: string | null = null;
         const requestedSalvo = Math.max(1, Math.floor(routeLaunchCountRef.current || 1));
         const livePvosClick = useAiEvade
-          ? getLivePvosForPlanner(airDefensesRef.current, mobilePvoStateRef.current)
+          ? getLivePvosForPlanner(airDefensesRef.current, mobilePvoStateRef.current, gameModeRef.current)
           : airDefensesRef.current;
         const totalEstimatedClickSlots = readyLaunchers.reduce(
           (acc, l) => acc + Math.max(1, Math.min(l.ammo, requestedSalvo)),
@@ -6030,6 +6942,12 @@ export const TacticalMap = memo(function TacticalMap({
           const directLeg = resolveLegRoute(launcher.lat, launcher.lng, targetLat, targetLng);
           if (!directLeg.allowed) {
             lastWarnMsg = 'Полёты разрешены только по территории Украины и России';
+            continue;
+          }
+          const directTargetCheck = isFactionTargetAllowed(spec.faction, targetLat, targetLng);
+          if (!directTargetCheck.allowed) {
+            lastWarnMsg =
+              directTargetCheck.reason ?? 'Цели можно пускать только по территории противника';
             continue;
           }
           if (spec.maxRangeKm && directLeg.totalKm > spec.maxRangeKm) {
@@ -6102,42 +7020,73 @@ export const TacticalMap = memo(function TacticalMap({
           const altTag =
             altMode === 'ultra-low' ? ' · Очень низко' : altMode === 'low' ? ' · Низко' : '';
 
-          const flight: ActiveFlight = {
-            id: `flt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            launcherId: launcher.id,
-            munitionId: launcher.munitionId,
-            targetBuildingId: assign0.targetBuildingId,
-            targetPvoId: assign0.targetPvoId,
-            lowAltitude: isLowAlt,
-            altitudeMode: altMode,
-            waypoints: pts0,
-            rawWaypoints: pts0,
-            segmentIndex: 0,
-            segmentProgress: 0,
-            lat: launcher.lat,
-            lng: launcher.lng,
-            bearingDeg: bearingDeg0,
-            visualHeadingDeg: visualDeg0,
-            totalDistanceKm: distKm0,
-            coveredKm: 0,
-            ageSec: 0,
-            trail: [{ lat: launcher.lat, lng: launcher.lng }],
-            aiEvadePvo: useAiEvade,
-            preferEvadeSide: fan0?.preferSide,
-            ...(spec.profile === 'airstrike'
-              ? {
-                  bombDropThresholds: [0.18, 0.33, 0.48, 0.63, 0.78, 0.93],
-                  bombsDroppedCount: 0,
-                }
-              : {}),
-          };
+          const hasPreLaunchClick =
+            (spec.profile === 'ballistic' && !launcher.isNavalShip) || Boolean(launcher.isNavalShip);
+          const clickPreLaunchDelaySec = launcher.isNavalShip ? 0.85 : 1.15;
+          if (hasPreLaunchClick) {
+            const prevTel = ballisticTelStateRef.current.get(launcher.id);
+            ballisticTelStateRef.current.set(launcher.id, {
+              targetHeadingDeg: launcher.isNavalShip ? launcher.headingDeg : bearingDeg0,
+              erectProgress: prevTel?.erectProgress ?? 0,
+              phase: 'erecting',
+              holdSec: 0,
+            });
+            scheduledSalvoRef.current.push({
+              launcherId: launcher.id,
+              munitionId: launcher.munitionId,
+              targetBuildingId: assign0.targetBuildingId,
+              targetPvoId: assign0.targetPvoId,
+              lowAltitude: isLowAlt,
+              altitudeMode: altMode,
+              waypoints: pts0,
+              rawWaypoints: pts0,
+              totalDistanceKm: distKm0,
+              bearingDeg: bearingDeg0,
+              delayRemainingSec: clickPreLaunchDelaySec,
+              aiEvadePvo: useAiEvade,
+              autoEvadeRoute: useAiEvade,
+              preferEvadeSide: fan0?.preferSide,
+            });
+          } else {
+            const flight: ActiveFlight = {
+              id: `flt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              launcherId: launcher.id,
+              munitionId: launcher.munitionId,
+              targetBuildingId: assign0.targetBuildingId,
+              targetPvoId: assign0.targetPvoId,
+              lowAltitude: isLowAlt,
+              altitudeMode: altMode,
+              waypoints: pts0,
+              rawWaypoints: pts0,
+              segmentIndex: 0,
+              segmentProgress: 0,
+              lat: launcher.lat,
+              lng: launcher.lng,
+              bearingDeg: bearingDeg0,
+              visualHeadingDeg: visualDeg0,
+              totalDistanceKm: distKm0,
+              coveredKm: 0,
+              ageSec: 0,
+              trail: [{ lat: launcher.lat, lng: launcher.lng }],
+              aiEvadePvo: useAiEvade,
+              autoEvadeRoute: useAiEvade,
+              preferEvadeSide: fan0?.preferSide,
+              ...(spec.profile === 'airstrike'
+                ? {
+                    bombDropThresholds: [0.18, 0.33, 0.48, 0.63, 0.78, 0.93],
+                    bombsDroppedCount: 0,
+                  }
+                : {}),
+            };
 
-          flightsRef.current.push(flight);
+            flightsRef.current.push(flight);
+            totalLaunchesRef.current += 1;
+            callbacksRef.current.onLaunchStarted(launcher.id, bearingDeg0);
+          }
+
           globalClickSlot += 1;
-          totalLaunchesRef.current += 1;
           firedCount += 1;
           if (!firstFiredSpec) firstFiredSpec = spec;
-          callbacksRef.current.onLaunchStarted(launcher.id, bearingDeg0);
 
           if (selLaunchers.length === 1) {
             const circleHitsCount = clickAssignments.filter(
@@ -6158,7 +7107,7 @@ export const TacticalMap = memo(function TacticalMap({
             });
           }
 
-          let cumDelaySec = 0;
+          let cumDelaySec = hasPreLaunchClick ? clickPreLaunchDelaySec : 0;
           let cumLagKm = 0;
           for (let i = 1; i < salvoCount; i++) {
             cumDelaySec += 3.0 + Math.random() * 3.0;
@@ -6214,6 +7163,7 @@ export const TacticalMap = memo(function TacticalMap({
               bearingDeg: bearingI,
               delayRemainingSec: cumDelaySec,
               aiEvadePvo: useAiEvade,
+              autoEvadeRoute: useAiEvade,
               preferEvadeSide: fanI?.preferSide,
             });
           }
@@ -6238,14 +7188,18 @@ export const TacticalMap = memo(function TacticalMap({
         }
 
         forceAlertUpdateRef.current = true;
-        soundFx.playLaunch(firstFiredSpec?.profile ?? 'prop-drone');
+        if (firstFiredSpec?.profile === 'ballistic') {
+          soundFx.playSelectLauncher();
+        } else {
+          soundFx.playLaunch(firstFiredSpec?.profile ?? 'prop-drone');
+        }
         emitMapStats();
       }
     });
 
     const syncCanvasSize = () => {
       const rect = container.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, isMobileRef.current ? 1.25 : 1.5);
+      const dpr = Math.min(window.devicePixelRatio || 1, isMobileRef.current ? 1.5 : 2);
       const w = Math.max(100, Math.floor(rect.width));
       const h = Math.max(100, Math.floor(rect.height));
       canvasSizeRef.current = { w, h };
@@ -6256,6 +7210,8 @@ export const TacticalMap = memo(function TacticalMap({
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
       }
       map.invalidateSize({ pan: false, animate: false });
     };
@@ -6277,10 +7233,11 @@ export const TacticalMap = memo(function TacticalMap({
         const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
         lastTime = now;
         const timeSec = now / 1000;
-        trailTimer += dt;
-        alertTimer += dt;
-        simClockSecRef.current += dt * timeScaleRef.current;
-        smoothSimMinutesRef.current += dt * timeScaleRef.current * 10;
+        const simDt = dt * timeScaleRef.current;
+        trailTimer += simDt;
+        alertTimer += simDt;
+        simClockSecRef.current += simDt;
+        smoothSimMinutesRef.current += simDt * 10;
 
         // Smooth 60fps anchored zoom synchronized inside canvas tick (zero drift, zero tile black flash)
         let followAnimatedZoom: number | null = null;
@@ -6351,6 +7308,12 @@ export const TacticalMap = memo(function TacticalMap({
             x: shiftX + lng * mercLngFactor,
             y: shiftY - mercLatFactor * Math.log((1 + sinLat) / (1 - sinLat)),
           };
+        };
+        const projectPtInto = (lat: number, lng: number, out: { x: number; y: number }) => {
+          const clampedLat = lat > 85.0511287798 ? 85.0511287798 : lat < -85.0511287798 ? -85.0511287798 : lat;
+          const sinLat = Math.sin(clampedLat * 0.017453292519943295);
+          out.x = shiftX + lng * mercLngFactor;
+          out.y = shiftY - mercLatFactor * Math.log((1 + sinLat) / (1 - sinLat));
         };
         const getFastPixelRadiusKm = (lat: number, radiusKm: number): number => {
           const cosLat = Math.max(0.2, Math.cos(lat * 0.017453292519943295));
@@ -6551,6 +7514,7 @@ export const TacticalMap = memo(function TacticalMap({
         const buildingUpdates: Array<{ id: string; hp: number }> = [];
         const damagedBuildingLabels: string[] = [];
         const destroyedBuildings: PlacedBuilding[] = [];
+        const hitBuildingStrikeReports: Array<{ building: PlacedBuilding; nextHp: number }> = [];
 
         if (hitBuildings.length > 0) {
           const hitSet = new Set(hitBuildings.map((b) => b.id));
@@ -6563,6 +7527,7 @@ export const TacticalMap = memo(function TacticalMap({
             const bSpec = BUILDING_BY_ID[b.buildingId];
             const nextHp = Math.max(0, Math.round(b.hp - expSpec.damage));
             buildingUpdates.push({ id: b.id, hp: nextHp });
+            hitBuildingStrikeReports.push({ building: b, nextHp });
             extinguishedBuildingsRef.current.delete(b.id);
             const prevFire = buildingFireIntensityRef.current.get(b.id) ?? 0;
             const nextFire =
@@ -6640,8 +7605,76 @@ export const TacticalMap = memo(function TacticalMap({
         });
 
         const expRegion = resolveIntelRegionAt(lat, lng);
-        if (expRegion) {
-          const expFaction = expSpec.faction;
+        const expFaction = expSpec.faction;
+        let sentBuildingIntel = false;
+
+        if (hitBuildingStrikeReports.length > 0) {
+          for (let bi = 0; bi < hitBuildingStrikeReports.length; bi++) {
+            const { building: hitB, nextHp } = hitBuildingStrikeReports[bi];
+            const bSpec = BUILDING_BY_ID[hitB.buildingId];
+            const bRegion = resolveIntelRegionAt(hitB.lat, hitB.lng) ?? expRegion;
+            if (!bRegion) continue;
+            const chMeta = resolveTelegramChannelForRegion(bRegion.regionKey, expFaction);
+            if (!chMeta || chMeta.country === expFaction) continue;
+
+            const casualties = computeObjectStrikeCasualties({
+              buildingId: hitB.buildingId,
+              damage: expSpec.damage,
+              nextHp,
+              simMinutes: smoothSimMinutesRef.current,
+            });
+            const nearInfo = findNearestSettlementInfo(hitB.lat, hitB.lng, chMeta.country);
+
+            // Immediately report impact & fire ONLY — casualties are reported later when fire trucks arrive & extinguish
+            callbacksRef.current.onTelegramIntel({
+              flightId: `${expId}_bldg_${bi}`,
+              oblast: chMeta.oblast,
+              raionName: bRegion.raionName || undefined,
+              munitionId,
+              nearCity: nearInfo.fullLabel,
+              targetBuildingId: hitB.buildingId,
+              targetBuildingName: bSpec.shortName,
+              buildingDestroyed: nextHp <= 0,
+              firefighterReportStage: 'impact',
+              isNightStrike: casualties.isNight,
+              altitudeMode: 'normal',
+              eventKind: 'explosion',
+            });
+
+            const existingRescue = buildingRescueReportRef.current.get(hitB.id);
+            if (existingRescue) {
+              existingRescue.targetKilled += casualties.killed;
+              existingRescue.targetWounded += casualties.wounded;
+              existingRescue.isDestroyed = existingRescue.isDestroyed || nextHp <= 0;
+              existingRescue.isNight = casualties.isNight;
+              if (existingRescue.stage >= 2) {
+                existingRescue.stage = 1;
+              }
+            } else {
+              buildingRescueReportRef.current.set(hitB.id, {
+                idBase: `${expId}_bldg_${bi}`,
+                buildingId: hitB.buildingId,
+                buildingShortName: bSpec.shortName,
+                munitionId,
+                oblast: chMeta.oblast,
+                raionName: bRegion.raionName || undefined,
+                nearCity: nearInfo.fullLabel,
+                isDestroyed: nextHp <= 0,
+                isNight: casualties.isNight,
+                targetKilled: casualties.killed,
+                targetWounded: casualties.wounded,
+                reportedKilled: 0,
+                reportedWounded: 0,
+                stage: 0,
+                firstSprayAtSimSec: null,
+                lastReportAtSimSec: simClockSecRef.current,
+              });
+            }
+            sentBuildingIntel = true;
+          }
+        }
+
+        if (!sentBuildingIntel && expRegion) {
           const chMeta = resolveTelegramChannelForRegion(expRegion.regionKey, expFaction);
           if (chMeta && chMeta.country !== expFaction) {
             const nearInfo = findNearestSettlementInfo(lat, lng, chMeta.country);
@@ -6665,12 +7698,83 @@ export const TacticalMap = memo(function TacticalMap({
         statsDirty = true;
       };
 
+      // A00. Animate ballistic TEL chassis slewing / UKSK naval VLS hatch opening, firing hold & retraction
+      if (ballisticTelStateRef.current.size > 0) {
+        const simDtTel = dt * timeScaleRef.current;
+        for (const [lid, tel] of ballisticTelStateRef.current.entries()) {
+          const launcher = launchersRef.current.find((l) => l.id === lid);
+          if (!launcher) {
+            ballisticTelStateRef.current.delete(lid);
+            continue;
+          }
+          if (!launcher.isNavalShip) {
+            const angDiff = ((tel.targetHeadingDeg - launcher.headingDeg + 540) % 360) - 180;
+            const maxStep = 230 * simDtTel;
+            if (Math.abs(angDiff) <= maxStep) {
+              launcher.headingDeg = tel.targetHeadingDeg;
+            } else {
+              launcher.headingDeg = (launcher.headingDeg + Math.sign(angDiff) * maxStep + 360) % 360;
+            }
+          }
+
+          if (tel.phase === 'erecting') {
+            const erectDur = launcher.isNavalShip ? 0.8 : 1.05;
+            tel.erectProgress = Math.min(1, tel.erectProgress + simDtTel / erectDur);
+          } else if (tel.phase === 'holding') {
+            tel.holdSec -= simDtTel;
+            const hasMorePending = scheduledSalvoRef.current.some((q) => q.launcherId === lid);
+            if (tel.holdSec <= 0 && !hasMorePending) {
+              tel.phase = 'retracting';
+            }
+          } else {
+            const retractDur = launcher.isNavalShip ? 0.72 : 0.92;
+            tel.erectProgress = Math.max(0, tel.erectProgress - simDtTel / retractDur);
+            if (tel.erectProgress <= 0.001) {
+              ballisticTelStateRef.current.delete(lid);
+            }
+          }
+        }
+      }
+
       // A0. Process staggered multi-target salvo launches along plotted routes or from carrier aircraft
       if (scheduledSalvoRef.current.length > 0) {
         const nextQueue: ScheduledRouteSalvo[] = [];
+        const simDtQueue = dt * timeScaleRef.current;
         for (const q of scheduledSalvoRef.current) {
-          q.delayRemainingSec -= dt * timeScaleRef.current;
-          if (q.delayRemainingSec <= 0) {
+          q.delayRemainingSec -= simDtQueue;
+
+          const qLauncher = launchersRef.current.find((l) => l.id === q.launcherId);
+          const isBallisticOrVlsQueue =
+            Boolean(qLauncher) &&
+            (q.munitionId === 'iskander' || q.munitionId === 'sapsan' || Boolean(qLauncher?.isNavalShip));
+          if (isBallisticOrVlsQueue && qLauncher && q.delayRemainingSec <= 1.25) {
+            const existingTel = ballisticTelStateRef.current.get(qLauncher.id);
+            const desiredHead = qLauncher.isNavalShip ? qLauncher.headingDeg : q.bearingDeg;
+            if (!existingTel) {
+              ballisticTelStateRef.current.set(qLauncher.id, {
+                targetHeadingDeg: desiredHead,
+                erectProgress: 0,
+                phase: 'erecting',
+                holdSec: 0,
+              });
+            } else {
+              existingTel.targetHeadingDeg = desiredHead;
+              if (existingTel.phase !== 'erecting') {
+                existingTel.phase = 'erecting';
+              }
+            }
+            if (qLauncher.isAi) {
+              flashRevealedUntilMsRef.current.set(qLauncher.id, performance.now() + 3400);
+            }
+          }
+          const telStateNow =
+            isBallisticOrVlsQueue && qLauncher
+              ? ballisticTelStateRef.current.get(qLauncher.id)
+              : undefined;
+          const telReady =
+            !isBallisticOrVlsQueue || !telStateNow || telStateNow.erectProgress >= 0.96;
+
+          if (q.delayRemainingSec <= 0 && telReady) {
             const spec = MUNITION_BY_ID[q.munitionId];
             const qAltMode: AltitudeMode =
               q.altitudeMode ?? (q.lowAltitude ? 'low' : 'normal');
@@ -6714,10 +7818,36 @@ export const TacticalMap = memo(function TacticalMap({
                 ageSec: 0,
                 trail: [{ lat: startPt.lat, lng: startPt.lng }],
                 aiEvadePvo: q.aiEvadePvo,
+                autoEvadeRoute: q.autoEvadeRoute,
                 preferEvadeSide: q.preferEvadeSide,
+                aiAutonomousHunt: q.aiAutonomousHunt,
+                aiHuntState: q.aiHuntState,
+                aiHuntElapsedSec: 0,
+                aiHuntMaxSec: q.aiHuntMaxSec,
+                aiHuntNextScanAtSec: 0.45,
               });
               totalLaunchesRef.current += 1;
               forceAlertUpdateRef.current = true;
+              const isNavalShipLaunch = Boolean(aiLauncher?.isNavalShip);
+              if (spec.profile === 'ballistic' || isNavalShipLaunch) {
+                pvoLaunchFlashesRef.current.push({
+                  id: `bal_plume_${q.launcherId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                  lat: startPt.lat,
+                  lng: startPt.lng,
+                  angleDeg: isNavalShipLaunch && aiLauncher ? aiLauncher.headingDeg : q.bearingDeg,
+                  age: 0,
+                  duration: isNavalShipLaunch ? 1.65 : 1.55,
+                  isGun: false,
+                  isSmallBullet: false,
+                  accentColor: spec.accentColor,
+                  isBallistic: spec.profile === 'ballistic',
+                  isNavalVls: isNavalShipLaunch,
+                });
+                if (telStateNow) {
+                  telStateNow.phase = 'holding';
+                  telStateNow.holdSec = 0.72;
+                }
+              }
               if (q.isAiStrike) {
                 const destWp = launchWaypoints[launchWaypoints.length - 1];
                 const tgtB = q.targetBuildingId
@@ -6736,7 +7866,7 @@ export const TacticalMap = memo(function TacticalMap({
               }
               if (aiLauncher) {
                 if (aiLauncher.isAi) {
-                  flashRevealedUntilMsRef.current.set(aiLauncher.id, performance.now() + 2600);
+                  flashRevealedUntilMsRef.current.set(aiLauncher.id, performance.now() + 2800);
                 }
                 callbacksRef.current.onLaunchStarted(aiLauncher.id, q.bearingDeg);
               }
@@ -6777,7 +7907,13 @@ export const TacticalMap = memo(function TacticalMap({
                 kabTargetPvoId: q.kabTargetPvoId,
                 returnWaypoints: q.returnWaypoints,
                 aiEvadePvo: q.aiEvadePvo,
+                autoEvadeRoute: q.autoEvadeRoute,
                 preferEvadeSide: q.preferEvadeSide,
+                aiAutonomousHunt: q.aiAutonomousHunt,
+                aiHuntState: q.aiHuntState,
+                aiHuntElapsedSec: 0,
+                aiHuntMaxSec: q.aiHuntMaxSec,
+                aiHuntNextScanAtSec: 0.45,
                 ...(spec.profile === 'airstrike' && spec.id !== 'su57-kab'
                   ? {
                       bombDropThresholds: [0.18, 0.33, 0.48, 0.63, 0.78, 0.93],
@@ -6787,6 +7923,26 @@ export const TacticalMap = memo(function TacticalMap({
               });
               totalLaunchesRef.current += 1;
               forceAlertUpdateRef.current = true;
+              const isNavalShipLaunch = Boolean(launcher.isNavalShip);
+              if (spec.profile === 'ballistic' || isNavalShipLaunch) {
+                pvoLaunchFlashesRef.current.push({
+                  id: `bal_plume_${launcher.id}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                  lat: launcher.lat,
+                  lng: launcher.lng,
+                  angleDeg: isNavalShipLaunch ? launcher.headingDeg : q.bearingDeg,
+                  age: 0,
+                  duration: isNavalShipLaunch ? 1.65 : 1.55,
+                  isGun: false,
+                  isSmallBullet: false,
+                  accentColor: spec.accentColor,
+                  isBallistic: spec.profile === 'ballistic',
+                  isNavalVls: isNavalShipLaunch,
+                });
+                if (telStateNow) {
+                  telStateNow.phase = 'holding';
+                  telStateNow.holdSec = 0.72;
+                }
+              }
               soundFx.playLaunch(spec.profile);
               callbacksRef.current.onLaunchStarted(launcher.id, q.bearingDeg);
               statsDirty = true;
@@ -6804,17 +7960,21 @@ export const TacticalMap = memo(function TacticalMap({
         const altMode = getFlightAltitudeMode(flt);
         if (altMode === 'ultra-low') return false;
         if (altMode === 'normal') return true;
+        const fltSpec = MUNITION_BY_ID[flt.munitionId];
+        const fltFaction = flt.carrierAircraftId
+          ? RUSSIAN_AIRCRAFT_BY_ID[flt.carrierAircraftId].faction
+          : fltSpec.faction;
         return airDefensesRef.current.some((r) => {
-          if (!AIR_DEFENSE_BY_ID[r.airDefenseId].isRadar || r.hp <= 0) return false;
+          const rSpec = AIR_DEFENSE_BY_ID[r.airDefenseId];
+          if (!rSpec.isRadar || r.hp <= 0) return false;
           if (gameModeRef.current === 'ai') {
             const expectedAiRadar =
               radarAiSide !== undefined ? radarAiSide : !Boolean(flt.isAiStrike);
             if (Boolean(r.isAi) !== expectedAiRadar) return false;
+          } else {
+            if ((rSpec.faction ?? 'UA') === fltFaction) return false;
           }
-          return (
-            haversineDistanceKm(r.lat, r.lng, flt.lat, flt.lng) <=
-            AIR_DEFENSE_BY_ID[r.airDefenseId].rangeKm
-          );
+          return haversineDistanceKm(r.lat, r.lng, flt.lat, flt.lng) <= rSpec.rangeKm;
         });
       };
 
@@ -7292,7 +8452,7 @@ export const TacticalMap = memo(function TacticalMap({
           }
         }
 
-        flt.ageSec += dt;
+        flt.ageSec += simDt;
         if (flt.lastSteadyHeadingDeg === undefined) {
           flt.lastSteadyHeadingDeg = flt.bearingDeg;
         }
@@ -7308,6 +8468,8 @@ export const TacticalMap = memo(function TacticalMap({
           : 0;
         if (steerDir !== 0) {
           flt.manualSteering = true;
+          flt.aiAutonomousHunt = false;
+          flt.aiHuntState = undefined;
           flt.reconLoiterRemainingSec = undefined;
           flt.targetBuildingId = undefined;
           flt.targetPvoId = undefined;
@@ -7604,7 +8766,13 @@ export const TacticalMap = memo(function TacticalMap({
             flt.isReturnToBase = true;
             const homeAf = airfieldsRef.current.find((a) => a.id === flt.airfieldId);
             if (homeAf) {
-              const rtb = computeAirfieldRtbWaypoints(mapRef.current, homeAf, flt.lat, flt.lng);
+              const rtb = computeAirfieldRtbWaypoints(
+                mapRef.current,
+                homeAf,
+                flt.lat,
+                flt.lng,
+                flt.bearingDeg,
+              );
               const rPath = rtb.waypoints;
               flt.hasRunwayLanding = rtb.hasRunwayLanding;
               flt.waypoints = rPath;
@@ -7716,7 +8884,7 @@ export const TacticalMap = memo(function TacticalMap({
               const afPt = projectPt(homeAf.lat, homeAf.lng);
               const ux = Math.cos(AIRFIELD_RUNWAY_TILT_RAD);
               const uy = Math.sin(AIRFIELD_RUNWAY_TILT_RAD);
-              const thrOffset = getAirfieldRunwayHalfLengthPx(zoomNow) * 0.86;
+              const thrOffset = getAirfieldRunwayHalfLengthPx(zoomNow, buildingScaleRef.current) * 0.86;
               const oldA = projectPt(segA.lat, segA.lng);
               const oldB = projectPt(segB.lat, segB.lng);
               const dir = (oldB.x - oldA.x) * ux + (oldB.y - oldA.y) * uy >= 0 ? 1 : -1;
@@ -7886,6 +9054,7 @@ export const TacticalMap = memo(function TacticalMap({
               const livePvosDyn = getLivePvosForPlanner(
                 airDefensesRef.current,
                 mobilePvoStateRef.current,
+                gameModeRef.current,
               );
               const dynCircles = buildThreateningPvoCircles(
                 {
@@ -7910,6 +9079,7 @@ export const TacticalMap = memo(function TacticalMap({
                 spec.maxRangeKm,
                 remRangeDyn,
                 flt.preferEvadeSide,
+                Boolean(flt.autoEvadeRoute),
               );
               if (dynTail && dynTail.length >= 1) {
                 const newPath = [{ lat: flt.lat, lng: flt.lng }, ...dynTail];
@@ -7935,7 +9105,16 @@ export const TacticalMap = memo(function TacticalMap({
                   ? 0.56
                   : 0.4
                 : 1;
-            const cruiseStepSpeed = speedKmPerSec * takeoffSpeedMult * patrolTransitMult;
+            let ballisticPhaseMult = 1;
+            if (spec.profile === 'ballistic' && flt.totalDistanceKm > 0.1) {
+              const prog = Math.max(0, Math.min(1, flt.coveredKm / flt.totalDistanceKm));
+              ballisticPhaseMult =
+                0.8 +
+                0.26 * Math.sin(Math.min(1, prog * 1.45) * Math.PI * 0.5) +
+                Math.pow(prog, 2.2) * 1.15;
+            }
+            const cruiseStepSpeed =
+              speedKmPerSec * takeoffSpeedMult * patrolTransitMult * ballisticPhaseMult;
             if (flt.isInterceptorPatrol && !flt.isReturnToBase) {
               flt.currentSpeedKmPerSec = cruiseStepSpeed;
             }
@@ -8035,7 +9214,9 @@ export const TacticalMap = memo(function TacticalMap({
                 : flt.bearingDeg;
 
             // Smooth aerodynamic banking for carrier aircraft; crisp slewing for missiles/drones
-            const turnRateDegPerSec = (flt.carrierAircraftId ? 240 : 980) * timeScaleRef.current;
+            const turnRateDegPerSec =
+              (flt.carrierAircraftId || flt.munitionId === 'su57-kab' ? 120 : 980) *
+              timeScaleRef.current;
             flt.visualHeadingDeg = slewAngleDeg(
               flt.visualHeadingDeg,
               targetVisualHeading,
@@ -8180,12 +9361,28 @@ export const TacticalMap = memo(function TacticalMap({
 
           const homeAirfield = airfieldsRef.current.find((a) => a.id === flt.airfieldId);
           const rtbRes = homeAirfield
-            ? computeAirfieldRtbWaypoints(mapRef.current, homeAirfield, flt.lat, flt.lng)
+            ? computeAirfieldRtbWaypoints(
+                mapRef.current,
+                homeAirfield,
+                flt.lat,
+                flt.lng,
+                flt.bearingDeg,
+              )
             : null;
           const returnPath = rtbRes
             ? rtbRes.waypoints
             : flt.returnWaypoints && flt.returnWaypoints.length >= 2
-              ? flt.returnWaypoints
+              ? (() => {
+                  const destPt = flt.returnWaypoints[flt.returnWaypoints.length - 1];
+                  const uturn = computeSmoothUturnPoints(
+                    flt.lat,
+                    flt.lng,
+                    flt.bearingDeg,
+                    destPt.lat,
+                    destPt.lng,
+                  );
+                  return [{ lat: flt.lat, lng: flt.lng }, ...uturn, ...flt.returnWaypoints.slice(1)];
+                })()
               : null;
 
           if (returnPath && returnPath.length >= 2) {
@@ -8242,7 +9439,7 @@ export const TacticalMap = memo(function TacticalMap({
               lat: flt.lat,
               lng: flt.lng,
               bearingDeg: kabBearing,
-              visualHeadingDeg: kabBearing,
+              visualHeadingDeg: computeVisualBearingDeg(flt.lat, flt.lng, kabTarget.lat, kabTarget.lng),
               totalDistanceKm: kabDistKm,
               coveredKm: 0,
               ageSec: 0,
@@ -8259,7 +9456,7 @@ export const TacticalMap = memo(function TacticalMap({
           }
 
           const homeLauncher = launchersRef.current.find((l) => l.id === flt.launcherId);
-          const returnPath =
+          const rawReturnPath =
             flt.returnWaypoints && flt.returnWaypoints.length >= 2
               ? flt.returnWaypoints
               : homeLauncher
@@ -8268,6 +9465,22 @@ export const TacticalMap = memo(function TacticalMap({
                     { lat: homeLauncher.lat, lng: homeLauncher.lng },
                   ]
                 : null;
+          const returnPath =
+            rawReturnPath && rawReturnPath.length >= 2
+              ? (() => {
+                  const firstTarget = rawReturnPath[1] ?? rawReturnPath[rawReturnPath.length - 1];
+                  const uturn = computeSmoothUturnPoints(
+                    flt.lat,
+                    flt.lng,
+                    flt.bearingDeg,
+                    firstTarget.lat,
+                    firstTarget.lng,
+                  );
+                  return uturn.length > 0
+                    ? [{ lat: flt.lat, lng: flt.lng }, ...uturn, ...rawReturnPath.slice(1)]
+                    : rawReturnPath;
+                })()
+              : null;
 
           if (returnPath && returnPath.length >= 2) {
             flt.waypoints = returnPath;
@@ -8319,10 +9532,193 @@ export const TacticalMap = memo(function TacticalMap({
           if (flt.trail.length > 64) flt.trail.shift();
         }
 
+        // Autonomous AI Target Hunting (loiter over enemy territory until recon spots an object, or timeout -> strike anywhere)
+        if (
+          flt.aiAutonomousHunt &&
+          !flt.manualSteering &&
+          !flt.isReturnToBase &&
+          !flt.carrierAircraftId &&
+          !spec.isRecon
+        ) {
+          const huntState = flt.aiHuntState ?? 'patrol';
+          const isPatrolling = huntState === 'patrol';
+          if (isPatrolling) {
+            flt.aiHuntElapsedSec = (flt.aiHuntElapsedSec ?? 0) + simDt;
+          }
+          const isAiFlt = Boolean(flt.isAiStrike);
+          const lockedBuildingAlive =
+            !flt.targetBuildingId ||
+            buildingsRef.current.some(
+              (b) =>
+                b.id === flt.targetBuildingId &&
+                b.hp > 0 &&
+                (gameModeRef.current !== 'ai' || (isAiFlt ? b.isRevealedToAi : b.isRevealed)),
+            );
+          const lockedPvoAlive =
+            !flt.targetPvoId ||
+            airDefensesRef.current.some(
+              (p) =>
+                p.id === flt.targetPvoId &&
+                p.hp > 0 &&
+                !p.decoyPopped &&
+                (gameModeRef.current !== 'ai' ||
+                  (isAiFlt ? p.isRevealedToAi : p.isRevealed && !p.reconDestroyedConfirmed)),
+            );
+          const lockedTargetGone =
+            huntState === 'attack' && (!lockedBuildingAlive || !lockedPvoAlive);
+          const nearPatrolEnd =
+            isPatrolling &&
+            (finished ||
+              (flt.waypoints.length >= 2 &&
+                flt.segmentIndex >= flt.waypoints.length - 2 &&
+                flt.segmentProgress >= 0.72));
+          const scanDue = flt.ageSec >= (flt.aiHuntNextScanAtSec ?? 0);
+
+          if (
+            huntState !== 'fallback_strike' &&
+            (lockedTargetGone || nearPatrolEnd || (scanDue && isPatrolling))
+          ) {
+            flt.aiHuntNextScanAtSec = flt.ageSec + 0.45;
+            const claimedTargets = new Set<string>();
+            for (const other of flightsRef.current) {
+              if (other.id === flt.id || Boolean(other.isAiStrike) !== isAiFlt) continue;
+              if (!other.aiAutonomousHunt) continue;
+              if (other.targetBuildingId) claimedTargets.add(`b:${other.targetBuildingId}`);
+              if (other.targetPvoId) claimedTargets.add(`p:${other.targetPvoId}`);
+            }
+
+            const foundTarget = pickBestHuntTarget(
+              spec.faction,
+              isAiFlt,
+              flt.lat,
+              flt.lng,
+              claimedTargets,
+            );
+            const huntMax = flt.aiHuntMaxSec ?? computeDefaultAiHuntMaxSec(flt.munitionId);
+
+            if (foundTarget) {
+              const newPath = buildAiHuntWaypoints(
+                flt.lat,
+                flt.lng,
+                flt.bearingDeg,
+                { lat: foundTarget.lat, lng: foundTarget.lng },
+                isAiFlt,
+                flt.launcherId,
+                flt.munitionId,
+                flt.preferEvadeSide,
+              );
+              flt.waypoints = newPath;
+              flt.rawWaypoints = newPath;
+              flt.segmentIndex = 0;
+              flt.segmentProgress = 0;
+              flt.coveredKm = 0;
+              flt.totalDistanceKm = Math.max(1, computeRouteLengthKm(newPath));
+              flt.bearingDeg = computeBearingDeg(
+                newPath[0].lat,
+                newPath[0].lng,
+                newPath[1].lat,
+                newPath[1].lng,
+              );
+              flt.aiHuntState = 'attack';
+              flt.targetBuildingId = foundTarget.targetBuildingId;
+              flt.targetPvoId = foundTarget.targetPvoId;
+              flt.pendingCourseReportAtSec = flt.ageSec + 2.1;
+              finished = false;
+              forceAlertUpdateRef.current = true;
+              if (selectedFlightRef.current === flt.id) {
+                callbacksRef.current.onSelectFlight(buildSelectedFlightInfo(flt, timeScaleRef.current));
+              }
+            } else if ((flt.aiHuntElapsedSec ?? 0) >= huntMax) {
+              const fallbackPt = pickEnemyPatrolPoint(
+                spec.faction,
+                flt.lat,
+                flt.lng,
+                flt.bearingDeg,
+                35,
+                95,
+              );
+              const newPath = buildAiHuntWaypoints(
+                flt.lat,
+                flt.lng,
+                flt.bearingDeg,
+                fallbackPt,
+                isAiFlt,
+                flt.launcherId,
+                flt.munitionId,
+                flt.preferEvadeSide,
+              );
+              flt.waypoints = newPath;
+              flt.rawWaypoints = newPath;
+              flt.segmentIndex = 0;
+              flt.segmentProgress = 0;
+              flt.coveredKm = 0;
+              flt.totalDistanceKm = Math.max(1, computeRouteLengthKm(newPath));
+              flt.bearingDeg = computeBearingDeg(
+                newPath[0].lat,
+                newPath[0].lng,
+                newPath[1].lat,
+                newPath[1].lng,
+              );
+              flt.aiHuntState = 'fallback_strike';
+              flt.targetBuildingId = undefined;
+              flt.targetPvoId = undefined;
+              flt.pendingCourseReportAtSec = flt.ageSec + 2.1;
+              finished = false;
+              forceAlertUpdateRef.current = true;
+              if (selectedFlightRef.current === flt.id) {
+                callbacksRef.current.onSelectFlight(buildSelectedFlightInfo(flt, timeScaleRef.current));
+              }
+            } else if (lockedTargetGone || nearPatrolEnd) {
+              const turnDir = flt.preferEvadeSide ?? 1;
+              const nextPatrolHeading = (flt.bearingDeg + turnDir * (68 + Math.random() * 48) + 360) % 360;
+              const patrolPt = pickEnemyPatrolPoint(
+                spec.faction,
+                flt.lat,
+                flt.lng,
+                nextPatrolHeading,
+                65,
+                145,
+              );
+              const newPath = buildAiHuntWaypoints(
+                flt.lat,
+                flt.lng,
+                flt.bearingDeg,
+                patrolPt,
+                isAiFlt,
+                flt.launcherId,
+                flt.munitionId,
+                flt.preferEvadeSide,
+              );
+              flt.waypoints = newPath;
+              flt.rawWaypoints = newPath;
+              flt.segmentIndex = 0;
+              flt.segmentProgress = 0;
+              flt.coveredKm = 0;
+              flt.totalDistanceKm = Math.max(1, computeRouteLengthKm(newPath));
+              flt.bearingDeg = computeBearingDeg(
+                newPath[0].lat,
+                newPath[0].lng,
+                newPath[1].lat,
+                newPath[1].lng,
+              );
+              flt.aiHuntState = 'patrol';
+              flt.targetBuildingId = undefined;
+              flt.targetPvoId = undefined;
+              finished = false;
+              forceAlertUpdateRef.current = true;
+              if (selectedFlightRef.current === flt.id) {
+                callbacksRef.current.onSelectFlight(buildSelectedFlightInfo(flt, timeScaleRef.current));
+              }
+            }
+          } else if (finished && isPatrolling) {
+            finished = false;
+          }
+        }
+
         // Dynamic AI mid-flight course changes:
         // 1) Reroute if assigned target was already destroyed
-        // 2) ~45% of Shaheds and cruise missiles execute mid-flight tactical evasion / target shift
-        if (!finished && flt.isAiStrike && !flt.isReturnToBase && !flt.carrierAircraftId) {
+        // 2) ~28% of Shaheds and cruise missiles execute mid-flight tactical evasion / target shift
+        if (!finished && flt.isAiStrike && !flt.aiAutonomousHunt && !flt.isReturnToBase && !flt.carrierAircraftId) {
           const bTargetGone =
             Boolean(flt.targetBuildingId) &&
             !buildingsRef.current.some((b) => b.id === flt.targetBuildingId && b.hp > 0);
@@ -8441,7 +9837,7 @@ export const TacticalMap = memo(function TacticalMap({
           ) {
             flt.midFlightRedirectDone = true;
             if (
-              ['shahed-136', 'shahed-238', 'geran-5', 'banderol', 'kalibr', 'kh101', 'kh69'].includes(flt.munitionId) &&
+              ['shahed-136', 'shahed-238', 'geran-5', 'geran-5-k5k', 'banderol', 'kalibr', 'kh101', 'kh69'].includes(flt.munitionId) &&
               Math.random() < 0.28
             ) {
               const altBuildings = playerAliveBuildings.filter(
@@ -8654,6 +10050,7 @@ export const TacticalMap = memo(function TacticalMap({
             const aiHasValidTarget =
               !flt.isAiStrike ||
               gameModeRef.current !== 'ai' ||
+              flt.aiHuntState === 'fallback_strike' ||
               (Boolean(flt.targetBuildingId) &&
                 buildingsRef.current.some(
                   (b) => !b.isAi && b.id === flt.targetBuildingId && b.hp > 0,
@@ -8762,7 +10159,7 @@ export const TacticalMap = memo(function TacticalMap({
       // A2. Update falling aerial bombs & trigger chain of ground explosions
       const nextBombs: FallingBomb[] = [];
       for (const bomb of fallingBombsRef.current) {
-        bomb.age += dt;
+        bomb.age += simDt;
         const headRad = (bomb.headingDeg * Math.PI) / 180;
         const driftKm = 5.5 * timeScaleRef.current * dt;
         const dLat = (Math.cos(headRad) * driftKm) / 111.32;
@@ -8808,7 +10205,9 @@ export const TacticalMap = memo(function TacticalMap({
             pvo.lng +
             (Math.sin(ang) * distKm) /
               (111.32 * Math.max(0.2, Math.cos((pvo.lat * Math.PI) / 180)));
-          const validTarget = spec.isMobile && getTerritoryAt(tLat, tLng) !== null;
+          const validTarget =
+            spec.isMobile &&
+            isFactionPlacementAllowed(spec.faction ?? 'UA', tLat, tLng).allowed;
           m = {
             homeLat: pvo.lat,
             homeLng: pvo.lng,
@@ -8835,7 +10234,7 @@ export const TacticalMap = memo(function TacticalMap({
               m.homeLng +
               (Math.sin(ang) * distKm) /
                 (111.32 * Math.max(0.2, Math.cos((m.homeLat * Math.PI) / 180)));
-            if (getTerritoryAt(candLat, candLng) !== null) {
+            if (isFactionPlacementAllowed(spec.faction ?? 'UA', candLat, candLng).allowed) {
               m.targetLat = candLat;
               m.targetLng = candLng;
               break;
@@ -8869,7 +10268,71 @@ export const TacticalMap = memo(function TacticalMap({
         }
         return ter;
       };
+      const isCheapAiAntiDronePvo = (id: AirDefenseId): boolean =>
+        Boolean(AIR_DEFENSE_BY_ID[id].isGun) || id === 'tunguska';
+      const isCheapDroneThreat = (flt: ActiveFlight, fltSpec: (typeof MUNITION_BY_ID)[MunitionId]): boolean =>
+        !flt.carrierAircraftId &&
+        (fltSpec.profile === 'prop-drone' ||
+          Boolean(fltSpec.isRecon) ||
+          flt.munitionId === 'shahed-238' ||
+          flt.munitionId === 'fp-1');
+
       const radarBoostedPvoIds = new Set<string>();
+      const offlinePvoIds = new Set<string>();
+      const pvoLinkedRadarsMap = new Map<string, PlacedAirDefense[]>();
+
+      for (const pvo of airDefensesRef.current) {
+        if (pvo.hp <= 0 || pvo.isDecoy || pvo.decoyPopped) continue;
+        const spec = AIR_DEFENSE_BY_ID[pvo.airDefenseId];
+        if (spec.isRadar) continue;
+        const pvoPos = getMobilePos(pvo);
+        const linkedRadars = activeRadars.filter((r) => {
+          const rSpec = AIR_DEFENSE_BY_ID[r.airDefenseId];
+          const sameSide =
+            gameModeRef.current === 'ai'
+              ? Boolean(r.isAi) === Boolean(pvo.isAi)
+              : (rSpec.faction ?? 'UA') === (spec.faction ?? 'UA');
+          return (
+            sameSide &&
+            haversineDistanceKm(pvoPos.lat, pvoPos.lng, r.lat, r.lng) <= rSpec.rangeKm
+          );
+        });
+        pvoLinkedRadarsMap.set(pvo.id, linkedRadars);
+        if (linkedRadars.length > 0) {
+          radarBoostedPvoIds.add(pvo.id);
+        } else {
+          offlinePvoIds.add(pvo.id);
+        }
+      }
+
+      const activeCheapAiPvos = airDefensesRef.current
+        .filter(
+          (p) =>
+            Boolean(p.isAi) &&
+            p.hp > 0 &&
+            p.ammo > 0 &&
+            !p.isDecoy &&
+            !p.decoyPopped &&
+            isCheapAiAntiDronePvo(p.airDefenseId) &&
+            !offlinePvoIds.has(p.id),
+        )
+        .map((p) => {
+          const pos = getMobilePos(p);
+          return {
+            lat: pos.lat,
+            lng: pos.lng,
+            extRangeKm: Math.round(AIR_DEFENSE_BY_ID[p.airDefenseId].rangeKm * 1.45),
+          };
+        });
+
+      const criticalAiAssets: Array<{ lat: number; lng: number }> = [
+        ...buildingsRef.current
+          .filter((b) => Boolean(b.isAi) && b.hp > 0)
+          .map((b) => ({ lat: b.lat, lng: b.lng })),
+        ...activeRadars
+          .filter((r) => Boolean(r.isAi))
+          .map((r) => ({ lat: r.lat, lng: r.lng })),
+      ];
 
       for (const pvo of airDefensesRef.current) {
         if (pvo.hp <= 0 || pvo.isDecoy || pvo.decoyPopped) continue;
@@ -8880,19 +10343,20 @@ export const TacticalMap = memo(function TacticalMap({
         const cd = Math.max(0, (pvoCooldownsRef.current[pvo.id] ?? 0) - dt * timeScaleRef.current);
         pvoCooldownsRef.current[pvo.id] = cd;
 
-        const linkedRadars = activeRadars.filter(
-          (r) =>
-            (gameModeRef.current !== 'ai' || Boolean(r.isAi) === Boolean(pvo.isAi)) &&
-            haversineDistanceKm(pvoPos.lat, pvoPos.lng, r.lat, r.lng) <=
-              AIR_DEFENSE_BY_ID[r.airDefenseId].rangeKm + spec.rangeKm,
-        );
-        if (linkedRadars.length > 0) {
-          radarBoostedPvoIds.add(pvo.id);
+        const linkedRadars = pvoLinkedRadarsMap.get(pvo.id) ?? [];
+        // Strict Radar + PVO dependency (both AI and Sandbox modes): offline PVOs cannot scan, track, or fire
+        if (linkedRadars.length === 0) {
+          continue;
         }
-        const extendedRangeKm =
-          linkedRadars.length > 0 ? Math.round(spec.rangeKm * 1.45) : spec.rangeKm;
+        const extendedRangeKm = Math.round(spec.rangeKm * 1.45);
+        const isExpensiveAiSam = Boolean(pvo.isAi) && !isCheapAiAntiDronePvo(pvo.airDefenseId);
+        const isStrategicSam =
+          pvo.airDefenseId === 's400' ||
+          pvo.airDefenseId === 's300vm' ||
+          pvo.airDefenseId === 'buk-m3';
 
         let targetFlight: ActiveFlight | null = null;
+        let bestTier = -1;
         let bestDist = extendedRangeKm;
 
         for (const flt of flightsRef.current) {
@@ -8935,8 +10399,22 @@ export const TacticalMap = memo(function TacticalMap({
           ) {
             continue;
           }
+
           const dKm = haversineDistanceKm(pvoPos.lat, pvoPos.lng, flt.lat, flt.lng);
-          if (dKm > bestDist) continue;
+          if (dKm > extendedRangeKm) continue;
+
+          // AI smart weapon economy: expensive SAMs skip cheap drones when cheap gun/SHORAD covers them or unless critical
+          if (isExpensiveAiSam && isCheapDroneThreat(flt, fltSpec)) {
+            const nearCriticalAsset = criticalAiAssets.some(
+              (a) => haversineDistanceKm(a.lat, a.lng, flt.lat, flt.lng) <= 30,
+            );
+            const coveredByCheap = activeCheapAiPvos.some(
+              (g) => haversineDistanceKm(g.lat, g.lng, flt.lat, flt.lng) <= Math.max(g.extRangeKm, 46),
+            );
+            if (!nearCriticalAsset && (coveredByCheap || (isStrategicSam && activeCheapAiPvos.length > 0 && !fltSpec.isRecon && dKm > 38))) {
+              continue;
+            }
+          }
 
           const inOrganicRange = dKm <= spec.rangeKm;
           const seenByLinkedRadar =
@@ -8951,10 +10429,23 @@ export const TacticalMap = memo(function TacticalMap({
             const activeChasers = interceptorsRef.current.filter(
               (ic) => ic.targetFlightId === flt.id && !ic.missed,
             ).length;
-            const chaserLimit = pvo.airDefenseId === 'mg-pickup' ? 8 : 2;
+            const chaserLimit =
+              pvo.airDefenseId === 'mg-pickup' || pvo.airDefenseId === 'ru-mg-pickup' ? 8 : 2;
             if (activeChasers < chaserLimit) {
-              bestDist = dKm;
-              targetFlight = flt;
+              // Recon UAVs are Priority #1 for enemy PVO so AA/SHORAD immediately shoots down scouts
+              const tier = fltSpec.isRecon
+                ? 3
+                : flt.carrierAircraftId ||
+                    fltSpec.profile === 'ballistic' ||
+                    fltSpec.profile === 'cruise' ||
+                    fltSpec.profile === 'airstrike'
+                  ? 2
+                  : 1;
+              if (tier > bestTier || (tier === bestTier && dKm < bestDist)) {
+                bestTier = tier;
+                bestDist = dKm;
+                targetFlight = flt;
+              }
             }
           }
         }
@@ -8973,7 +10464,7 @@ export const TacticalMap = memo(function TacticalMap({
           );
         }
 
-        if (pvo.ammo <= 0 || cd > 0) continue;
+        if (simDt <= 0 || pvo.ammo <= 0 || cd > 0) continue;
 
         if (targetFlight) {
           const bearingDeg = computeBearingDeg(
@@ -8982,7 +10473,8 @@ export const TacticalMap = memo(function TacticalMap({
             targetFlight.lat,
             targetFlight.lng,
           );
-          const isSmallBullet = pvo.airDefenseId === 'mg-pickup';
+          const isSmallBullet =
+            pvo.airDefenseId === 'mg-pickup' || pvo.airDefenseId === 'ru-mg-pickup';
           const exitOffsetKm = spec.isGun ? 0.45 : 0.12;
           const exitPt = computePointAheadKm(pvoPos.lat, pvoPos.lng, bearingDeg, exitOffsetKm);
           interceptorsRef.current.push({
@@ -9037,11 +10529,14 @@ export const TacticalMap = memo(function TacticalMap({
       // C. Update SAM interceptors & resolve mid-air interceptions (including miss probability)
       const nextInterceptors: SamInterceptor[] = [];
       for (const sam of interceptorsRef.current) {
-        sam.ageSec = (sam.ageSec ?? 0) + dt;
-        const isSmallBullet = sam.airDefenseId === 'mg-pickup' || Boolean(sam.isHeliBullet);
+        sam.ageSec = (sam.ageSec ?? 0) + simDt;
+        const isSmallBullet =
+          sam.airDefenseId === 'mg-pickup' ||
+          sam.airDefenseId === 'ru-mg-pickup' ||
+          Boolean(sam.isHeliBullet);
         const maxTrailLen = sam.isHeliBullet ? 9 : isSmallBullet ? 5 : sam.isFromAircraft ? 36 : 32;
         if (sam.missed) {
-          sam.overshootAge = (sam.overshootAge ?? 0) + dt;
+          sam.overshootAge = (sam.overshootAge ?? 0) + simDt;
           const stepKm = sam.speedKmPerSec * timeScaleRef.current * dt;
           const rad = (sam.bearingDeg * Math.PI) / 180;
           sam.lat += (Math.cos(rad) * stepKm) / 111.32;
@@ -9159,10 +10654,58 @@ export const TacticalMap = memo(function TacticalMap({
               lat: tgt.lat,
               lng: tgt.lng,
               age: 0,
-              duration: 4.2,
+              duration: 1.05,
               accentColor: sam.accentColor,
               rotationRad: (Math.random() - 0.5) * 0.9,
               flipX: Math.random() < 0.5,
+            });
+            const isDroneCrash = tgtSpec.profile === 'prop-drone' || tgtSpec.profile === 'jet-drone';
+            let startLiftPx = 0;
+            if (!tgt.carrierAircraftId && tgtSpec.profile === 'ballistic' && tgt.waypoints.length >= 2) {
+              const sPt = projectPt(tgt.waypoints[0].lat, tgt.waypoints[0].lng);
+              const finWpt = tgt.waypoints[tgt.waypoints.length - 1];
+              const fPt = projectPt(finWpt.lat, finWpt.lng);
+              const spanPx = Math.hypot(fPt.x - sPt.x, fPt.y - sPt.y);
+              const tgtProg = Math.max(0, Math.min(1, tgt.coveredKm / Math.max(1, tgt.totalDistanceKm)));
+              startLiftPx = computeBallisticClimbLiftPx(tgtProg, spanPx);
+            }
+            const spinSign = Math.random() < 0.5 ? 1 : -1;
+            const driftSign = Math.random() < 0.5 ? 1 : -1;
+            const crashMode: 'spin-drop' | 'damaged-glide' =
+              Math.random() < 0.48 ? 'spin-drop' : 'damaged-glide';
+            const liveSpeedKm = tgt.currentSpeedKmPerSec ?? tgtSpec.simSpeedKmPerSec;
+            const baseCrashSpeed =
+              crashMode === 'spin-drop'
+                ? Math.max(1.5, Math.min(5.8, liveSpeedKm * 0.16))
+                : Math.max(6.2, Math.min(22, liveSpeedKm * (0.68 + Math.random() * 0.16)));
+            const fallDurationSec =
+              crashMode === 'spin-drop'
+                ? (isDroneCrash ? 1.65 : 1.95) + Math.random() * 0.75
+                : (isDroneCrash ? 3.1 : 3.4) + Math.random() * 1.65;
+            crashingTargetsRef.current.push({
+              id: `crash_${tgt.id}_${Date.now()}`,
+              munitionId: tgt.munitionId,
+              carrierAircraftId: tgt.carrierAircraftId,
+              crashMode,
+              lat: tgt.lat,
+              lng: tgt.lng,
+              bearingDeg: tgt.bearingDeg,
+              visualHeadingDeg: tgt.visualHeadingDeg,
+              baseHeadingDeg: tgt.visualHeadingDeg,
+              spinRateDegPerSec:
+                crashMode === 'spin-drop'
+                  ? spinSign * ((isDroneCrash ? 380 : 450) + Math.random() * 240)
+                  : spinSign * ((isDroneCrash ? 240 : 300) + Math.random() * 200),
+              turnDriftDegPerSec:
+                crashMode === 'spin-drop'
+                  ? driftSign * (90 + Math.random() * 75)
+                  : driftSign * (16 + Math.random() * 22),
+              forwardSpeedKmPerSec: baseCrashSpeed,
+              startLiftPx,
+              fallDurationSec,
+              ageSec: 0,
+              trail: [{ lat: tgt.lat, lng: tgt.lng, altPx: startLiftPx }],
+              seed: Math.random() * 100,
             });
             totalInterceptsRef.current += 1;
             callbacksRef.current.onTacticalEvent({
@@ -9227,200 +10770,420 @@ export const TacticalMap = memo(function TacticalMap({
       }
       interceptorsRef.current = nextInterceptors;
 
-      // D. Update mid-air intercept bursts, PVO launch plumes & ground explosions
+      // D. Update mid-air intercept bursts, PVO launch plumes, burning crashing targets & ground explosions
       const nextBursts: InterceptBurst[] = [];
       for (const b of interceptBurstsRef.current) {
-        b.age += dt;
+        b.age += simDt;
         if (b.age < b.duration) nextBursts.push(b);
       }
       interceptBurstsRef.current = nextBursts;
 
       const nextPlumes: PvoLaunchPlume[] = [];
       for (const pl of pvoLaunchFlashesRef.current) {
-        pl.age += dt;
+        pl.age += simDt;
         if (pl.age < pl.duration) nextPlumes.push(pl);
       }
       pvoLaunchFlashesRef.current = nextPlumes;
 
       const nextExplosions: ActiveExplosion[] = [];
       for (const exp of explosionsRef.current) {
-        exp.age += dt;
+        exp.age += simDt;
         if (exp.age < exp.duration) nextExplosions.push(exp);
       }
       explosionsRef.current = nextExplosions;
 
+      const nextCrashing: CrashingTarget[] = [];
+      for (const ct of crashingTargetsRef.current) {
+        ct.ageSec += simDt;
+        const fallFrac = Math.min(1, ct.ageSec / ct.fallDurationSec);
+        if (simDt > 0) {
+          if (ct.crashMode === 'spin-drop') {
+            const curSpd = ct.forwardSpeedKmPerSec * (1 - 0.65 * fallFrac);
+            ct.bearingDeg = (ct.bearingDeg + ct.turnDriftDegPerSec * simDt + 360) % 360;
+            const stepKm = curSpd * simDt;
+            const rad = (ct.bearingDeg * Math.PI) / 180;
+            ct.lat += (Math.cos(rad) * stepKm) / 111.32;
+            ct.lng +=
+              (Math.sin(rad) * stepKm) /
+              (111.32 * Math.max(0.2, Math.cos((ct.lat * Math.PI) / 180)));
+            const spinRamp = Math.min(1, ct.ageSec / 0.22);
+            ct.visualHeadingDeg =
+              (ct.visualHeadingDeg + ct.spinRateDegPerSec * (0.35 + 0.85 * spinRamp) * simDt + 360) %
+              360;
+          } else {
+            // Damaged glide: flies crippled for a short distance while wobbling/smoking, then spins down nearby
+            const curSpd = ct.forwardSpeedKmPerSec * (1 - 0.58 * fallFrac);
+            const driftRamp = 0.25 + fallFrac * 1.65;
+            ct.bearingDeg = (ct.bearingDeg + ct.turnDriftDegPerSec * driftRamp * simDt + 360) % 360;
+            const stepKm = curSpd * simDt;
+            const rad = (ct.bearingDeg * Math.PI) / 180;
+            ct.lat += (Math.cos(rad) * stepKm) / 111.32;
+            ct.lng +=
+              (Math.sin(rad) * stepKm) /
+              (111.32 * Math.max(0.2, Math.cos((ct.lat * Math.PI) / 180)));
+            if (fallFrac < 0.45) {
+              const wobbleDeg = Math.sin(ct.ageSec * 10 + ct.seed) * 14 * Math.min(1, fallFrac * 3.5);
+              ct.baseHeadingDeg = slewAngleDeg(ct.baseHeadingDeg, ct.bearingDeg, 180 * simDt);
+              ct.visualHeadingDeg = (ct.baseHeadingDeg + wobbleDeg + 360) % 360;
+            } else {
+              const lateT = (fallFrac - 0.45) / 0.55;
+              const spinSpeed = ct.spinRateDegPerSec * Math.pow(lateT, 1.3);
+              ct.visualHeadingDeg = (ct.visualHeadingDeg + spinSpeed * simDt + 360) % 360;
+            }
+          }
+          if (recordTrail) {
+            const altPx = ct.startLiftPx * (1 - fallFrac * fallFrac);
+            ct.trail.push({ lat: ct.lat, lng: ct.lng, altPx });
+            if (ct.trail.length > 28) ct.trail.shift();
+          }
+        }
+
+        if (ct.ageSec >= ct.fallDurationSec) {
+          const crashSpec = MUNITION_BY_ID[ct.munitionId];
+          const crashPower = ct.carrierAircraftId
+            ? 1.25
+            : crashSpec.profile === 'prop-drone'
+              ? 0.82
+              : crashSpec.profile === 'jet-drone'
+                ? 0.95
+                : 1.1;
+          const { particles, fireLobes, smokePuffs, rotationRad, flipX } =
+            createExplosionParticles(crashPower);
+          explosionsRef.current.push({
+            id: `exp_${ct.id}`,
+            lat: ct.lat,
+            lng: ct.lng,
+            munitionId: ct.munitionId,
+            age: 0,
+            duration: 4.8 + crashPower * 0.85,
+            power: crashPower,
+            particles,
+            fireLobes,
+            smokePuffs,
+            rotationRad,
+            flipX,
+          });
+          totalExplosionsRef.current += 1;
+          soundFx.playExplosion(
+            crashPower,
+            !ct.carrierAircraftId &&
+              (crashSpec.profile === 'prop-drone' || crashSpec.profile === 'jet-drone'),
+          );
+          statsDirty = true;
+        } else {
+          nextCrashing.push(ct);
+        }
+      }
+      crashingTargetsRef.current = nextCrashing;
+
       const nextDecoyPops: typeof decoyPopsRef.current = [];
       for (const dp of decoyPopsRef.current) {
-        dp.age += dt;
+        dp.age += simDt;
         if (dp.age < dp.duration) nextDecoyPops.push(dp);
       }
       decoyPopsRef.current = nextDecoyPops;
 
-      // D1.5. Fog-of-War reconnaissance scan: UA recon drones reveal AI units, and AI Orlan-10 recon reveals player objects
-      if (gameModeRef.current === 'ai' && now - lastIntelSyncAtMsRef.current >= 220) {
-        lastIntelSyncAtMsRef.current = now;
+      // D1.5. Fog-of-War reconnaissance scan + 25s intel decay timer (pauses cleanly when simDt === 0)
+      // For AI PVOs, once 25s elapses without recon re-checking, the contact transitions into stale threat memory
+      // so targets keep evading the old known spot until recon re-checks and confirms destruction or relocation.
+      const RECON_INTEL_TTL_SEC = 25;
+      if (gameModeRef.current === 'ai') {
         const simMinNow = Math.floor(smoothSimMinutesRef.current);
-        const intelPatch: AiIntelPatch = {};
-        let hasIntelChanges = false;
-
-        const bUpdates: AiIntelUpdateEntry[] = [];
-        for (const b of buildingsRef.current) {
-          if (!b.isAi) continue;
-          const seenNow = isPointInActiveRecon(b.lat, b.lng);
-          if (seenNow) {
-            const movedSinceSeen =
-              !b.isRevealed ||
-              b.lastSeenLat === undefined ||
-              b.lastSeenLng === undefined ||
-              haversineDistanceKm(b.lat, b.lng, b.lastSeenLat, b.lastSeenLng) > 1.2 ||
-              b.lastSeenAtSimMin !== simMinNow;
-            if (movedSinceSeen) {
-              b.isRevealed = true;
-              b.lastSeenLat = b.lat;
-              b.lastSeenLng = b.lng;
-              b.lastSeenAtSimMin = simMinNow;
-              bUpdates.push({
-                id: b.id,
-                isRevealed: true,
-                lastSeenLat: b.lat,
-                lastSeenLng: b.lng,
-                lastSeenAtSimMin: simMinNow,
-              });
+        const urgentSyncNeeded = (() => {
+          let flipped = false;
+          const stepObjectTimer = (
+            obj: {
+              id: string;
+              isAi?: boolean;
+              isRevealed?: boolean;
+              intelStale?: boolean;
+              reconDestroyedConfirmed?: boolean;
+              reconRemainingSec?: number;
+              lastSeenLat?: number;
+              lastSeenLng?: number;
+              lastSeenAtSimMin?: number;
+            },
+            liveLat: number,
+            liveLng: number,
+            isPersistentThreat = false,
+            isDead = false,
+          ) => {
+            const seenNow = isPointInActiveRecon(liveLat, liveLng);
+            if (seenNow) {
+              if (isPersistentThreat && isDead) {
+                if (!obj.reconDestroyedConfirmed || obj.isRevealed) flipped = true;
+                reconExpiresRemainingRef.current.delete(obj.id);
+              } else {
+                if (!obj.isRevealed || obj.intelStale) flipped = true;
+                reconExpiresRemainingRef.current.set(obj.id, RECON_INTEL_TTL_SEC);
+              }
+            } else if (obj.isRevealed) {
+              const oldPosChecked =
+                obj.lastSeenLat !== undefined &&
+                obj.lastSeenLng !== undefined &&
+                isPointInActiveRecon(obj.lastSeenLat, obj.lastSeenLng);
+              if (oldPosChecked) {
+                flipped = true;
+                reconExpiresRemainingRef.current.delete(obj.id);
+                return;
+              }
+              const prev =
+                reconExpiresRemainingRef.current.get(obj.id) ??
+                obj.reconRemainingSec ??
+                RECON_INTEL_TTL_SEC;
+              const next = Math.max(0, prev - simDt);
+              reconExpiresRemainingRef.current.set(obj.id, next);
+              if (next <= 0) {
+                if (!isPersistentThreat || !obj.intelStale) {
+                  flipped = true;
+                }
+              }
+            } else {
+              reconExpiresRemainingRef.current.delete(obj.id);
             }
-          } else if (
-            b.isRevealed &&
-            b.lastSeenLat !== undefined &&
-            b.lastSeenLng !== undefined &&
-            isPointInActiveRecon(b.lastSeenLat, b.lastSeenLng)
-          ) {
-            b.isRevealed = false;
-            b.lastSeenLat = undefined;
-            b.lastSeenLng = undefined;
-            b.lastSeenAtSimMin = undefined;
-            bUpdates.push({ id: b.id, isRevealed: false });
-          }
-        }
-        if (bUpdates.length > 0) {
-          intelPatch.buildings = bUpdates;
-          hasIntelChanges = true;
-        }
+          };
 
-        const pUpdates: AiIntelUpdateEntry[] = [];
-        for (const p of airDefensesRef.current) {
-          if (!p.isAi || p.decoyPopped) continue;
-          const mp = mobilePvoStateRef.current[p.id];
-          const liveLat = mp ? mp.lat : p.lat;
-          const liveLng = mp ? mp.lng : p.lng;
-          const seenNow = isPointInActiveRecon(liveLat, liveLng);
-          if (seenNow) {
-            const movedSinceSeen =
-              !p.isRevealed ||
-              p.lastSeenLat === undefined ||
-              p.lastSeenLng === undefined ||
-              haversineDistanceKm(liveLat, liveLng, p.lastSeenLat, p.lastSeenLng) > 1.5 ||
-              p.lastSeenAtSimMin !== simMinNow;
-            if (movedSinceSeen) {
-              p.isRevealed = true;
-              p.lastSeenLat = liveLat;
-              p.lastSeenLng = liveLng;
-              p.lastSeenAtSimMin = simMinNow;
-              pUpdates.push({
-                id: p.id,
-                isRevealed: true,
-                lastSeenLat: liveLat,
-                lastSeenLng: liveLng,
-                lastSeenAtSimMin: simMinNow,
-              });
-            }
-          } else if (
-            p.isRevealed &&
-            p.lastSeenLat !== undefined &&
-            p.lastSeenLng !== undefined &&
-            isPointInActiveRecon(p.lastSeenLat, p.lastSeenLng)
-          ) {
-            p.isRevealed = false;
-            p.lastSeenLat = undefined;
-            p.lastSeenLng = undefined;
-            p.lastSeenAtSimMin = undefined;
-            pUpdates.push({ id: p.id, isRevealed: false });
+          for (const b of buildingsRef.current) {
+            if (b.isAi) stepObjectTimer(b, b.lat, b.lng, false, b.hp <= 0);
           }
-        }
-        if (pUpdates.length > 0) {
-          intelPatch.airDefenses = pUpdates;
-          hasIntelChanges = true;
-        }
+          for (const p of airDefensesRef.current) {
+            if (!p.isAi || p.decoyPopped) continue;
+            const mp = mobilePvoStateRef.current[p.id];
+            stepObjectTimer(p, mp ? mp.lat : p.lat, mp ? mp.lng : p.lng, true, p.hp <= 0);
+          }
+          for (const l of launchersRef.current) {
+            if (l.isAi) stepObjectTimer(l, l.lat, l.lng, false, false);
+          }
+          for (const af of airfieldsRef.current) {
+            if (af.isAi) stepObjectTimer(af, af.lat, af.lng, false, false);
+          }
+          return flipped;
+        })();
 
-        const lUpdates: AiIntelUpdateEntry[] = [];
-        for (const l of launchersRef.current) {
-          if (!l.isAi) continue;
-          const seenNow = isPointInActiveRecon(l.lat, l.lng);
-          if (seenNow) {
-            const movedSinceSeen =
-              !l.isRevealed ||
-              l.lastSeenLat === undefined ||
-              l.lastSeenLng === undefined ||
-              haversineDistanceKm(l.lat, l.lng, l.lastSeenLat, l.lastSeenLng) > 1.2 ||
-              l.lastSeenAtSimMin !== simMinNow;
-            if (movedSinceSeen) {
-              l.isRevealed = true;
-              l.lastSeenLat = l.lat;
-              l.lastSeenLng = l.lng;
-              l.lastSeenAtSimMin = simMinNow;
-              lUpdates.push({
-                id: l.id,
-                isRevealed: true,
-                lastSeenLat: l.lat,
-                lastSeenLng: l.lng,
-                lastSeenAtSimMin: simMinNow,
-              });
-            }
-          } else if (
-            l.isRevealed &&
-            l.lastSeenLat !== undefined &&
-            l.lastSeenLng !== undefined &&
-            isPointInActiveRecon(l.lastSeenLat, l.lastSeenLng)
-          ) {
-            l.isRevealed = false;
-            l.lastSeenLat = undefined;
-            l.lastSeenLng = undefined;
-            l.lastSeenAtSimMin = undefined;
-            lUpdates.push({ id: l.id, isRevealed: false });
-          }
-        }
-        if (lUpdates.length > 0) {
-          intelPatch.launchers = lUpdates;
-          hasIntelChanges = true;
-        }
+        if (urgentSyncNeeded || now - lastIntelSyncAtMsRef.current >= 220) {
+          lastIntelSyncAtMsRef.current = now;
+          const intelPatch: AiIntelPatch = {};
+          let hasIntelChanges = false;
 
-        const afUpdates: AiIntelUpdateEntry[] = [];
-        for (const af of airfieldsRef.current) {
-          if (!af.isAi) continue;
-          const seenNow = isPointInActiveRecon(af.lat, af.lng);
-          if (seenNow) {
-            const changed =
-              !af.isRevealed ||
-              af.lastSeenLat === undefined ||
-              af.lastSeenLng === undefined ||
-              af.lastSeenAtSimMin !== simMinNow;
-            if (changed) {
-              af.isRevealed = true;
-              af.lastSeenLat = af.lat;
-              af.lastSeenLng = af.lng;
-              af.lastSeenAtSimMin = simMinNow;
-              afUpdates.push({
-                id: af.id,
-                isRevealed: true,
-                lastSeenLat: af.lat,
-                lastSeenLng: af.lng,
-                lastSeenAtSimMin: simMinNow,
-              });
+          const processAiIntelList = <
+            T extends {
+              id: string;
+              isAi?: boolean;
+              isRevealed?: boolean;
+              intelStale?: boolean;
+              reconDestroyedConfirmed?: boolean;
+              reconRemainingSec?: number;
+              lastSeenLat?: number;
+              lastSeenLng?: number;
+              lastSeenAtSimMin?: number;
+            },
+          >(
+            items: T[],
+            getLivePos: (item: T) => { lat: number; lng: number } | null,
+            movedDistThresholdKm: number,
+            options?: {
+              persistAsStaleWhenExpired?: boolean;
+              isDestroyed?: (item: T) => boolean;
+              onReconVerified?: (item: T, status: 'destroyed' | 'empty') => void;
+            },
+          ): AiIntelUpdateEntry[] => {
+            const updates: AiIntelUpdateEntry[] = [];
+            for (const item of items) {
+              const pos = getLivePos(item);
+              if (!pos) continue;
+              const seenNow = isPointInActiveRecon(pos.lat, pos.lng);
+              const destroyed = Boolean(options?.isDestroyed?.(item));
+              if (seenNow) {
+                if (options?.persistAsStaleWhenExpired && destroyed) {
+                  reconExpiresRemainingRef.current.delete(item.id);
+                  if (!item.reconDestroyedConfirmed || item.isRevealed) {
+                    const wasKnown = Boolean(item.isRevealed);
+                    item.isRevealed = false;
+                    item.intelStale = false;
+                    item.reconDestroyedConfirmed = true;
+                    item.reconRemainingSec = undefined;
+                    item.lastSeenLat = undefined;
+                    item.lastSeenLng = undefined;
+                    item.lastSeenAtSimMin = undefined;
+                    if (hoveredPvoIdRef.current === item.id) hoveredPvoIdRef.current = null;
+                    updates.push({
+                      id: item.id,
+                      isRevealed: false,
+                      intelStale: false,
+                      reconDestroyedConfirmed: true,
+                      reconRemainingSec: undefined,
+                    });
+                    if (wasKnown) {
+                      options.onReconVerified?.(item, 'destroyed');
+                    }
+                  }
+                  continue;
+                }
+                reconExpiresRemainingRef.current.set(item.id, RECON_INTEL_TTL_SEC);
+                const movedSinceSeen =
+                  !item.isRevealed ||
+                  Boolean(item.intelStale) ||
+                  Boolean(item.reconDestroyedConfirmed) ||
+                  item.reconRemainingSec !== RECON_INTEL_TTL_SEC ||
+                  item.lastSeenLat === undefined ||
+                  item.lastSeenLng === undefined ||
+                  haversineDistanceKm(pos.lat, pos.lng, item.lastSeenLat, item.lastSeenLng) >
+                    movedDistThresholdKm ||
+                  item.lastSeenAtSimMin !== simMinNow;
+                if (movedSinceSeen) {
+                  item.isRevealed = true;
+                  item.intelStale = false;
+                  item.reconDestroyedConfirmed = false;
+                  item.reconRemainingSec = RECON_INTEL_TTL_SEC;
+                  item.lastSeenLat = pos.lat;
+                  item.lastSeenLng = pos.lng;
+                  item.lastSeenAtSimMin = simMinNow;
+                  updates.push({
+                    id: item.id,
+                    isRevealed: true,
+                    intelStale: false,
+                    reconDestroyedConfirmed: false,
+                    reconRemainingSec: RECON_INTEL_TTL_SEC,
+                    lastSeenLat: pos.lat,
+                    lastSeenLng: pos.lng,
+                    lastSeenAtSimMin: simMinNow,
+                  });
+                }
+              } else if (item.isRevealed) {
+                const rem =
+                  reconExpiresRemainingRef.current.get(item.id) ??
+                  item.reconRemainingSec ??
+                  RECON_INTEL_TTL_SEC;
+                const oldPosChecked =
+                  item.lastSeenLat !== undefined &&
+                  item.lastSeenLng !== undefined &&
+                  isPointInActiveRecon(item.lastSeenLat, item.lastSeenLng);
+                const movedGhostDiscoveredEmpty =
+                  oldPosChecked &&
+                  (destroyed ||
+                    haversineDistanceKm(pos.lat, pos.lng, item.lastSeenLat!, item.lastSeenLng!) >
+                      movedDistThresholdKm);
+                if (movedGhostDiscoveredEmpty || (!options?.persistAsStaleWhenExpired && rem <= 0)) {
+                  reconExpiresRemainingRef.current.delete(item.id);
+                  item.isRevealed = false;
+                  item.intelStale = false;
+                  if (destroyed && options?.persistAsStaleWhenExpired) {
+                    item.reconDestroyedConfirmed = true;
+                  }
+                  item.reconRemainingSec = undefined;
+                  item.lastSeenLat = undefined;
+                  item.lastSeenLng = undefined;
+                  item.lastSeenAtSimMin = undefined;
+                  if (hoveredBuildingIdRef.current === item.id) hoveredBuildingIdRef.current = null;
+                  if (hoveredPvoIdRef.current === item.id) hoveredPvoIdRef.current = null;
+                  if (hoveredLauncherIdRef.current === item.id) hoveredLauncherIdRef.current = null;
+                  if (hoveredAirfieldIdRef.current === item.id) hoveredAirfieldIdRef.current = null;
+                  updates.push({
+                    id: item.id,
+                    isRevealed: false,
+                    intelStale: false,
+                    reconDestroyedConfirmed: Boolean(item.reconDestroyedConfirmed),
+                    reconRemainingSec: undefined,
+                  });
+                  if (movedGhostDiscoveredEmpty) {
+                    options?.onReconVerified?.(item, destroyed ? 'destroyed' : 'empty');
+                  }
+                } else if (options?.persistAsStaleWhenExpired && rem <= 0) {
+                  if (!item.intelStale || item.reconRemainingSec !== 0) {
+                    item.isRevealed = true;
+                    item.intelStale = true;
+                    item.reconRemainingSec = 0;
+                    updates.push({
+                      id: item.id,
+                      isRevealed: true,
+                      intelStale: true,
+                      reconRemainingSec: 0,
+                      lastSeenLat: item.lastSeenLat ?? pos.lat,
+                      lastSeenLng: item.lastSeenLng ?? pos.lng,
+                      lastSeenAtSimMin: item.lastSeenAtSimMin ?? simMinNow,
+                    });
+                  }
+                } else {
+                  const ceilSec = Math.ceil(rem);
+                  if (item.reconRemainingSec !== ceilSec || item.intelStale) {
+                    item.intelStale = false;
+                    item.reconRemainingSec = ceilSec;
+                    updates.push({
+                      id: item.id,
+                      isRevealed: true,
+                      intelStale: false,
+                      reconRemainingSec: ceilSec,
+                      lastSeenLat: item.lastSeenLat ?? pos.lat,
+                      lastSeenLng: item.lastSeenLng ?? pos.lng,
+                      lastSeenAtSimMin: item.lastSeenAtSimMin ?? simMinNow,
+                    });
+                  }
+                }
+              }
             }
+            return updates;
+          };
+
+          const bUpdates = processAiIntelList(
+            buildingsRef.current,
+            (b) => (b.isAi ? { lat: b.lat, lng: b.lng } : null),
+            1.2,
+          );
+          if (bUpdates.length > 0) {
+            intelPatch.buildings = bUpdates;
+            hasIntelChanges = true;
           }
-        }
-        if (afUpdates.length > 0) {
-          intelPatch.airfields = afUpdates;
-          hasIntelChanges = true;
-        }
+
+          const pUpdates = processAiIntelList(
+            airDefensesRef.current,
+            (p) => {
+              if (!p.isAi || p.decoyPopped) return null;
+              const mp = mobilePvoStateRef.current[p.id];
+              return { lat: mp ? mp.lat : p.lat, lng: mp ? mp.lng : p.lng };
+            },
+            1.5,
+            {
+              persistAsStaleWhenExpired: true,
+              isDestroyed: (p) => p.hp <= 0,
+              onReconVerified: (p, status) => {
+                const pSpec = AIR_DEFENSE_BY_ID[p.airDefenseId];
+                const msg =
+                  status === 'destroyed'
+                    ? `Разведка: ${pSpec.shortName} уничтожен полностью — пролёт через позицию открыт`
+                    : `Разведка: на старой точке ${pSpec.shortName} пусто — ПВО сменило позицию`;
+                callbacksRef.current.onWarning(msg);
+                callbacksRef.current.onTacticalEvent({
+                  kind: 'impact',
+                  munitionId: 'recon-drone',
+                  detail: msg,
+                });
+              },
+            },
+          );
+          if (pUpdates.length > 0) {
+            intelPatch.airDefenses = pUpdates;
+            hasIntelChanges = true;
+          }
+
+          const lUpdates = processAiIntelList(
+            launchersRef.current,
+            (l) => (l.isAi ? { lat: l.lat, lng: l.lng } : null),
+            1.2,
+          );
+          if (lUpdates.length > 0) {
+            intelPatch.launchers = lUpdates;
+            hasIntelChanges = true;
+          }
+
+          const afUpdates = processAiIntelList(
+            airfieldsRef.current,
+            (af) => (af.isAi ? { lat: af.lat, lng: af.lng } : null),
+            1.2,
+          );
+          if (afUpdates.length > 0) {
+            intelPatch.airfields = afUpdates;
+            hasIntelChanges = true;
+          }
 
         // Reverse FoW: AI Orlan-10 recon drones scanning over player infrastructure, PVO, airfields & launchers
         const pBUpdates: AiPlayerDiscoveryEntry[] = [];
@@ -9481,6 +11244,7 @@ export const TacticalMap = memo(function TacticalMap({
         if (hasIntelChanges) {
           callbacksRef.current.onAiIntelSync?.(intelPatch);
         }
+        }
       }
 
       // D2. Sync building fire intensity & run Fire Station truck dispatch / water extinguishing
@@ -9494,6 +11258,7 @@ export const TacticalMap = memo(function TacticalMap({
             buildingFireBaseIntensityRef.current.delete(b.id);
             buildingFireDurationSimSecRef.current.delete(b.id);
             buildingFireDispatchReadyAtRef.current.delete(b.id);
+            buildingRescueReportRef.current.delete(b.id);
             extinguishedBuildingsRef.current.delete(b.id);
           } else if (
             !extinguishedBuildingsRef.current.has(b.id) &&
@@ -9518,16 +11283,50 @@ export const TacticalMap = memo(function TacticalMap({
             buildingFireBaseIntensityRef.current.delete(bid);
             buildingFireDurationSimSecRef.current.delete(bid);
             buildingFireDispatchReadyAtRef.current.delete(bid);
+            buildingRescueReportRef.current.delete(bid);
             extinguishedBuildingsRef.current.delete(bid);
           }
         }
 
+        const emitRescueStageReport = (
+          report: PendingBuildingRescueReport,
+          stage: 'arrived' | 'update' | 'extinguished',
+          k: number,
+          w: number,
+          prevK?: number,
+          prevW?: number,
+        ) => {
+          callbacksRef.current.onTelegramIntel({
+            flightId: `${report.idBase}_ff_${stage}`,
+            oblast: report.oblast,
+            raionName: report.raionName,
+            munitionId: report.munitionId,
+            nearCity: report.nearCity,
+            targetBuildingId: report.buildingId,
+            targetBuildingName: report.buildingShortName,
+            buildingDestroyed: report.isDestroyed,
+            casualtiesKilled: k,
+            casualtiesWounded: w,
+            prevCasualtiesKilled: prevK,
+            prevCasualtiesWounded: prevW,
+            firefighterReportStage: stage,
+            isNightStrike: report.isNight,
+            altitudeMode: 'normal',
+            eventKind: 'explosion',
+          });
+        };
+
         const fireStations = buildingsRef.current.filter(
           (b) => b.buildingId === 'fire-station' && b.hp > 0,
         );
-        const pxPerKmApprox = Math.max(0.08, getFastPixelRadiusKm(48.5, 10) / 10);
-        const calcStandoffKm = () =>
-          Math.min(2.4, Math.max(0.55, (24 * buildingScaleRef.current) / pxPerKmApprox));
+        const simGroundZoomScale = computeGroundObjectZoomScale(zoomNow);
+        const simBScale = buildingScaleRef.current * simGroundZoomScale;
+        const getPxPerKmAtLat = (lat: number) => {
+          const cosLat = Math.max(0.2, Math.cos(lat * 0.017453292519943295));
+          return Math.max(0.15, mercLngFactor / (111.32 * cosLat));
+        };
+        const calcStandoffKm = (lat: number) =>
+          Math.min(1.35, Math.max(0.03, (28 * simBScale) / getPxPerKmAtLat(lat)));
 
         const pickBurningTargetForStation = (station: PlacedBuilding): PlacedBuilding | null => {
           let best: PlacedBuilding | null = null;
@@ -9587,7 +11386,6 @@ export const TacticalMap = memo(function TacticalMap({
 
         // Advance active fire trucks (5-9s dispatch delay, steady driving, 2-4 game hours extinguishing based on HP)
         const TRUCK_SPEED_KM_PER_SEC = 7.2;
-        const standoffKm = calcStandoffKm();
         const sprayingCounts = new Map<string, number>();
         for (const t of fireTrucksRef.current) {
           if (t.state === 'spraying' && t.targetBuildingId) {
@@ -9620,14 +11418,15 @@ export const TacticalMap = memo(function TacticalMap({
               truck.state = 'returning';
             } else {
               const standoffBearingDeg = ((truck.standoffAngleRad * 180) / Math.PI + 360) % 360;
+              const tgtStandoffKm = calcStandoffKm(activeTgt.lat);
               const destPt =
                 activeTgt.id === truck.stationId
-                  ? computePointAheadKm(activeTgt.lat, activeTgt.lng, standoffBearingDeg, Math.max(1.5, standoffKm * 0.75))
-                  : computePointAheadKm(activeTgt.lat, activeTgt.lng, standoffBearingDeg, standoffKm);
+                  ? computePointAheadKm(activeTgt.lat, activeTgt.lng, standoffBearingDeg, Math.max(0.05, tgtStandoffKm))
+                  : computePointAheadKm(activeTgt.lat, activeTgt.lng, standoffBearingDeg, tgtStandoffKm);
               const distKm = haversineDistanceKm(truck.lat, truck.lng, destPt.lat, destPt.lng);
               const stepKm = TRUCK_SPEED_KM_PER_SEC * simDt;
               truck.headingDeg = computeVisualBearingDeg(truck.lat, truck.lng, destPt.lat, destPt.lng);
-              if (distKm <= Math.max(0.75, stepKm)) {
+              if (distKm <= Math.max(0.04, stepKm)) {
                 truck.lat = destPt.lat;
                 truck.lng = destPt.lng;
                 truck.state = 'spraying';
@@ -9662,6 +11461,27 @@ export const TacticalMap = memo(function TacticalMap({
                 truck.state = 'returning';
               }
             } else {
+              const standoffBearingDeg = ((truck.standoffAngleRad * 180) / Math.PI + 360) % 360;
+              const desiredKm = calcStandoffKm(tgt.lat);
+              const desiredPt = computePointAheadKm(tgt.lat, tgt.lng, standoffBearingDeg, desiredKm);
+              const driftKm = haversineDistanceKm(truck.lat, truck.lng, desiredPt.lat, desiredPt.lng);
+              if (driftKm > Math.max(0.05, desiredKm * 0.35) && simDt > 0) {
+                const adjStep = Math.min(driftKm, TRUCK_SPEED_KM_PER_SEC * 1.4 * simDt);
+                if (adjStep >= driftKm) {
+                  truck.lat = desiredPt.lat;
+                  truck.lng = desiredPt.lng;
+                } else {
+                  const adjPos = interpolatePath(
+                    truck.lat,
+                    truck.lng,
+                    desiredPt.lat,
+                    desiredPt.lng,
+                    adjStep / driftKm,
+                  );
+                  truck.lat = adjPos.lat;
+                  truck.lng = adjPos.lng;
+                }
+              }
               truck.headingDeg = computeVisualBearingDeg(truck.lat, truck.lng, tgt.lat, tgt.lng);
               const initFire = buildingFireBaseIntensityRef.current.get(tgt.id) ?? tgtFire;
               const durSimSec =
@@ -9672,6 +11492,21 @@ export const TacticalMap = memo(function TacticalMap({
               const perTruckRate = (initFire / Math.max(1, durSimSec)) * (multiTruckBoost / activeSprayers);
               const nextFire = Math.max(0, tgtFire - perTruckRate * simDt);
               if (nextFire <= 0.008) {
+                const rescueRep = buildingRescueReportRef.current.get(tgt.id);
+                if (rescueRep && rescueRep.stage < 3) {
+                  emitRescueStageReport(
+                    rescueRep,
+                    'extinguished',
+                    rescueRep.targetKilled,
+                    rescueRep.targetWounded,
+                    rescueRep.stage > 0 ? rescueRep.reportedKilled : undefined,
+                    rescueRep.stage > 0 ? rescueRep.reportedWounded : undefined,
+                  );
+                  rescueRep.reportedKilled = rescueRep.targetKilled;
+                  rescueRep.reportedWounded = rescueRep.targetWounded;
+                  rescueRep.stage = 3;
+                  buildingRescueReportRef.current.delete(tgt.id);
+                }
                 buildingFireIntensityRef.current.delete(tgt.id);
                 buildingFireBaseIntensityRef.current.delete(tgt.id);
                 buildingFireDurationSimSecRef.current.delete(tgt.id);
@@ -9687,6 +11522,80 @@ export const TacticalMap = memo(function TacticalMap({
                 }
               } else {
                 buildingFireIntensityRef.current.set(tgt.id, nextFire);
+                const rescueRep = buildingRescueReportRef.current.get(tgt.id);
+                if (rescueRep) {
+                  if (rescueRep.firstSprayAtSimSec === null) {
+                    rescueRep.firstSprayAtSimSec = simClockSecRef.current;
+                  }
+                  const sprayElapsed = simClockSecRef.current - rescueRep.firstSprayAtSimSec;
+                  const extinguishProgress = 1 - nextFire / Math.max(0.05, initFire);
+
+                  if (rescueRep.stage === 0 && (sprayElapsed >= 1.1 || extinguishProgress >= 0.08)) {
+                    let k1 = 0;
+                    if (rescueRep.targetKilled >= 3) {
+                      k1 = Math.max(1, Math.floor(rescueRep.targetKilled * (0.28 + Math.random() * 0.2)));
+                    } else if (rescueRep.targetKilled === 2) {
+                      k1 = Math.random() < 0.45 ? 0 : 1;
+                    } else if (rescueRep.targetKilled === 1) {
+                      k1 = Math.random() < 0.65 ? 0 : 1;
+                    }
+                    let w1 = 0;
+                    if (rescueRep.targetWounded >= 4) {
+                      w1 = Math.max(1, Math.floor(rescueRep.targetWounded * (0.32 + Math.random() * 0.22)));
+                    } else if (rescueRep.targetWounded >= 2) {
+                      w1 = 1;
+                    } else if (rescueRep.targetWounded === 1) {
+                      w1 = Math.random() < 0.55 ? 0 : 1;
+                    }
+                    if (k1 === 0 && w1 === 0 && rescueRep.targetWounded >= 1) {
+                      w1 = 1;
+                    }
+                    emitRescueStageReport(rescueRep, 'arrived', k1, w1);
+                    rescueRep.reportedKilled = k1;
+                    rescueRep.reportedWounded = w1;
+                    rescueRep.stage = 1;
+                    rescueRep.lastReportAtSimSec = simClockSecRef.current;
+                  } else if (
+                    rescueRep.stage === 1 &&
+                    extinguishProgress >= 0.44 &&
+                    simClockSecRef.current - rescueRep.lastReportAtSimSec >= 2.2
+                  ) {
+                    const kRem = rescueRep.targetKilled - rescueRep.reportedKilled;
+                    const wRem = rescueRep.targetWounded - rescueRep.reportedWounded;
+                    if (kRem > 0 || wRem > 0) {
+                      let k2 = rescueRep.reportedKilled;
+                      if (kRem >= 2) {
+                        k2 = Math.min(
+                          rescueRep.targetKilled - 1,
+                          rescueRep.reportedKilled + Math.max(1, Math.floor(kRem * 0.55)),
+                        );
+                      } else if (kRem === 1) {
+                        k2 = rescueRep.targetKilled;
+                      }
+                      let w2 = rescueRep.reportedWounded;
+                      if (wRem >= 2) {
+                        w2 = Math.min(
+                          rescueRep.targetWounded - 1,
+                          rescueRep.reportedWounded + Math.max(1, Math.floor(wRem * 0.55)),
+                        );
+                      } else if (wRem === 1) {
+                        w2 = rescueRep.targetWounded;
+                      }
+                      emitRescueStageReport(
+                        rescueRep,
+                        'update',
+                        k2,
+                        w2,
+                        rescueRep.reportedKilled,
+                        rescueRep.reportedWounded,
+                      );
+                      rescueRep.reportedKilled = k2;
+                      rescueRep.reportedWounded = w2;
+                      rescueRep.lastReportAtSimSec = simClockSecRef.current;
+                    }
+                    rescueRep.stage = 2;
+                  }
+                }
               }
             }
             nextTrucks.push(truck);
@@ -9760,8 +11669,8 @@ export const TacticalMap = memo(function TacticalMap({
         const dtekDepots = buildingsRef.current.filter(
           (b) => b.buildingId === 'dtek' && b.hp > 0,
         );
-        const calcDtekStandoffKm = () =>
-          Math.min(3.5, Math.max(0.8, (26 * buildingScaleRef.current) / pxPerKmApprox));
+        const calcDtekStandoffKm = (lat: number) =>
+          Math.min(1.5, Math.max(0.035, (30 * simBScale) / getPxPerKmAtLat(lat)));
 
         const pickRepairTargetForDepot = (depot: PlacedBuilding): PlacedBuilding | null => {
           let best: PlacedBuilding | null = null;
@@ -9823,7 +11732,6 @@ export const TacticalMap = memo(function TacticalMap({
         }
 
         const DTEK_SPEED_KM_PER_SEC = 2.6;
-        const dtekStandoffKm = calcDtekStandoffKm();
         const dtekRepairCounts = new Map<string, number>();
         for (const t of dtekTrucksRef.current) {
           if (t.state === 'repairing' && t.targetBuildingId) {
@@ -9861,12 +11769,12 @@ export const TacticalMap = memo(function TacticalMap({
                 activeTgt.lat,
                 activeTgt.lng,
                 standoffBearingDeg,
-                dtekStandoffKm,
+                calcDtekStandoffKm(activeTgt.lat),
               );
               const distKm = haversineDistanceKm(truck.lat, truck.lng, destPt.lat, destPt.lng);
               const stepKm = DTEK_SPEED_KM_PER_SEC * simDt;
               truck.headingDeg = computeVisualBearingDeg(truck.lat, truck.lng, destPt.lat, destPt.lng);
-              if (distKm <= Math.max(0.75, stepKm)) {
+              if (distKm <= Math.max(0.04, stepKm)) {
                 truck.lat = destPt.lat;
                 truck.lng = destPt.lng;
                 truck.state = 'repairing';
@@ -9894,6 +11802,27 @@ export const TacticalMap = memo(function TacticalMap({
                 truck.state = 'returning';
               }
             } else {
+              const standoffBearingDeg = ((truck.standoffAngleRad * 180) / Math.PI + 360) % 360;
+              const desiredKm = calcDtekStandoffKm(tgt.lat);
+              const desiredPt = computePointAheadKm(tgt.lat, tgt.lng, standoffBearingDeg, desiredKm);
+              const driftKm = haversineDistanceKm(truck.lat, truck.lng, desiredPt.lat, desiredPt.lng);
+              if (driftKm > Math.max(0.05, desiredKm * 0.35) && simDt > 0) {
+                const adjStep = Math.min(driftKm, DTEK_SPEED_KM_PER_SEC * 1.4 * simDt);
+                if (adjStep >= driftKm) {
+                  truck.lat = desiredPt.lat;
+                  truck.lng = desiredPt.lng;
+                } else {
+                  const adjPos = interpolatePath(
+                    truck.lat,
+                    truck.lng,
+                    desiredPt.lat,
+                    desiredPt.lng,
+                    adjStep / driftKm,
+                  );
+                  truck.lat = adjPos.lat;
+                  truck.lng = adjPos.lng;
+                }
+              }
               truck.headingDeg = computeVisualBearingDeg(truck.lat, truck.lng, tgt.lat, tgt.lng);
               const depotLvl = homeDepot?.level ?? 1;
               const baseHpPerGameHour = getDtekBaseHpPerGameHour(tgt);
@@ -10010,6 +11939,11 @@ export const TacticalMap = memo(function TacticalMap({
         const stepSec = alertTimer;
         alertTimer = 0;
 
+        if (
+          flightsRef.current.length > 0 ||
+          raionHoldoversRef.current.size > 0 ||
+          activeThreatsRef.current.size > 0
+        ) {
         const instantThreats = computeRaionThreatLevels(
           flightsRef.current
             .filter((f) => !f.isReturnToBase && !f.isInterceptorPatrol && isFlightDetected(f))
@@ -10081,7 +12015,8 @@ export const TacticalMap = memo(function TacticalMap({
         for (const [id] of prevThreats) {
           if (!nextThreats.has(id)) {
             const poly = raionPolygonMapRef.current.get(id);
-            if (poly) poly.setStyle(getRaionStyle('none', !id.startsWith('ru_')));
+            const isUa = !id.startsWith('ru_');
+            if (poly) poly.setStyle(getRaionStyle('none', isUa, isUa && !CONTROLLED_UA_RAION_IDS.has(id)));
             threatMapChanged = true;
           }
         }
@@ -10111,14 +12046,13 @@ export const TacticalMap = memo(function TacticalMap({
           for (const [raionId, level] of nextThreats) {
             const meta = getRaionMetaById(raionId);
             if (!meta) continue;
-            if (
-              meta.oblast === 'АР Крим' ||
-              meta.oblast === 'м. Севастополь' ||
-              meta.oblast === 'Луганська область'
-            ) {
-              continue;
-            }
-            const channelKey = getIntelChannelRegion(meta);
+            const rawChannelKey = getIntelChannelRegion(meta);
+            const isOccupiedOrRuRaion =
+              raionId.startsWith('ru_') || !CONTROLLED_UA_RAION_IDS.has(raionId);
+            const resolvedCh = isOccupiedOrRuRaion
+              ? resolveTelegramChannelForRegion(rawChannelKey, 'UA')
+              : getTelegramChannelByOblast(rawChannelKey);
+            const channelKey = resolvedCh ? resolvedCh.oblast : rawChannelKey;
             const cur = nextOblastInfo.get(channelKey);
             if (!cur) {
               nextOblastInfo.set(channelKey, {
@@ -10348,7 +12282,7 @@ export const TacticalMap = memo(function TacticalMap({
             const zoneStatusVal = hov
               ? getFrontlineZoneAt(cursorRef.current.lat, cursorRef.current.lng)
               : null;
-            const threatVal = hov && !zoneStatusVal ? nextThreats.get(hov.id) ?? 'none' : 'none';
+            const threatVal = hov ? nextThreats.get(hov.id) ?? 'none' : 'none';
             const isBlackout = hov
               ? powerGridStateRef.current.blackoutOblasts.has(
                   normalizeUkraineOblastName(hov.oblast),
@@ -10371,6 +12305,7 @@ export const TacticalMap = memo(function TacticalMap({
               );
             }
           }
+        }
         }
       } else {
         for (const lvl of activeThreatsRef.current.values()) {
@@ -10420,13 +12355,14 @@ export const TacticalMap = memo(function TacticalMap({
         if (sam.isGun) flakGunCount += 1;
         else samMissileCount += 1;
       }
+      const audioPaused = timeScaleRef.current <= 0;
       soundFx.updateInFlightAudio({
-        propDrone: propDroneCount,
-        jetDrone: jetDroneCount,
-        cruiseMissile: cruiseMissileCount,
-        ballistic: ballisticCount,
-        samMissile: samMissileCount,
-        flakGun: flakGunCount,
+        propDrone: audioPaused ? 0 : propDroneCount,
+        jetDrone: audioPaused ? 0 : jetDroneCount,
+        cruiseMissile: audioPaused ? 0 : cruiseMissileCount,
+        ballistic: audioPaused ? 0 : ballisticCount,
+        samMissile: audioPaused ? 0 : samMissileCount,
+        flakGun: audioPaused ? 0 : flakGunCount,
       });
 
       // 1.5. Day -> Evening -> Night satellite atmosphere, NASA Black Marble & crisp street-level city lights
@@ -10459,15 +12395,18 @@ export const TacticalMap = memo(function TacticalMap({
           }
         } else {
           const atmo = computeDayNightAtmosphere(smoothSimMinutesRef.current);
-          const closeZoomLift = Math.max(0, Math.min(1, (zoomNow - 7) / 4.5));
-          if (tileContainer && !isZoomingNow) {
+          const closeZoomLift = Math.max(0, Math.min(1, (zoomNow - 6.8) / 5.0));
+          if (tileContainer && !isZoomingNow && !isPanningRef.current) {
             const isFullDay =
               atmo.nightLevel < 0.005 && atmo.duskWarmth < 0.005 && atmo.dawnWarmth < 0.005;
-            // Slightly brighter satellite roofs/shoreline at close street zoom while staying pitch-dark at overview
-            const nightDarkAmt = 0.65 - closeZoomLift * 0.18;
+            // Deep obsidian charcoal-black satellite relief matching orbital Black Marble look
+            const nightDarkAmt = 0.83 - closeZoomLift * 0.06;
+            const hasWarmth = atmo.duskWarmth > 0.01 || atmo.dawnWarmth > 0.01;
             const nextFilter = isFullDay
-              ? ''
-              : `brightness(${(1 - atmo.nightLevel * nightDarkAmt - atmo.duskWarmth * 0.14).toFixed(2)}) contrast(${(1 + atmo.nightLevel * 0.22 + atmo.duskWarmth * 0.08).toFixed(2)}) saturate(${(1 + atmo.duskWarmth * 0.28 - atmo.nightLevel * 0.28).toFixed(2)}) sepia(${(atmo.duskWarmth * 0.36 + atmo.dawnWarmth * 0.22).toFixed(2)}) hue-rotate(${(-atmo.nightLevel * 10).toFixed(1)}deg)`;
+              ? 'contrast(1.04) saturate(1.04)'
+              : hasWarmth
+                ? `brightness(${(1 - atmo.nightLevel * nightDarkAmt - atmo.duskWarmth * 0.16).toFixed(2)}) contrast(${(1 + atmo.nightLevel * 0.52 + atmo.duskWarmth * 0.10).toFixed(2)}) saturate(${(1 + atmo.duskWarmth * 0.18 - atmo.nightLevel * 0.78).toFixed(2)}) sepia(${(atmo.duskWarmth * 0.24 + atmo.dawnWarmth * 0.16).toFixed(2)})`
+                : `brightness(${(1 - atmo.nightLevel * nightDarkAmt).toFixed(2)}) contrast(${(1 + atmo.nightLevel * 0.52).toFixed(2)}) saturate(${(1 - atmo.nightLevel * 0.80).toFixed(2)})`;
             if (tileContainer.dataset.atmoFilter !== nextFilter) {
               tileContainer.dataset.atmoFilter = nextFilter;
               lastMapFilterRef.current = nextFilter;
@@ -10475,7 +12414,7 @@ export const TacticalMap = memo(function TacticalMap({
             }
           }
           if (labelsContainer) {
-            const nextOp = (0.88 - atmo.nightLevel * 0.2).toFixed(2);
+            const nextOp = (0.88 - atmo.nightLevel * 0.18).toFixed(2);
             if (labelsContainer.dataset.atmoOpacity !== nextOp) {
               labelsContainer.dataset.atmoOpacity = nextOp;
               lastLabelOpacityRef.current = nextOp;
@@ -10484,12 +12423,12 @@ export const TacticalMap = memo(function TacticalMap({
           }
 
           if (nightPane) {
-            // NASA Black Marble native resolution stops at z=8; smoothly fade it OUT before it becomes blurry
-            const marbleZoomFade = Math.max(0, Math.min(1, (10.2 - zoomNow) / 2.0));
+            const marbleZoomFade = Math.max(0, Math.min(1, (10.0 - zoomNow) / 2.2));
             const marbleAlpha =
-              atmo.cityLightAlpha > 0.015 ? atmo.cityLightAlpha * marbleZoomFade : 0;
+              atmo.cityLightAlpha > 0.015 ? atmo.cityLightAlpha * marbleZoomFade * 0.88 : 0;
             const nextMarbleState = marbleAlpha > 0.01 ? marbleAlpha.toFixed(2) : 'off';
             if (lastNightMarbleStateRef.current !== nextMarbleState) {
+              const wasOff = lastNightMarbleStateRef.current === 'off';
               lastNightMarbleStateRef.current = nextMarbleState;
               if (nextMarbleState === 'off') {
                 nightPane.style.display = 'none';
@@ -10497,17 +12436,20 @@ export const TacticalMap = memo(function TacticalMap({
               } else {
                 nightPane.style.display = 'block';
                 nightPane.style.opacity = nextMarbleState;
+                if (wasOff) {
+                  nightMarbleLayerRef.current?.flushAfterZoom();
+                }
               }
             }
           }
 
           if (cityGridPane) {
-            // Crisp real streets, avenues, intersections & urban quarters fade IN smoothly from z=8.0 -> 9.8
-            const cityGridZoomFade = Math.max(0, Math.min(1, (zoomNow - 8.0) / 1.8));
+            const cityGridZoomFade = Math.max(0, Math.min(1, (zoomNow - 5.6) / 1.9));
             const cityGridAlpha =
               atmo.cityLightAlpha > 0.015 ? Math.min(1, atmo.cityLightAlpha * cityGridZoomFade) : 0;
             const nextCityGridState = cityGridAlpha > 0.01 ? cityGridAlpha.toFixed(2) : 'off';
             if (lastNightCityGridStateRef.current !== nextCityGridState) {
+              const wasOff = lastNightCityGridStateRef.current === 'off';
               lastNightCityGridStateRef.current = nextCityGridState;
               if (nextCityGridState === 'off') {
                 cityGridPane.style.display = 'none';
@@ -10515,6 +12457,9 @@ export const TacticalMap = memo(function TacticalMap({
               } else {
                 cityGridPane.style.display = 'block';
                 cityGridPane.style.opacity = nextCityGridState;
+                if (wasOff) {
+                  nightCityGridLayerRef.current?.flushAfterZoom();
+                }
               }
             }
           }
@@ -10522,12 +12467,12 @@ export const TacticalMap = memo(function TacticalMap({
           if (atmo.nightLevel > 0.01 || atmo.duskWarmth > 0.01) {
             ctx.save();
             if (atmo.nightLevel > 0.01) {
-              const veilAlpha = 0.15 - closeZoomLift * 0.05;
-              ctx.fillStyle = `rgba(3, 8, 20, ${(atmo.nightLevel * veilAlpha).toFixed(3)})`;
+              const veilAlpha = 0.34 - closeZoomLift * 0.08;
+              ctx.fillStyle = `rgba(3, 5, 10, ${(atmo.nightLevel * veilAlpha).toFixed(3)})`;
               ctx.fillRect(0, 0, viewW, viewH);
             }
             if (atmo.duskWarmth > 0.01) {
-              ctx.fillStyle = `rgba(175, 76, 22, ${(atmo.duskWarmth * 0.09).toFixed(3)})`;
+              ctx.fillStyle = `rgba(175, 76, 22, ${(atmo.duskWarmth * 0.08).toFixed(3)})`;
               ctx.fillRect(0, 0, viewW, viewH);
             }
             ctx.restore();
@@ -10536,14 +12481,26 @@ export const TacticalMap = memo(function TacticalMap({
           if (atmo.cityLightAlpha > 0.015) {
             if (!nightCityNodesRef.current) {
               const nodes: NightCityLightNode[] = [];
+              const fourPi = 4 * Math.PI;
+              const toNormMerc = (lat: number, lng: number) => {
+                const cLat = Math.max(-85.05112878, Math.min(85.05112878, lat));
+                const sLat = Math.sin(cLat * 0.017453292519943295);
+                return {
+                  nx: (lng + 180) / 360,
+                  ny: 0.5 - Math.log((1 + sLat) / (1 - sLat)) / fourPi,
+                };
+              };
               for (let i = 0; i < UKRAINE_SETTLEMENTS.length; i++) {
                 const s = UKRAINE_SETTLEMENTS[i];
                 if (getTerritoryAt(s.lat, s.lng) !== 'UA') continue;
                 const raion = getRaionAt(s.lat, s.lng);
                 const prof = getCityNightProfile(s.name, s.kind, s.isMajor);
+                const m = toNormMerc(s.lat, s.lng);
                 nodes.push({
                   lat: s.lat,
                   lng: s.lng,
+                  nx: m.nx,
+                  ny: m.ny,
                   tier: prof.tier,
                   radiusKm: prof.radiusKm,
                   weight: prof.weight,
@@ -10556,9 +12513,12 @@ export const TacticalMap = memo(function TacticalMap({
                 const s = RUSSIA_SETTLEMENTS[i];
                 if (getTerritoryAt(s.lat, s.lng) !== 'RU') continue;
                 const prof = getCityNightProfile(s.name, s.kind, s.isMajor);
+                const m = toNormMerc(s.lat, s.lng);
                 nodes.push({
                   lat: s.lat,
                   lng: s.lng,
+                  nx: m.nx,
+                  ny: m.ny,
                   tier: prof.tier,
                   radiusKm: prof.radiusKm,
                   weight: prof.weight,
@@ -10582,7 +12542,12 @@ export const TacticalMap = memo(function TacticalMap({
               powerGridStateRef.current.blackoutOblasts,
               nightCityNodesRef.current,
               timeSec,
-              isZoomingNow,
+              isZoomingNow || isPanningRef.current,
+              {
+                originShiftX: shiftX - worldSize * 0.5,
+                originShiftY: shiftY - worldSize * 0.5,
+                worldSize,
+              },
             );
           }
         }
@@ -10609,18 +12574,24 @@ export const TacticalMap = memo(function TacticalMap({
           const rVis = getAiVisibility(r, r.lat, r.lng, nowRenderPerf);
           if (gameModeRef.current === 'ai' && r.isAi && rVis.mode !== 'live') continue;
           const rSpec = AIR_DEFENSE_BY_ID[r.airDefenseId];
-          const rPt = projectPt(rVis.lat, rVis.lng);
+          projectPtInto(rVis.lat, rVis.lng, SCRATCH_PROJ_A);
           for (const pvo of airDefensesRef.current) {
             const pSpec = AIR_DEFENSE_BY_ID[pvo.airDefenseId];
             if (pvo.hp <= 0 || pvo.decoyPopped || pSpec.isRadar || pvo.ammo <= 0) continue;
-            if (gameModeRef.current === 'ai' && Boolean(r.isAi) !== Boolean(pvo.isAi)) continue;
+            if (
+              gameModeRef.current === 'ai'
+                ? Boolean(r.isAi) !== Boolean(pvo.isAi)
+                : (rSpec.faction ?? 'UA') !== (pSpec.faction ?? 'UA')
+            ) {
+              continue;
+            }
             const pPos = getMobilePos(pvo);
             const pVis = getAiVisibility(pvo, pPos.lat, pPos.lng, nowRenderPerf);
             if (gameModeRef.current === 'ai' && pvo.isAi && pVis.mode !== 'live') continue;
-            if (haversineDistanceKm(rVis.lat, rVis.lng, pVis.lat, pVis.lng) <= rSpec.rangeKm + pSpec.rangeKm) {
-              const pPt = projectPt(pVis.lat, pVis.lng);
-              ctx.moveTo(rPt.x, rPt.y);
-              ctx.lineTo(pPt.x, pPt.y);
+            if (haversineDistanceKm(rVis.lat, rVis.lng, pVis.lat, pVis.lng) <= rSpec.rangeKm) {
+              projectPtInto(pVis.lat, pVis.lng, SCRATCH_PROJ_B);
+              ctx.moveTo(SCRATCH_PROJ_A.x, SCRATCH_PROJ_A.y);
+              ctx.lineTo(SCRATCH_PROJ_B.x, SCRATCH_PROJ_B.y);
               hasAnyRadarLink = true;
             }
           }
@@ -10642,6 +12613,8 @@ export const TacticalMap = memo(function TacticalMap({
         const spec = AIR_DEFENSE_BY_ID[pvo.airDefenseId];
         const rangePx = getFastPixelRadiusKm(pVis.lat, spec.rangeKm);
         const hasRadarBoost = pVis.mode === 'live' && radarBoostedPvoIds.has(pvo.id);
+        const isPvoRadarOffline =
+          pvo.hp > 0 && !spec.isRadar && (!pvo.isAi || pVis.mode === 'live') && offlinePvoIds.has(pvo.id);
         const extendedRangePx = hasRadarBoost
           ? getFastPixelRadiusKm(pVis.lat, Math.round(spec.rangeKm * 1.45))
           : undefined;
@@ -10659,7 +12632,7 @@ export const TacticalMap = memo(function TacticalMap({
         const isHov = hoveredPvoIdRef.current === pvo.id;
         const isPvoTargetLocked =
           isHov &&
-          pvo.hp > 0 &&
+          (pvo.hp > 0 || (gameModeRef.current === 'ai' && Boolean(pvo.isAi) && pVis.mode === 'ghost')) &&
           !spec.isRadar &&
           (gameModeRef.current !== 'ai' || Boolean(pvo.isAi)) &&
           Boolean(
@@ -10671,16 +12644,18 @@ export const TacticalMap = memo(function TacticalMap({
           );
 
         ctx.save();
+        const groundZoomFactor = computeGroundObjectZoomScale(zoomNow);
+        const groundObjScale = buildingScaleRef.current * groundZoomFactor;
+        const hideUnverifiedRealHp = gameModeRef.current === 'ai' && Boolean(pvo.isAi) && pVis.mode === 'ghost';
         if (pVis.mode === 'ghost') {
-          ctx.globalAlpha = 0.42;
+          ctx.globalAlpha = pVis.intelStale ? 0.3 : 0.42;
         } else if (pVis.mode === 'flash') {
           ctx.globalAlpha = 0.72;
         }
-
         drawAirDefenseUnit(ctx, pt.x, pt.y, rangePx, spec, {
           ammo: pvo.ammo,
           maxAmmo: pvo.maxAmmo,
-          hp: pvo.hp,
+          hp: hideUnverifiedRealHp ? pvo.maxHp : pvo.hp,
           maxHp: pvo.maxHp,
           cooldownRemainingSec: pvoCooldownsRef.current[pvo.id] ?? 0,
           cooldownTotalSec: spec.cooldownSec,
@@ -10690,6 +12665,8 @@ export const TacticalMap = memo(function TacticalMap({
           hovered: isHov,
           isTargetLocked: isPvoTargetLocked,
           isAi: Boolean(pvo.isAi),
+          radarOffline: isPvoRadarOffline,
+          scale: groundObjScale,
           seed: Math.abs(Math.sin(pvo.lat * 91.3 + pvo.lng * 47.7)) * 10,
           timeSec,
         });
@@ -10719,16 +12696,28 @@ export const TacticalMap = memo(function TacticalMap({
         } else if (pVis.mode === 'ghost') {
           ctx.save();
           ctx.font = '600 9.5px "JetBrains Mono", monospace';
-          const gTag = `${renderUiText.lastSeenPrefix}${formatContactTime(pVis.lastSeenAtSimMin)}`;
+          const isStaleGhost = Boolean(pVis.intelStale);
+          const remCeil =
+            !isStaleGhost && pVis.reconRemainingSec !== undefined && pVis.reconRemainingSec > 0
+              ? Math.max(1, Math.ceil(pVis.reconRemainingSec))
+              : null;
+          const gTag = isStaleGhost
+            ? '? Давно не провер.'
+            : remCeil !== null
+              ? `Засвет · ${remCeil}с`
+              : `${renderUiText.lastSeenPrefix}${formatContactTime(pVis.lastSeenAtSimMin)}`;
           const gtw = ctx.measureText(gTag).width;
           ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+          ctx.strokeStyle =
+            isStaleGhost || (remCeil !== null && remCeil <= 6)
+              ? 'rgba(245, 158, 11, 0.65)'
+              : 'rgba(148, 163, 184, 0.45)';
           ctx.lineWidth = 0.9;
           ctx.beginPath();
           ctx.roundRect(pt.x - gtw / 2 - 5, pt.y + 20, gtw + 10, 15, 3);
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = '#94A3B8';
+          ctx.fillStyle = isStaleGhost || (remCeil !== null && remCeil <= 6) ? '#FCD34D' : '#94A3B8';
           ctx.fillText(gTag, pt.x - gtw / 2, pt.y + 30.5);
           ctx.restore();
         }
@@ -10736,11 +12725,25 @@ export const TacticalMap = memo(function TacticalMap({
         if (isHov && !isPvoTargetLocked) {
           ctx.save();
           ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
-          const tag = `${spec.name} · ${Math.ceil(pvo.hp)}/${pvo.maxHp} HP`;
+          const radarStatusTag = isPvoRadarOffline ? ' · ⚠ Нет связи с РЛС' : '';
+          const isStaleGhost = pVis.mode === 'ghost' && Boolean(pVis.intelStale);
+          const intelTimerTag =
+            isStaleGhost
+              ? ' · Давно не проверялось (?)'
+              : pVis.mode === 'ghost' &&
+                  pVis.reconRemainingSec !== undefined &&
+                  pVis.reconRemainingSec > 0
+                ? ` · Засвет ${Math.max(1, Math.ceil(pVis.reconRemainingSec))} с`
+                : '';
+          const hpLabel =
+            pVis.mode === 'ghost' && gameModeRef.current === 'ai' && pvo.isAi
+              ? `${pvo.maxHp} HP?`
+              : `${Math.ceil(pvo.hp)}/${pvo.maxHp} HP`;
+          const tag = `${spec.name} · ${hpLabel}${radarStatusTag}${intelTimerTag}`;
           const tw = ctx.measureText(tag).width;
           const labelY = pt.y - 48;
           ctx.fillStyle = 'rgba(7, 13, 23, 0.9)';
-          ctx.strokeStyle = spec.accentColor;
+          ctx.strokeStyle = isPvoRadarOffline || isStaleGhost ? '#F59E0B' : spec.accentColor;
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.roundRect(pt.x - tw / 2 - 7, labelY, tw + 14, 19, 4);
@@ -10754,6 +12757,7 @@ export const TacticalMap = memo(function TacticalMap({
 
       // 2.5. Render visible booster ignition flames & cold-launch smoke clouds bursting from ППО tubes
       for (const pl of pvoLaunchFlashesRef.current) {
+        if (pl.isBallistic || pl.isNavalVls) continue;
         const pt = projectPt(pl.lat, pl.lng);
         if (pt.x < -110 || pt.x > viewW + 110 || pt.y < -110 || pt.y > viewH + 110) continue;
         const headRad = ((pl.angleDeg - 90) * Math.PI) / 180;
@@ -10768,6 +12772,8 @@ export const TacticalMap = memo(function TacticalMap({
           pl.isSmallBullet,
           pl.accentColor,
           pl.airDefenseId,
+          false,
+          false,
         );
       }
 
@@ -10918,7 +12924,8 @@ export const TacticalMap = memo(function TacticalMap({
               const nextTotalKm = totalRouteKm + segKm;
               const overKabLimit = Boolean(spec.maxRangeKm && nextTotalKm > spec.maxRangeKm);
               const routeValid = segLeg.allowed && !overKabLimit;
-              const etaSec = nextTotalKm / (spec.simSpeedKmPerSec * timeScaleRef.current);
+              const etaScale = timeScaleRef.current > 0 ? timeScaleRef.current : 1;
+              const etaSec = nextTotalKm / (spec.simSpeedKmPerSec * etaScale);
 
               ctx.strokeStyle = routeValid ? spec.accentColor : '#EF4444';
               ctx.lineWidth = 1.6;
@@ -10974,6 +12981,10 @@ export const TacticalMap = memo(function TacticalMap({
               ctx.arc(cur.x, cur.y, 9, 0, Math.PI * 2);
               ctx.stroke();
 
+              const routeTargetCheck = isFactionTargetAllowed(spec.faction, cur.lat, cur.lng);
+              const transitHint = !routeTargetCheck.allowed
+                ? ` · транзит (цель — ${spec.faction === 'RU' ? 'Украина' : 'РФ / оккуп.'})`
+                : '';
               const circleTag =
                 previewCircleRadiusKm > 0
                   ? ` · Круг ${previewCircleRadiusKm} км${hoverCircleObjsCount > 0 ? ` (${hoverCircleObjsCount} об.)` : ''}`
@@ -10985,8 +12996,8 @@ export const TacticalMap = memo(function TacticalMap({
                   : spec.id === 'su57-kab'
                     ? wps.length === 0
                       ? `+Точка 1 (маршрут Су-57 · ${Math.round(segKm)} км${segLeg.isBypass ? ' · облёт' : ''})`
-                      : `+Точка ${wps.length + 1} (${Math.round(segKm)} км${segKm <= (spec.kabMaxRangeKm ?? 75) ? ' · КАБ ≤75 км ✓' : ' · >75 км для КАБ'})${circleTag}`
-                    : `+Точка ${wps.length + 1} · Всего ${Math.round(nextTotalKm)} км (~${etaSec.toFixed(1)} с)${segLeg.isBypass ? ' · облёт' : ''}${circleTag}`;
+                      : `+Точка ${wps.length + 1} (${Math.round(segKm)} км${segKm <= (spec.kabMaxRangeKm ?? 75) ? ' · КАБ ≤75 км ✓' : ' · >75 км для КАБ'})${transitHint}${circleTag}`
+                    : `+Точка ${wps.length + 1} · Всего ${Math.round(nextTotalKm)} км (~${etaSec.toFixed(1)} с)${segLeg.isBypass ? ' · облёт' : ''}${transitHint}${circleTag}`;
               ctx.font = '600 11px "JetBrains Mono", monospace';
               const tw = ctx.measureText(labelText).width;
               const lx = cur.x + 15;
@@ -11162,9 +13173,10 @@ export const TacticalMap = memo(function TacticalMap({
                 const hasLockedEntity = Boolean(lockedBuilding || lockedPvo);
 
                 const pathCheck = isFlightPathAllowed(dropPt.lat, dropPt.lng, targetLat, targetLng);
+                const kabTargetCheck = isFactionTargetAllowed(spec.faction, targetLat, targetLng);
                 const kabDistKm = haversineDistanceKm(dropPt.lat, dropPt.lng, targetLat, targetLng);
                 const withinKabLimit = kabDistKm <= maxKabKm;
-                const canFire = hasAmmo && pathCheck.allowed && withinKabLimit;
+                const canFire = hasAmmo && pathCheck.allowed && kabTargetCheck.allowed && withinKabLimit;
 
                 ctx.strokeStyle = canFire ? '#FB7185' : '#EF4444';
                 ctx.lineWidth = hasLockedEntity ? 2 : 1.75;
@@ -11223,8 +13235,12 @@ export const TacticalMap = memo(function TacticalMap({
                   ? `Боекомплект 0/${sel.maxAmmo}`
                   : !pathCheck.allowed
                     ? 'Вне зоны UA / RU'
-                    : !withinKabLimit
-                      ? `Вне радиуса КАБ: ${Math.round(kabDistKm)} / ${maxKabKm} км`
+                    : !kabTargetCheck.allowed
+                      ? spec.faction === 'RU'
+                        ? 'Только по подконтрольной Украине'
+                        : 'Только по РФ и оккуп. территориям'
+                      : !withinKabLimit
+                        ? `Вне радиуса КАБ: ${Math.round(kabDistKm)} / ${maxKabKm} км`
                       : lockedBuilding
                         ? (() => {
                             const bSpec = BUILDING_BY_ID[lockedBuilding.buildingId];
@@ -11292,15 +13308,21 @@ export const TacticalMap = memo(function TacticalMap({
 
             const hasAmmo = previewLaunchers.some((l) => l.ammo > 0);
             const legRes = resolveLegRoute(sel.lat, sel.lng, targetLat, targetLng);
+            const targetCheck = isFactionTargetAllowed(spec.faction, targetLat, targetLng);
             const distKm = legRes.totalKm;
             const withinKabLimit = !spec.maxRangeKm || distKm <= spec.maxRangeKm;
-            const canFire = hasAmmo && legRes.allowed && withinKabLimit;
-            const etaSec = distKm / (spec.simSpeedKmPerSec * timeScaleRef.current);
+            const canFire = hasAmmo && legRes.allowed && targetCheck.allowed && withinKabLimit;
+            const etaScale = timeScaleRef.current > 0 ? timeScaleRef.current : 1;
+            const etaSec = distKm / (spec.simSpeedKmPerSec * etaScale);
 
             ctx.save();
-            if (aiEvadePvoRef.current && legRes.allowed) {
+            if (aiEvadePvoRef.current && legRes.allowed && targetCheck.allowed) {
               const previewSalvoCount = Math.max(1, Math.min(8, Math.floor(routeLaunchCountRef.current || 1)));
-              const sig = `${Math.round(targetLat * 40)}_${Math.round(targetLng * 40)}_${previewSalvoCount}_${previewLaunchers.map((l) => l.id).join(',')}_${airDefensesRef.current.length}`;
+              const pvoIntelSig = airDefensesRef.current
+                .filter((p) => p.isRevealed && !p.reconDestroyedConfirmed)
+                .map((p) => `${p.id}:${Math.round((p.lastSeenLat ?? p.lat) * 20)},${Math.round((p.lastSeenLng ?? p.lng) * 20)}`)
+                .join('|');
+              const sig = `${Math.round(targetLat * 40)}_${Math.round(targetLng * 40)}_${previewSalvoCount}_${previewLaunchers.map((l) => l.id).join(',')}_${airDefensesRef.current.length}_${pvoIntelSig}`;
               const nowMs = performance.now();
               if (
                 aiHoverPreviewCacheRef.current.sig !== sig &&
@@ -11309,6 +13331,7 @@ export const TacticalMap = memo(function TacticalMap({
                 const livePvosPrev = getLivePvosForPlanner(
                   airDefensesRef.current,
                   mobilePvoStateRef.current,
+                  gameModeRef.current,
                 );
                 const readyPrevLaunchers = previewLaunchers.filter(
                   (pL) => pL.ammo > 0 && MUNITION_BY_ID[pL.munitionId].id !== 'su57-kab',
@@ -11482,8 +13505,12 @@ export const TacticalMap = memo(function TacticalMap({
               ? `Боекомплект 0/${sel.maxAmmo}`
               : !legRes.allowed
                 ? 'Вне зоны UA / RU'
-                : !withinKabLimit
-                  ? `Превышен лимит КАБ: ${Math.round(distKm)} / ${spec.maxRangeKm} км`
+                : !targetCheck.allowed
+                  ? spec.faction === 'RU'
+                    ? 'Только по подконтрольной Украине'
+                    : 'Только по РФ и оккуп. территориям'
+                  : !withinKabLimit
+                    ? `Превышен лимит КАБ: ${Math.round(distKm)} / ${spec.maxRangeKm} км`
                   : previewCircleRadiusKm > 0
                     ? `×${effectiveSalvoCount} в круг ${previewCircleRadiusKm} км${circleObjs.length > 0 ? ` · целей: ${circleObjs.length}` : ' · по площади'} · ${Math.round(distKm)} км${bypassTag}`
                     : lockedBuilding
@@ -11821,7 +13848,15 @@ export const TacticalMap = memo(function TacticalMap({
               ctx.arc(endPt.x, endPt.y, hasLockedEntity ? 14 : 11, 0, Math.PI * 2);
               ctx.stroke();
 
+              const mTargetCheck = isFactionTargetAllowed(
+                aircraftSpec.faction,
+                targetLat,
+                targetLng,
+              );
               const mBypassTag = missileLeg.isBypass ? ' · облёт' : '';
+              const mTransitTag = !mTargetCheck.allowed
+                ? ` · транзит (цель — ${aircraftSpec.faction === 'RU' ? 'Украина' : 'РФ / оккуп.'})`
+                : '';
               const labelText = !missileLeg.allowed
                 ? 'Вне зоны UA / RU'
                 : !withinMissileLimit
@@ -11833,7 +13868,7 @@ export const TacticalMap = memo(function TacticalMap({
                         0,
                         Math.ceil(lockedBuilding.hp - missileSpec.damage * salvoCount),
                       );
-                      return `+Точка ${mWps.length + 1}: ${salvoCount}× ${missileSpec.shortName} → ${bSpec.shortName} (${Math.ceil(lockedBuilding.hp)}→${afterHp} HP)${mBypassTag}`;
+                      return `+Точка ${mWps.length + 1}: ${salvoCount}× ${missileSpec.shortName} → ${bSpec.shortName} (${Math.ceil(lockedBuilding.hp)}→${afterHp} HP)${mBypassTag}${mTransitTag}`;
                     })()
                   : lockedPvo
                     ? (() => {
@@ -11842,9 +13877,9 @@ export const TacticalMap = memo(function TacticalMap({
                           0,
                           Math.ceil(lockedPvo.hp - missileSpec.damage * salvoCount),
                         );
-                        return `+Точка ${mWps.length + 1}: ${salvoCount}× ${missileSpec.shortName} → ППО ${pSpec.shortName} (${Math.ceil(lockedPvo.hp)}→${afterHp} HP)${mBypassTag}`;
+                        return `+Точка ${mWps.length + 1}: ${salvoCount}× ${missileSpec.shortName} → ППО ${pSpec.shortName} (${Math.ceil(lockedPvo.hp)}→${afterHp} HP)${mBypassTag}${mTransitTag}`;
                       })()
-                    : `+Точка ${mWps.length + 1} маршрута (${Math.round(mDistKm)} км · ${salvoCount}× ${missileSpec.shortName}${mBypassTag})`;
+                    : `+Точка ${mWps.length + 1} маршрута (${Math.round(mDistKm)} км · ${salvoCount}× ${missileSpec.shortName}${mBypassTag}${mTransitTag})`;
               ctx.font = '600 11px "JetBrains Mono", monospace';
               const tw = ctx.measureText(labelText).width;
               const lx = endPt.x + 18;
@@ -11940,11 +13975,23 @@ export const TacticalMap = memo(function TacticalMap({
               ctx.arc(cur.x, cur.y, 9, 0, Math.PI * 2);
               ctx.stroke();
 
+              const isStrikePlotRedir =
+                !selFlt.carrierAircraftId &&
+                !selFlt.isInterceptorPatrol &&
+                !selFlt.isReturnToBase &&
+                !selFlt.isFerryFlight &&
+                selFlt.munitionId !== 'su57-kab';
+              const plotTargetCheck = isStrikePlotRedir
+                ? isFactionTargetAllowed(spec.faction, cur.lat, cur.lng)
+                : { allowed: true };
+              const plotTransitHint = !plotTargetCheck.allowed
+                ? ` · транзит (цель — ${spec.faction === 'RU' ? 'Украина' : 'РФ / оккуп.'})`
+                : '';
               const labelText = !segLeg.allowed
                 ? 'Вне зоны UA / RU'
                 : overKab
                   ? `Лимит КАБ: ${Math.round(nextTotalKm)} / ${flightKabMaxKm} км`
-                  : `+Точка ${wps.length + 1} · Новый курс ${Math.round(nextTotalKm)} км${segLeg.isBypass ? ' · облёт' : ''}`;
+                  : `+Точка ${wps.length + 1} · Новый курс ${Math.round(nextTotalKm)} км${segLeg.isBypass ? ' · облёт' : ''}${plotTransitHint}`;
               ctx.font = '600 11px "JetBrains Mono", monospace';
               const tw = ctx.measureText(labelText).width;
               const lx = cur.x + 15;
@@ -12019,11 +14066,25 @@ export const TacticalMap = memo(function TacticalMap({
                   : cursorRef.current;
 
             const redirLeg = resolveLegRoute(selFlt.lat, selFlt.lng, targetLat, targetLng);
+            const isStrikeClickRedirPreview =
+              !lockedFriendlyAf &&
+              !selFlt.carrierAircraftId &&
+              !selFlt.isInterceptorPatrol &&
+              !selFlt.isReturnToBase &&
+              !selFlt.isFerryFlight &&
+              selFlt.munitionId !== 'su57-kab';
+            const redirTargetCheck = isStrikeClickRedirPreview
+              ? isFactionTargetAllowed(spec.faction, targetLat, targetLng)
+              : { allowed: true };
             const distKm = redirLeg.totalKm;
             const flightKabMaxKm =
               !selFlt.carrierAircraftId && !selFlt.isInterceptorPatrol ? spec.maxRangeKm : undefined;
             const overKab = Boolean(!lockedFriendlyAf && flightKabMaxKm && distKm > flightKabMaxKm);
-            const canRedirect = redirLeg.allowed && (lockedFriendlyAf ? true : distKm >= 5) && !overKab;
+            const canRedirect =
+              redirLeg.allowed &&
+              redirTargetCheck.allowed &&
+              (lockedFriendlyAf ? true : distKm >= 5) &&
+              !overKab;
 
             ctx.save();
             ctx.strokeStyle = canRedirect ? '#38BDF8' : '#EF4444';
@@ -12050,8 +14111,12 @@ export const TacticalMap = memo(function TacticalMap({
             const rBypassTag = redirLeg.isBypass ? ' · облёт' : '';
             const labelText = !redirLeg.allowed
               ? 'Вне зоны UA / RU'
-              : overKab
-                ? `Лимит КАБ ${flightKabMaxKm} км`
+              : !redirTargetCheck.allowed
+                ? spec.faction === 'RU'
+                  ? 'Только по подконтрольной Украине'
+                  : 'Только по РФ и оккуп. территориям'
+                : overKab
+                  ? `Лимит КАБ ${flightKabMaxKm} км`
                 : lockedFriendlyAf
                   ? `Посадка → ${lockedFriendlyAf.name} (${Math.round(distKm)} км${rBypassTag})`
                   : lockedBuilding
@@ -12171,10 +14236,66 @@ export const TacticalMap = memo(function TacticalMap({
 
         if (flt.trail.length > 0) {
           SCRATCH_TRAIL_PTS.length = 0;
-          for (let ti = 0; ti < flt.trail.length; ti++) {
-            SCRATCH_TRAIL_PTS.push(projectPt(flt.trail[ti].lat, flt.trail[ti].lng));
+          if (spec.profile === 'ballistic' && !flt.carrierAircraftId && flt.waypoints.length >= 2) {
+            const curProg =
+              flt.totalDistanceKm > 0.01 ? Math.min(1, flt.coveredKm / flt.totalDistanceKm) : 0;
+            const firstWp = flt.waypoints[0];
+            projectPtInto(firstWp.lat, firstWp.lng, SCRATCH_PROJ_A);
+            const routeSpanPx = Math.hypot(endPt.x - SCRATCH_PROJ_A.x, endPt.y - SCRATCH_PROJ_A.y);
+
+            // Sample dense parabolic arc points directly along traversed route so smoke stays anchored in sky
+            const maxSeg = Math.min(flt.segmentIndex, flt.waypoints.length - 2);
+            let travKm = 0;
+            for (let si = 0; si <= maxSeg; si++) {
+              const a = flt.waypoints[si];
+              const b = flt.waypoints[si + 1];
+              if (!a || !b) break;
+              const segLen = haversineDistanceKm(a.lat, a.lng, b.lat, b.lng);
+              travKm += si < maxSeg ? segLen : segLen * Math.min(1, flt.segmentProgress);
+            }
+
+            if (travKm > 0.05) {
+              const sampleSteps = 22;
+              let walkSi = 0;
+              let walkAccKm = 0;
+              let curSegLen = haversineDistanceKm(
+                flt.waypoints[0].lat,
+                flt.waypoints[0].lng,
+                flt.waypoints[1].lat,
+                flt.waypoints[1].lng,
+              );
+              for (let s = 0; s < sampleSteps; s++) {
+                const frac = s / sampleSteps;
+                const targetKm = frac * travKm;
+                while (walkSi < maxSeg && walkAccKm + curSegLen < targetKm) {
+                  walkAccKm += curSegLen;
+                  walkSi += 1;
+                  const wa = flt.waypoints[walkSi];
+                  const wb = flt.waypoints[walkSi + 1];
+                  curSegLen = wa && wb ? haversineDistanceKm(wa.lat, wa.lng, wb.lat, wb.lng) : 0;
+                }
+                const wa = flt.waypoints[walkSi];
+                const wb = flt.waypoints[walkSi + 1] ?? wa;
+                const localF = curSegLen > 1e-5 ? Math.max(0, Math.min(1, (targetKm - walkAccKm) / curSegLen)) : 0;
+                const sPt = interpolatePath(wa.lat, wa.lng, wb.lat, wb.lng, localF);
+                projectPtInto(sPt.lat, sPt.lng, SCRATCH_PROJ_A);
+                pushScratchTrailPt(
+                  SCRATCH_PROJ_A.x,
+                  SCRATCH_PROJ_A.y - computeBallisticClimbLiftPx(frac * curProg, routeSpanPx),
+                );
+              }
+            }
+            pushScratchTrailPt(
+              curPt.x,
+              curPt.y - computeBallisticClimbLiftPx(curProg, routeSpanPx),
+            );
+          } else {
+            for (let ti = 0; ti < flt.trail.length; ti++) {
+              projectPtInto(flt.trail[ti].lat, flt.trail[ti].lng, SCRATCH_PROJ_A);
+              pushScratchTrailPt(SCRATCH_PROJ_A.x, SCRATCH_PROJ_A.y);
+            }
+            pushScratchTrailPt(curPt.x, curPt.y);
           }
-          SCRATCH_TRAIL_PTS.push(curPt);
           const smokeKind: MissileSmokeKind = flt.carrierAircraftId
             ? 'aircraft'
             : spec.profile === 'airstrike'
@@ -12198,19 +14319,22 @@ export const TacticalMap = memo(function TacticalMap({
       // 5. Render SAM interceptor trails, missiles & compact small-caliber MG bullets
       for (const sam of interceptorsRef.current) {
         const pt = projectPt(sam.lat, sam.lng);
-        const isSmallBullet = sam.airDefenseId === 'mg-pickup' || Boolean(sam.isHeliBullet);
+        const isSmallBullet =
+          sam.airDefenseId === 'mg-pickup' ||
+          sam.airDefenseId === 'ru-mg-pickup' ||
+          Boolean(sam.isHeliBullet);
         if (sam.trail.length > 0) {
           if (sam.isGun) {
             if (sam.trail.length > 1) {
               ctx.save();
               for (let i = 1; i < sam.trail.length; i++) {
-                const p0 = projectPt(sam.trail[i - 1].lat, sam.trail[i - 1].lng);
-                const p1 = projectPt(sam.trail[i].lat, sam.trail[i].lng);
+                projectPtInto(sam.trail[i - 1].lat, sam.trail[i - 1].lng, SCRATCH_PROJ_A);
+                projectPtInto(sam.trail[i].lat, sam.trail[i].lng, SCRATCH_PROJ_B);
                 if (
-                  Math.max(p0.x, p1.x) < -40 ||
-                  Math.min(p0.x, p1.x) > viewW + 40 ||
-                  Math.max(p0.y, p1.y) < -40 ||
-                  Math.min(p0.y, p1.y) > viewH + 40
+                  Math.max(SCRATCH_PROJ_A.x, SCRATCH_PROJ_B.x) < -40 ||
+                  Math.min(SCRATCH_PROJ_A.x, SCRATCH_PROJ_B.x) > viewW + 40 ||
+                  Math.max(SCRATCH_PROJ_A.y, SCRATCH_PROJ_B.y) < -40 ||
+                  Math.min(SCRATCH_PROJ_A.y, SCRATCH_PROJ_B.y) > viewH + 40
                 ) {
                   continue;
                 }
@@ -12220,8 +14344,8 @@ export const TacticalMap = memo(function TacticalMap({
                   : `rgba(254, 240, 138, ${ratio * 0.55})`;
                 ctx.lineWidth = sam.isHeliBullet ? 1.45 : isSmallBullet ? 1.15 : 1.5;
                 ctx.beginPath();
-                ctx.moveTo(p0.x, p0.y);
-                ctx.lineTo(p1.x, p1.y);
+                ctx.moveTo(SCRATCH_PROJ_A.x, SCRATCH_PROJ_A.y);
+                ctx.lineTo(SCRATCH_PROJ_B.x, SCRATCH_PROJ_B.y);
                 ctx.stroke();
               }
               ctx.restore();
@@ -12229,9 +14353,10 @@ export const TacticalMap = memo(function TacticalMap({
           } else {
             SCRATCH_TRAIL_PTS.length = 0;
             for (let ti = 0; ti < sam.trail.length; ti++) {
-              SCRATCH_TRAIL_PTS.push(projectPt(sam.trail[ti].lat, sam.trail[ti].lng));
+              projectPtInto(sam.trail[ti].lat, sam.trail[ti].lng, SCRATCH_PROJ_A);
+              pushScratchTrailPt(SCRATCH_PROJ_A.x, SCRATCH_PROJ_A.y);
             }
-            SCRATCH_TRAIL_PTS.push(pt);
+            pushScratchTrailPt(pt.x, pt.y);
             drawMissileSmokeTrail(ctx, SCRATCH_TRAIL_PTS, {
               kind: 'sam',
               seed: hashTrailSeed(sam.id),
@@ -12256,28 +14381,29 @@ export const TacticalMap = memo(function TacticalMap({
           isSmallBullet,
           sam.ageSec ?? 1,
           sam.munitionId,
+          sam.airDefenseId,
         );
       }
 
       // 5.4. Render power transmission links (ЛЭП 750 кВ / 330 кВ / питание объектов)
       const gridState = powerGridStateRef.current;
       for (const link of gridState.links) {
-        const p1 = projectPt(link.fromLat, link.fromLng);
-        const p2 = projectPt(link.toLat, link.toLng);
+        projectPtInto(link.fromLat, link.fromLng, SCRATCH_PROJ_A);
+        projectPtInto(link.toLat, link.toLng, SCRATCH_PROJ_B);
         if (
-          Math.max(p1.x, p2.x) < -100 ||
-          Math.min(p1.x, p2.x) > viewW + 100 ||
-          Math.max(p1.y, p2.y) < -100 ||
-          Math.min(p1.y, p2.y) > viewH + 100
+          Math.max(SCRATCH_PROJ_A.x, SCRATCH_PROJ_B.x) < -100 ||
+          Math.min(SCRATCH_PROJ_A.x, SCRATCH_PROJ_B.x) > viewW + 100 ||
+          Math.max(SCRATCH_PROJ_A.y, SCRATCH_PROJ_B.y) < -100 ||
+          Math.min(SCRATCH_PROJ_A.y, SCRATCH_PROJ_B.y) > viewH + 100
         ) {
           continue;
         }
         drawPowerTransmissionLink(
           ctx,
-          p1.x,
-          p1.y,
-          p2.x,
-          p2.y,
+          SCRATCH_PROJ_A.x,
+          SCRATCH_PROJ_A.y,
+          SCRATCH_PROJ_B.x,
+          SCRATCH_PROJ_B.y,
           link.kind,
           link.powerRatio,
           link.isBlackout,
@@ -12286,7 +14412,8 @@ export const TacticalMap = memo(function TacticalMap({
       }
 
       // 5.5. Render placed buildings & infrastructure objects
-      const bScale = buildingScaleRef.current;
+      const groundZoomScale = computeGroundObjectZoomScale(zoomNow);
+      const bScale = buildingScaleRef.current * groundZoomScale;
       for (const b of buildingsRef.current) {
         const bVis = getAiVisibility(b, b.lat, b.lng, nowRenderPerf);
         if (bVis.mode === 'hidden') continue;
@@ -12379,16 +14506,22 @@ export const TacticalMap = memo(function TacticalMap({
         if (bVis.mode === 'ghost') {
           ctx.save();
           ctx.font = '600 9.5px "JetBrains Mono", monospace';
-          const gTag = `${renderUiText.lastSeenPrefix}${formatContactTime(bVis.lastSeenAtSimMin)}`;
+          const remCeil =
+            bVis.reconRemainingSec !== undefined ? Math.max(1, Math.ceil(bVis.reconRemainingSec)) : null;
+          const gTag =
+            remCeil !== null
+              ? `Засвет · ${remCeil}с`
+              : `${renderUiText.lastSeenPrefix}${formatContactTime(bVis.lastSeenAtSimMin)}`;
           const gtw = ctx.measureText(gTag).width;
           ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+          ctx.strokeStyle =
+            remCeil !== null && remCeil <= 6 ? 'rgba(245, 158, 11, 0.65)' : 'rgba(148, 163, 184, 0.45)';
           ctx.lineWidth = 0.9;
           ctx.beginPath();
           ctx.roundRect(pt.x - gtw / 2 - 5, pt.y + 18, gtw + 10, 15, 3);
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = '#94A3B8';
+          ctx.fillStyle = remCeil !== null && remCeil <= 6 ? '#FCD34D' : '#94A3B8';
           ctx.fillText(gTag, pt.x - gtw / 2, pt.y + 28.5);
           ctx.restore();
         }
@@ -12421,7 +14554,11 @@ export const TacticalMap = memo(function TacticalMap({
             b.buildingId === 'substation';
           const repairEtaTag =
             isGridNode && b.hp < b.maxHp ? ` · 🔧 ${formatDtekEtaGameTime(b)}` : '';
-          const tag = `${b.isAi ? 'Цель · ' : ''}${spec.name}${bLvl > 1 ? ` [L${bLvl}]` : ''} · ${Math.ceil(b.hp)}/${b.maxHp} HP${powerTag}${repairEtaTag}${rangeTag}`;
+          const intelTimerTag =
+            bVis.mode === 'ghost' && bVis.reconRemainingSec !== undefined
+              ? ` · Засвет ${Math.max(1, Math.ceil(bVis.reconRemainingSec))} с`
+              : '';
+          const tag = `${b.isAi ? 'Цель · ' : ''}${spec.name}${bLvl > 1 ? ` [L${bLvl}]` : ''} · ${Math.ceil(b.hp)}/${b.maxHp} HP${powerTag}${repairEtaTag}${rangeTag}${intelTimerTag}`;
           const tw = ctx.measureText(tag).width;
           const labelY = pt.y - 22 * bScale - 20;
           ctx.fillStyle = 'rgba(7, 13, 23, 0.9)';
@@ -12447,17 +14584,19 @@ export const TacticalMap = memo(function TacticalMap({
           : undefined;
         let tgtPt = tgt ? projectPt(tgt.lat, tgt.lng) : null;
 
-        // Keep spraying truck visibly positioned around the burning building edge at any zoom
+        // Keep spraying truck visibly positioned right beside the burning building edge at any zoom
         if (isSpraying && tgtPt) {
           const dx = pt.x - tgtPt.x;
           const dy = pt.y - tgtPt.y;
           const distPx = Math.hypot(dx, dy);
-          const minEdgePx = 28 * bScale;
-          if (distPx < minEdgePx) {
+          const minEdgePx = 24 * bScale;
+          const maxEdgePx = Math.max(minEdgePx + 4, 31 * bScale);
+          if (distPx < minEdgePx || distPx > maxEdgePx) {
+            const clampedPx = Math.max(minEdgePx, Math.min(maxEdgePx, distPx));
             const dirAng = distPx > 0.5 ? Math.atan2(dy, dx) : truck.standoffAngleRad;
             pt = {
-              x: tgtPt.x + Math.cos(dirAng) * minEdgePx,
-              y: tgtPt.y + Math.sin(dirAng) * minEdgePx,
+              x: tgtPt.x + Math.cos(dirAng) * clampedPx,
+              y: tgtPt.y + Math.sin(dirAng) * clampedPx,
             };
           }
         }
@@ -12467,10 +14606,11 @@ export const TacticalMap = memo(function TacticalMap({
         const headRad = tgtPt && isSpraying
           ? Math.atan2(tgtPt.y - pt.y, tgtPt.x - pt.x)
           : ((truck.headingDeg - 90) * Math.PI) / 180;
-        const truckScale = Math.max(0.8, Math.min(1.25, bScale));
+        const truckScale = Math.max(0.24, Math.min(1.25, bScale));
+        const animTimeSec = simClockSecRef.current;
 
         drawFireTruck(ctx, pt.x, pt.y, headRad, {
-          timeSec,
+          timeSec: animTimeSec,
           isSpraying,
           sirenPhase: ti * 1.7,
           scale: truckScale,
@@ -12486,7 +14626,7 @@ export const TacticalMap = memo(function TacticalMap({
             nozzleY,
             tgtPt.x,
             tgtPt.y - 3 * bScale,
-            timeSec,
+            animTimeSec,
             ti * 2.9,
           );
         }
@@ -12506,12 +14646,14 @@ export const TacticalMap = memo(function TacticalMap({
           const dx = pt.x - tgtPt.x;
           const dy = pt.y - tgtPt.y;
           const distPx = Math.hypot(dx, dy);
-          const minEdgePx = 28 * bScale;
-          if (distPx < minEdgePx) {
+          const minEdgePx = 25 * bScale;
+          const maxEdgePx = Math.max(minEdgePx + 4, 33 * bScale);
+          if (distPx < minEdgePx || distPx > maxEdgePx) {
+            const clampedPx = Math.max(minEdgePx, Math.min(maxEdgePx, distPx));
             const dirAng = distPx > 0.5 ? Math.atan2(dy, dx) : truck.standoffAngleRad;
             pt = {
-              x: tgtPt.x + Math.cos(dirAng) * minEdgePx,
-              y: tgtPt.y + Math.sin(dirAng) * minEdgePx,
+              x: tgtPt.x + Math.cos(dirAng) * clampedPx,
+              y: tgtPt.y + Math.sin(dirAng) * clampedPx,
             };
           }
         }
@@ -12522,7 +14664,7 @@ export const TacticalMap = memo(function TacticalMap({
           tgtPt && isRepairing
             ? Math.atan2(tgtPt.y - pt.y, tgtPt.x - pt.x)
             : ((truck.headingDeg - 90) * Math.PI) / 180;
-        const truckScale = Math.max(0.8, Math.min(1.25, bScale));
+        const truckScale = Math.max(0.24, Math.min(1.25, bScale));
 
         drawDtekRepairTruck(ctx, pt.x, pt.y, headRad, {
           timeSec,
@@ -12548,6 +14690,7 @@ export const TacticalMap = memo(function TacticalMap({
       }
 
       // 6. Render placed strike launchers (including visible enemy AI field launchers/ships in AI mode)
+      const nowEpochMs = Date.now();
       for (const l of launchersRef.current) {
         const lVis = getAiVisibility(l, l.lat, l.lng, nowRenderPerf);
         if (lVis.mode === 'hidden') continue;
@@ -12558,12 +14701,13 @@ export const TacticalMap = memo(function TacticalMap({
         const isSel = selectedRef.current === l.id || selIdx !== -1;
         const isHov = hoveredLauncherIdRef.current === l.id;
 
+        const telState = ballisticTelStateRef.current.get(l.id);
         let aimRad = ((l.headingDeg - 90) * Math.PI) / 180;
-        if (isSel && cursorRef.current.inside && !pendingRef.current && l.ammo > 0) {
+        if (isSel && cursorRef.current.inside && !pendingRef.current && l.ammo > 0 && !telState && !l.isNavalShip) {
           aimRad = Math.atan2(cursorRef.current.y - pt.y, cursorRef.current.x - pt.x);
         }
 
-        const sinceLaunch = (Date.now() - l.lastLaunchAt) / 1000;
+        const sinceLaunch = (nowEpochMs - l.lastLaunchAt) / 1000;
         const reloadProgress = Math.min(1, sinceLaunch / 0.5);
 
         ctx.save();
@@ -12576,11 +14720,13 @@ export const TacticalMap = memo(function TacticalMap({
           selected: isSel,
           hovered: isHov,
           aimAngleRad: aimRad,
+          erectProgress: telState?.erectProgress ?? 0,
           reloadingProgress: reloadProgress,
           ammo: l.ammo,
           maxAmmo: l.maxAmmo,
           isNavalShip: l.isNavalShip,
           isAi: Boolean(l.isAi),
+          scale: bScale,
           timeSec,
         });
         ctx.restore();
@@ -12609,16 +14755,22 @@ export const TacticalMap = memo(function TacticalMap({
         } else if (lVis.mode === 'ghost') {
           ctx.save();
           ctx.font = '600 9.5px "JetBrains Mono", monospace';
-          const gTag = `${renderUiText.lastSeenPrefix}${formatContactTime(lVis.lastSeenAtSimMin)}`;
+          const remCeil =
+            lVis.reconRemainingSec !== undefined ? Math.max(1, Math.ceil(lVis.reconRemainingSec)) : null;
+          const gTag =
+            remCeil !== null
+              ? `Засвет · ${remCeil}с`
+              : `${renderUiText.lastSeenPrefix}${formatContactTime(lVis.lastSeenAtSimMin)}`;
           const gtw = ctx.measureText(gTag).width;
           ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+          ctx.strokeStyle =
+            remCeil !== null && remCeil <= 6 ? 'rgba(245, 158, 11, 0.65)' : 'rgba(148, 163, 184, 0.45)';
           ctx.lineWidth = 0.9;
           ctx.beginPath();
           ctx.roundRect(pt.x - gtw / 2 - 5, pt.y + 18, gtw + 10, 15, 3);
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = '#94A3B8';
+          ctx.fillStyle = remCeil !== null && remCeil <= 6 ? '#FCD34D' : '#94A3B8';
           ctx.fillText(gTag, pt.x - gtw / 2, pt.y + 28.5);
           ctx.restore();
         }
@@ -12628,9 +14780,13 @@ export const TacticalMap = memo(function TacticalMap({
           ctx.font = '600 11px "Manrope", sans-serif';
           const multiPrefix =
             selectedIdsRef.current.length > 1 && selIdx !== -1 ? `#${selIdx + 1} ` : '';
+          const intelTimerTag =
+            lVis.mode === 'ghost' && lVis.reconRemainingSec !== undefined
+              ? ` · Засвет ${Math.max(1, Math.ceil(lVis.reconRemainingSec))} с`
+              : '';
           const tag = l.isNavalShip
-            ? `${multiPrefix}Корабль ВМФ · Калибр`
-            : `${multiPrefix}ПУ · ${spec.shortName}`;
+            ? `${multiPrefix}Корабль ВМФ · Калибр${intelTimerTag}`
+            : `${multiPrefix}ПУ · ${spec.shortName}${intelTimerTag}`;
           const tw = ctx.measureText(tag).width;
           ctx.fillStyle = 'rgba(15, 21, 30, 0.92)';
           ctx.strokeStyle = isSel
@@ -12647,6 +14803,29 @@ export const TacticalMap = memo(function TacticalMap({
           ctx.fillText(tag, pt.x - tw / 2, pt.y - 29);
           ctx.restore();
         }
+      }
+
+      // 6.2. Render ballistic & naval UKSK VLS vertical launch plumes above ship hull / TEL chassis
+      for (const pl of pvoLaunchFlashesRef.current) {
+        if (!pl.isBallistic && !pl.isNavalVls) continue;
+        const pt = projectPt(pl.lat, pl.lng);
+        if (pt.x < -140 || pt.x > viewW + 140 || pt.y < -140 || pt.y > viewH + 140) continue;
+        const headRad = ((pl.angleDeg - 90) * Math.PI) / 180;
+        drawPvoLaunchPlume(
+          ctx,
+          pt.x,
+          pt.y,
+          headRad,
+          pl.age,
+          pl.duration,
+          pl.isGun,
+          pl.isSmallBullet,
+          pl.accentColor,
+          pl.airDefenseId,
+          Boolean(pl.isBallistic),
+          Boolean(pl.isNavalVls),
+          bScale,
+        );
       }
 
       // 6.5. Render placed airfields (subject to Fog of War for AI bases in AI mode)
@@ -12680,6 +14859,7 @@ export const TacticalMap = memo(function TacticalMap({
           isInterceptor: aircraftSpec.roleType === 'interceptor',
           canInterceptMissiles: Boolean(aircraftSpec.canInterceptMissiles),
           zoom: zoomNow,
+          scale: buildingScaleRef.current,
           timeSec,
         });
         ctx.restore();
@@ -12687,16 +14867,22 @@ export const TacticalMap = memo(function TacticalMap({
         if (afVis.mode === 'ghost') {
           ctx.save();
           ctx.font = '600 9.5px "JetBrains Mono", monospace';
-          const gTag = `${renderUiText.lastSeenPrefix}${formatContactTime(afVis.lastSeenAtSimMin)}`;
+          const remCeil =
+            afVis.reconRemainingSec !== undefined ? Math.max(1, Math.ceil(afVis.reconRemainingSec)) : null;
+          const gTag =
+            remCeil !== null
+              ? `Засвет · ${remCeil}с`
+              : `${renderUiText.lastSeenPrefix}${formatContactTime(afVis.lastSeenAtSimMin)}`;
           const gtw = ctx.measureText(gTag).width;
           ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+          ctx.strokeStyle =
+            remCeil !== null && remCeil <= 6 ? 'rgba(245, 158, 11, 0.65)' : 'rgba(148, 163, 184, 0.45)';
           ctx.lineWidth = 0.9;
           ctx.beginPath();
           ctx.roundRect(pt.x - gtw / 2 - 5, pt.y + 20, gtw + 10, 15, 3);
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = '#94A3B8';
+          ctx.fillStyle = remCeil !== null && remCeil <= 6 ? '#FCD34D' : '#94A3B8';
           ctx.fillText(gTag, pt.x - gtw / 2, pt.y + 30.5);
           ctx.restore();
         }
@@ -12704,10 +14890,14 @@ export const TacticalMap = memo(function TacticalMap({
         if (isSel || isHov) {
           ctx.save();
           ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
+          const intelTimerTag =
+            afVis.mode === 'ghost' && afVis.reconRemainingSec !== undefined
+              ? ` · Засвет ${Math.max(1, Math.ceil(afVis.reconRemainingSec))} с`
+              : '';
           const tag =
             af.faction === 'UA'
               ? `Аэродром ВСУ · ${af.name}`
-              : `Аэродром · ${af.name}`;
+              : `Аэродром · ${af.name}${intelTimerTag}`;
           const tw = ctx.measureText(tag).width;
           ctx.fillStyle = 'rgba(7, 13, 23, 0.9)';
           ctx.strokeStyle = isSel
@@ -12840,6 +15030,7 @@ export const TacticalMap = memo(function TacticalMap({
             timeSec,
             altitudeFactor,
             zoomNow,
+            buildingScaleRef.current,
           );
           ctx.save();
           ctx.font = '600 10px "JetBrains Mono", monospace';
@@ -12908,6 +15099,13 @@ export const TacticalMap = memo(function TacticalMap({
               ctx.restore();
             }
           }
+          let ballisticRouteSpanPx = 220;
+          if (spec.profile === 'ballistic' && flt.waypoints.length >= 2) {
+            const startPt = projectPt(flt.waypoints[0].lat, flt.waypoints[0].lng);
+            const finGeo = flt.waypoints[flt.waypoints.length - 1];
+            const finPt = projectPt(finGeo.lat, finGeo.lng);
+            ballisticRouteSpanPx = Math.hypot(finPt.x - startPt.x, finPt.y - startPt.y);
+          }
           drawFlyingMunition(
             ctx,
             pt.x,
@@ -12919,6 +15117,7 @@ export const TacticalMap = memo(function TacticalMap({
             altMode !== 'normal',
             altMode === 'low' && detectedByRadar,
             altMode,
+            ballisticRouteSpanPx,
           );
         }
       }
@@ -12961,6 +15160,8 @@ export const TacticalMap = memo(function TacticalMap({
         let valid = territory !== null;
         let tip = '';
 
+        const previewGroundScale =
+          buildingScaleRef.current * computeGroundObjectZoomScale(zoomNow);
         if (pendingRef.current.kind === 'strike') {
           const spec = MUNITION_BY_ID[pendingRef.current.id];
           const placeCheck = isFactionPlacementAllowed(
@@ -12972,6 +15173,7 @@ export const TacticalMap = memo(function TacticalMap({
           drawLauncher(ctx, cursorRef.current.x, cursorRef.current.y, spec, {
             isPreview: true,
             previewValid: valid,
+            scale: previewGroundScale,
             timeSec,
           });
           tip = !valid
@@ -12985,6 +15187,7 @@ export const TacticalMap = memo(function TacticalMap({
             isPreview: true,
             previewValid: valid,
             isNavalShip: true,
+            scale: previewGroundScale,
             timeSec,
           });
           tip = valid
@@ -13008,6 +15211,7 @@ export const TacticalMap = memo(function TacticalMap({
             isPreview: true,
             previewValid: valid,
             zoom: map.getZoom(),
+            scale: buildingScaleRef.current,
             timeSec,
           });
           tip = valid
@@ -13031,6 +15235,7 @@ export const TacticalMap = memo(function TacticalMap({
             isPreview: true,
             previewValid: valid,
             zoom: map.getZoom(),
+            scale: buildingScaleRef.current,
             timeSec,
           });
           tip = valid
@@ -13038,13 +15243,15 @@ export const TacticalMap = memo(function TacticalMap({
             : 'Только подконтрольная территория Украины';
         } else if (pendingRef.current.kind === 'pvo') {
           const spec = AIR_DEFENSE_BY_ID[pendingRef.current.id];
+          const pvoCheck = isFactionPlacementAllowed(
+            spec.faction ?? 'UA',
+            cursorRef.current.lat,
+            cursorRef.current.lng,
+          );
           if (gameModeRef.current === 'ai') {
-            const uaCheck = isFactionPlacementAllowed(
-              'UA',
-              cursorRef.current.lat,
-              cursorRef.current.lng,
-            );
-            valid = uaCheck.allowed && spec.faction !== 'RU';
+            valid = pvoCheck.allowed && spec.faction !== 'RU';
+          } else {
+            valid = pvoCheck.allowed;
           }
           const rangePx = getFastPixelRadiusKm(
             cursorRef.current.lat,
@@ -13053,15 +15260,22 @@ export const TacticalMap = memo(function TacticalMap({
           drawAirDefenseUnit(ctx, cursorRef.current.x, cursorRef.current.y, rangePx, spec, {
             isPreview: true,
             previewValid: valid,
+            scale: previewGroundScale,
             timeSec,
           });
+          const pvoRegionLabel =
+            spec.faction === 'RU'
+              ? territory === 'RU'
+                ? 'Россия'
+                : 'Оккуп. территория'
+              : 'Украина';
           tip = !valid
-            ? gameModeRef.current === 'ai'
-              ? 'Только подконтрольная Украина'
-              : 'Только Украина или Россия'
+            ? spec.faction === 'RU'
+              ? 'Только РФ и оккуп. территории'
+              : 'Только подконтрольная Украина'
             : spec.isRadar
-              ? `Установить ${spec.shortName} (${territory === 'UA' ? 'Украина' : 'Россия'}) · Обзор ${spec.rangeKm} км (+45% для ППО)`
-              : `Установить ППО ${spec.shortName} (${territory === 'UA' ? 'Украина' : 'Россия'}) · ${spec.rangeKm} км`;
+              ? `Установить ${spec.shortName} (${pvoRegionLabel}) · Обзор ${spec.rangeKm} км (+45% для ППО)`
+              : `Установить ППО ${spec.shortName} (${pvoRegionLabel}) · ${spec.rangeKm} км`;
         } else {
           const spec = BUILDING_BY_ID[pendingRef.current.id];
           if (gameModeRef.current === 'ai') {
@@ -13114,7 +15328,7 @@ export const TacticalMap = memo(function TacticalMap({
             ctx.restore();
           }
           drawBuilding(ctx, cursorRef.current.x, cursorRef.current.y, spec, {
-            scale: buildingScaleRef.current,
+            scale: previewGroundScale,
             isPreview: true,
             previewValid: valid,
             timeSec,
@@ -13206,6 +15420,41 @@ export const TacticalMap = memo(function TacticalMap({
           accentColor: b.accentColor,
           rotationRad: b.rotationRad,
           flipX: b.flipX,
+          zoom: zoomNow,
+        });
+      }
+
+      const crashTimeSec = simClockSecRef.current;
+      for (const ct of crashingTargetsRef.current) {
+        const groundPt = projectPt(ct.lat, ct.lng);
+        if (
+          groundPt.x < -220 ||
+          groundPt.x > viewW + 220 ||
+          groundPt.y < -220 ||
+          groundPt.y > viewH + 220
+        ) {
+          continue;
+        }
+        const fallFrac = Math.min(1, ct.ageSec / ct.fallDurationSec);
+        const curAltPx = ct.startLiftPx * (1 - fallFrac * fallFrac);
+        const trailScreenPts = ct.trail.map((tp) => {
+          const sp = projectPt(tp.lat, tp.lng);
+          return { x: sp.x, y: sp.y - tp.altPx };
+        });
+        trailScreenPts.push({ x: groundPt.x, y: groundPt.y - curAltPx });
+        drawCrashingTarget(ctx, groundPt.x, groundPt.y, {
+          spec: MUNITION_BY_ID[ct.munitionId],
+          aircraftSpec: ct.carrierAircraftId
+            ? RUSSIAN_AIRCRAFT_BY_ID[ct.carrierAircraftId]
+            : undefined,
+          headingRad: ((ct.visualHeadingDeg - 90) * Math.PI) / 180,
+          fallProgress: fallFrac,
+          startLiftPx: ct.startLiftPx,
+          crashMode: ct.crashMode,
+          timeSec: crashTimeSec,
+          seed: ct.seed,
+          trailScreenPts,
+          zoom: zoomNow,
         });
       }
 
@@ -13215,8 +15464,9 @@ export const TacticalMap = memo(function TacticalMap({
         const pt = projectPt(exp.lat, exp.lng);
         if (pt.x < -220 || pt.x > viewW + 220 || pt.y < -220 || pt.y > viewH + 220) continue;
         const isStackedOld = expCount > 8 && ei < expCount - 8;
-        drawExplosion(ctx, pt.x, pt.y, exp, isStackedOld);
+        drawExplosion(ctx, pt.x, pt.y, exp, isStackedOld, zoomNow);
       }
+      firstTickPaintedRef.current = true;
       } catch (err) {
         console.error('[TacticalMap] tick error:', err);
       } finally {
@@ -13276,7 +15526,7 @@ export const TacticalMap = memo(function TacticalMap({
     const map = mapRef.current;
     if (!map) return;
 
-    const cfg = MAP_STYLES.find((s) => s.id === mapStyle) ?? MAP_STYLES[0];
+    const cfg = MAP_STYLES[0];
     prewarmTheaterOverviewTiles(cfg.id, cfg.url, cfg.subdomains);
 
     if (baseTileLayerRef.current && map.hasLayer(baseTileLayerRef.current)) {
@@ -13288,12 +15538,14 @@ export const TacticalMap = memo(function TacticalMap({
         styleKey: cfg.id,
         url: cfg.url,
         subdomains: cfg.subdomains,
+        tileSize: 128,
         minZoom: 3,
         maxNativeZoom: cfg.maxNativeZoom,
         maxZoom: 18,
-        keepBuffer: 6,
+        keepBuffer: 2,
         updateWhenZooming: false,
-        updateWhenIdle: true,
+        updateWhenIdle: false,
+        updateInterval: 45,
         transparent: false,
         zIndex: 1,
       },
@@ -13301,7 +15553,40 @@ export const TacticalMap = memo(function TacticalMap({
     );
     baseLayer.addTo(map);
     baseTileLayerRef.current = baseLayer;
+
+    let notified = false;
+    const notifyReady = () => {
+      if (notified || mapReadyNotifiedRef.current) return;
+      notified = true;
+      mapReadyNotifiedRef.current = true;
+      onMapReadyRef.current?.();
+    };
+    const onTileLoadDone = () => {
+      if (firstTickPaintedRef.current) {
+        requestAnimationFrame(notifyReady);
+      } else {
+        window.setTimeout(notifyReady, 60);
+      }
+    };
+    baseLayer.once('load', onTileLoadDone);
+    const safetyTimer = window.setTimeout(notifyReady, 1450);
+
+    return () => {
+      baseLayer.off('load', onTileLoadDone);
+      window.clearTimeout(safetyTimer);
+    };
   }, [mapStyle]);
+
+  const prevClearSignalRef = useRef(clearSignal);
+  useEffect(() => {
+    if (clearSignal === prevClearSignalRef.current) return;
+    prevClearSignalRef.current = clearSignal;
+    if (clearSignal === 0) return;
+    const tId = window.setTimeout(() => {
+      onMapReadyRef.current?.();
+    }, 280);
+    return () => window.clearTimeout(tId);
+  }, [clearSignal]);
 
   const handleZoomIn = () => {
     soundFx.playUiClick('tap');
@@ -13343,48 +15628,22 @@ export const TacticalMap = memo(function TacticalMap({
         className="pointer-events-none absolute inset-0 z-10"
       />
 
-      {/* Map Style Switcher & Navigation Controls */}
+      {/* Map Navigation Controls */}
       <div
         className={`absolute z-20 flex items-end gap-2 ${
-          isMobile ? 'top-14 right-2.5' : 'bottom-4 right-4'
+          isMobile ? 'top-[152px] md:top-[164px] left-2.5 md:left-4' : 'bottom-4 right-4'
         }`}
       >
-        {!isMobile && (
-          <div
-            className="flex items-center gap-0.5 rounded border border-white/10 bg-[#0F151E]/95 p-0.5 shadow-lg shadow-black/40"
-            role="group"
-            aria-label="Слой карты"
-          >
-            <Globe className="h-3.5 w-3.5 text-slate-400 mx-1.5 shrink-0" />
-            {MAP_STYLES.map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => {
-                  soundFx.playUiClick('tab');
-                  onChangeMapStyle(st.id);
-                }}
-                title={st.title}
-                className={`px-2.5 py-1 text-[11px] font-medium rounded-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  mapStyle === st.id
-                    ? 'bg-sky-500/20 text-sky-200 border border-sky-500/45'
-                    : 'text-slate-400 hover:bg-white/5 hover:text-slate-100 border border-transparent'
-                }`}
-              >
-                {st.label}
-              </button>
-            ))}
-          </div>
-        )}
-
         <div className="flex flex-col gap-1.5">
           <button
             type="button"
             onClick={handleZoomIn}
             title="Приблизить"
             aria-label="Приблизить карту"
-            className={`flex items-center justify-center rounded border border-white/10 bg-[#0F151E]/95 text-slate-200 hover:bg-[#161F2C] hover:text-white transition-colors shadow-md shadow-black/40 cursor-pointer ${
-              isMobile ? 'h-11 w-11' : 'h-10 w-10'
+            className={`flex items-center justify-center transition-colors shadow-lg cursor-pointer ${
+              isMobile
+                ? 'h-11 w-11 rounded-xl border border-emerald-300/25 bg-[#0C1826]/92 backdrop-blur-md text-slate-100 active:scale-95'
+                : 'h-10 w-10 rounded border border-white/10 bg-[#0F151E]/95 text-slate-200 hover:bg-[#161F2C] hover:text-white shadow-black/40'
             }`}
           >
             <Plus className="h-4 w-4" />
@@ -13394,8 +15653,10 @@ export const TacticalMap = memo(function TacticalMap({
             onClick={handleZoomOut}
             title="Отдалить"
             aria-label="Отдалить карту"
-            className={`flex items-center justify-center rounded border border-white/10 bg-[#0F151E]/95 text-slate-200 hover:bg-[#161F2C] hover:text-white transition-colors shadow-md shadow-black/40 cursor-pointer ${
-              isMobile ? 'h-11 w-11' : 'h-10 w-10'
+            className={`flex items-center justify-center transition-colors shadow-lg cursor-pointer ${
+              isMobile
+                ? 'h-11 w-11 rounded-xl border border-emerald-300/25 bg-[#0C1826]/92 backdrop-blur-md text-slate-100 active:scale-95'
+                : 'h-10 w-10 rounded border border-white/10 bg-[#0F151E]/95 text-slate-200 hover:bg-[#161F2C] hover:text-white shadow-black/40'
             }`}
           >
             <Minus className="h-4 w-4" />
@@ -13405,8 +15666,10 @@ export const TacticalMap = memo(function TacticalMap({
             onClick={handleResetView}
             title="Центрировать на Украине и России"
             aria-label="Центрировать карту"
-            className={`flex items-center justify-center rounded border border-white/10 bg-[#0F151E]/95 text-slate-200 hover:bg-[#161F2C] hover:text-white transition-colors shadow-md shadow-black/40 cursor-pointer ${
-              isMobile ? 'h-11 w-11' : 'h-10 w-10'
+            className={`flex items-center justify-center transition-colors shadow-lg cursor-pointer ${
+              isMobile
+                ? 'h-11 w-11 rounded-xl border border-emerald-300/25 bg-[#0C1826]/92 backdrop-blur-md text-slate-100 active:scale-95'
+                : 'h-10 w-10 rounded border border-white/10 bg-[#0F151E]/95 text-slate-200 hover:bg-[#161F2C] hover:text-white shadow-black/40'
             }`}
           >
             <LocateFixed className="h-4 w-4" />
@@ -13433,7 +15696,7 @@ export const TacticalMap = memo(function TacticalMap({
                 <span className="text-slate-400">{hoveredRaion.meta.oblast}</span>
               </>
             )}
-            {!hoveredRaion.zoneStatus && hoveredRaion.threat !== 'none' && (
+            {hoveredRaion.threat !== 'none' && (
               <>
                 <span className="text-slate-600" aria-hidden="true">·</span>
                 <span

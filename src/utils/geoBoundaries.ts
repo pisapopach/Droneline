@@ -450,6 +450,9 @@ function clipRingToRect(
   return pts.length >= 3 ? pts : [];
 }
 
+const TILE_CLIP_CACHE_MAX = 1800;
+const tileClipPolygonCache = new Map<string, Position[][][] | 'all' | 'none'>();
+
 /**
  * Returns strict Web Mercator tile clipping geometry for Ukraine & Russia only,
  * returning 'none' outside (skipping tile load/draw completely), 'all' deep inside,
@@ -460,6 +463,21 @@ export function getAllowedTileClipPolygons(
   x: number,
   y: number,
 ): Position[][][] | 'all' | 'none' {
+  const cacheKey = `${z}:${x}:${y}`;
+  const cached = tileClipPolygonCache.get(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const saveCache = (val: Position[][][] | 'all' | 'none') => {
+    if (tileClipPolygonCache.size >= TILE_CLIP_CACHE_MAX) {
+      const oldest = tileClipPolygonCache.keys().next().value;
+      if (oldest !== undefined) tileClipPolygonCache.delete(oldest);
+    }
+    tileClipPolygonCache.set(cacheKey, val);
+    return val;
+  };
+
   const n = Math.pow(2, z);
   const west = (x / n) * 360 - 180;
   const east = ((x + 1) / n) * 360 - 180;
@@ -488,11 +506,13 @@ export function getAllowedTileClipPolygons(
       break;
     }
   }
-  if (!anyOverlap) return 'none';
+  if (!anyOverlap) return saveCache('none');
 
   // At regional/street zooms, tiles clear of any boundary edge are cleanly 100% inside or 100% outside
   if (z >= 7 && !tileHasAllowedBoundaryEdge(cWest, cSouth, cEast, cNorth)) {
-    return getTerritoryAt((south + north) * 0.5, (west + east) * 0.5) !== null ? 'all' : 'none';
+    return saveCache(
+      getTerritoryAt((south + north) * 0.5, (west + east) * 0.5) !== null ? 'all' : 'none',
+    );
   }
 
   const result: Position[][][] = [];
@@ -516,7 +536,7 @@ export function getAllowedTileClipPolygons(
     }
   }
 
-  return result.length > 0 ? result : 'none';
+  return saveCache(result.length > 0 ? result : 'none');
 }
 
 export function getTerritoryAt(lat: number, lng: number): TerritoryCode | null {

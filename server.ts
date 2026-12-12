@@ -688,18 +688,18 @@ async function startServer(): Promise<void> {
 
   const isProd =
     process.env.NODE_ENV === 'production' ||
-    process.env.npm_lifecycle_event === 'start' ||
-    Boolean(process.env.K_SERVICE);
+    process.env.npm_lifecycle_event === 'start';
 
   const distDir = path.resolve(process.cwd(), 'dist');
+  const distIndexPath = path.join(distDir, 'index.html');
   const serveProdStatic = () => {
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.sendFile(distIndexPath);
     });
   };
 
-  if (isProd) {
+  if (isProd && fs.existsSync(distIndexPath)) {
     serveProdStatic();
   } else {
     try {
@@ -709,7 +709,7 @@ async function startServer(): Promise<void> {
       });
       app.use(vite.middlewares);
     } catch (viteErr) {
-      if (fs.existsSync(path.join(distDir, 'index.html'))) {
+      if (fs.existsSync(distIndexPath)) {
         serveProdStatic();
       } else {
         throw viteErr;

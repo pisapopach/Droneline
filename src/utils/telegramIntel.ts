@@ -1,6 +1,7 @@
 import { RUSSIAN_AIRCRAFT_BY_ID, type RussianAircraftId } from '../data/airfields';
-import { MUNITION_BY_ID, type AltitudeMode, type MunitionId } from '../data/munitions';
+import { MUNITION_BY_ID, type AltitudeMode, type BuildingId, type MunitionId } from '../data/munitions';
 import { haversineDistanceKm } from './geoBoundaries';
+import { getSimClockHours } from './i18n';
 
 export type TelegramSceneMotif =
   | 'kyiv-river'
@@ -41,6 +42,8 @@ export type TelegramIntelEventKind =
 
 export type TelegramAlertSubtype = 'drone' | 'missile' | 'ballistic' | 'aircraft' | 'clear';
 
+export type TelegramFirefighterStage = 'impact' | 'arrived' | 'update' | 'extinguished';
+
 export interface TelegramTargetGroup {
   munitionId?: MunitionId;
   carrierAircraftId?: RussianAircraftId;
@@ -75,7 +78,15 @@ export interface TelegramPost {
   nearCity?: string;
   raionName?: string;
   transitOblast?: string;
+  targetBuildingId?: BuildingId;
   targetBuildingName?: string;
+  buildingDestroyed?: boolean;
+  casualtiesKilled?: number;
+  casualtiesWounded?: number;
+  prevCasualtiesKilled?: number;
+  prevCasualtiesWounded?: number;
+  firefighterReportStage?: TelegramFirefighterStage;
+  isNightStrike?: boolean;
   bearingDeg?: number;
   altitudeMode: AltitudeMode;
   eventKind: TelegramIntelEventKind;
@@ -1330,9 +1341,11 @@ function formatThreatLabelWithCount(
 ): string {
   const mSpec = munitionId ? MUNITION_BY_ID[munitionId] : null;
   if (count <= 1) {
-    if (munitionId === 'geran-5') {
+    if (munitionId === 'geran-5' || munitionId === 'geran-5-k5k') {
       const prefix = forceOnePrefix ? '1х ' : '';
-      return `${prefix}реактивный «Герань-5»`;
+      return munitionId === 'geran-5-k5k'
+        ? `${prefix}реактивный «Герань-5 К5-К»`
+        : `${prefix}реактивный «Герань-5»`;
     }
     if (isShahed) {
       const prefix = forceOnePrefix ? '1х ' : '';
@@ -1344,9 +1357,9 @@ function formatThreatLabelWithCount(
       ? `1х ${mSpec?.shortName ?? mSpec?.name ?? 'Цель'}`
       : (mSpec?.name ?? 'Воздушная цель');
   }
-  if (munitionId === 'geran-5') {
-    const word = count <= 4 ? 'реактивных «Герань-5»' : 'реактивных «Герань-5»';
-    return `${count}х ${word}`;
+  if (munitionId === 'geran-5' || munitionId === 'geran-5-k5k') {
+    const label = munitionId === 'geran-5-k5k' ? 'реактивных «Герань-5 К5-К»' : 'реактивных «Герань-5»';
+    return `${count}х ${label}`;
   }
   if (isShahed) {
     const word = count <= 4 ? '«Шахеда»' : '«Шахедов»';
@@ -1437,6 +1450,240 @@ function formatGroupedTargetLine(
   return `${threatLabel} ${routeText}${extraSuffix}${altNote}`;
 }
 
+interface BuildingCasualtyProfile {
+  dativeLabel: string;
+  dayKilled: [number, number];
+  dayWounded: [number, number];
+  nightKilled: [number, number];
+  nightWounded: [number, number];
+  dayZeroKilledChance: number;
+  dayZeroWoundedChance: number;
+  nightZeroKilledChance: number;
+  nightZeroWoundedChance: number;
+}
+
+const BUILDING_CASUALTY_PROFILES: Record<BuildingId, BuildingCasualtyProfile> = {
+  residential: {
+    dativeLabel: 'жилому кварталу',
+    dayKilled: [1, 5],
+    dayWounded: [4, 16],
+    nightKilled: [0, 3],
+    nightWounded: [1, 8],
+    dayZeroKilledChance: 0.15,
+    dayZeroWoundedChance: 0,
+    nightZeroKilledChance: 0.45,
+    nightZeroWoundedChance: 0.18,
+  },
+  factory: {
+    dativeLabel: 'промышленному заводу',
+    dayKilled: [1, 5],
+    dayWounded: [5, 16],
+    nightKilled: [0, 1],
+    nightWounded: [0, 3],
+    dayZeroKilledChance: 0.15,
+    dayZeroWoundedChance: 0,
+    nightZeroKilledChance: 0.82,
+    nightZeroWoundedChance: 0.55,
+  },
+  metallurgy: {
+    dativeLabel: 'меткомбинату',
+    dayKilled: [2, 7],
+    dayWounded: [6, 19],
+    nightKilled: [0, 2],
+    nightWounded: [0, 5],
+    dayZeroKilledChance: 0.1,
+    dayZeroWoundedChance: 0,
+    nightZeroKilledChance: 0.65,
+    nightZeroWoundedChance: 0.35,
+  },
+  port: {
+    dativeLabel: 'портовой инфраструктуре',
+    dayKilled: [1, 4],
+    dayWounded: [3, 12],
+    nightKilled: [0, 1],
+    nightWounded: [0, 3],
+    dayZeroKilledChance: 0.25,
+    dayZeroWoundedChance: 0.05,
+    nightZeroKilledChance: 0.85,
+    nightZeroWoundedChance: 0.55,
+  },
+  'railway-hub': {
+    dativeLabel: 'ж/д узлу',
+    dayKilled: [1, 4],
+    dayWounded: [3, 11],
+    nightKilled: [0, 1],
+    nightWounded: [0, 3],
+    dayZeroKilledChance: 0.25,
+    dayZeroWoundedChance: 0.05,
+    nightZeroKilledChance: 0.82,
+    nightZeroWoundedChance: 0.55,
+  },
+  'military-base': {
+    dativeLabel: 'военной базе',
+    dayKilled: [3, 11],
+    dayWounded: [6, 22],
+    nightKilled: [0, 4],
+    nightWounded: [1, 8],
+    dayZeroKilledChance: 0.08,
+    dayZeroWoundedChance: 0,
+    nightZeroKilledChance: 0.4,
+    nightZeroWoundedChance: 0.2,
+  },
+  'command-center': {
+    dativeLabel: 'командному пункту',
+    dayKilled: [2, 7],
+    dayWounded: [4, 13],
+    nightKilled: [0, 3],
+    nightWounded: [0, 5],
+    dayZeroKilledChance: 0.12,
+    dayZeroWoundedChance: 0,
+    nightZeroKilledChance: 0.45,
+    nightZeroWoundedChance: 0.25,
+  },
+  'ammo-depot': {
+    dativeLabel: 'складу БК',
+    dayKilled: [0, 3],
+    dayWounded: [1, 7],
+    nightKilled: [0, 1],
+    nightWounded: [0, 2],
+    dayZeroKilledChance: 0.4,
+    dayZeroWoundedChance: 0.12,
+    nightZeroKilledChance: 0.88,
+    nightZeroWoundedChance: 0.65,
+  },
+  'oil-depot': {
+    dativeLabel: 'нефтебазе / НПЗ',
+    dayKilled: [0, 3],
+    dayWounded: [2, 8],
+    nightKilled: [0, 1],
+    nightWounded: [0, 2],
+    dayZeroKilledChance: 0.4,
+    dayZeroWoundedChance: 0.1,
+    nightZeroKilledChance: 0.88,
+    nightZeroWoundedChance: 0.65,
+  },
+  'power-plant': {
+    dativeLabel: 'ТЭС',
+    dayKilled: [0, 3],
+    dayWounded: [2, 9],
+    nightKilled: [0, 1],
+    nightWounded: [0, 3],
+    dayZeroKilledChance: 0.35,
+    dayZeroWoundedChance: 0.08,
+    nightZeroKilledChance: 0.82,
+    nightZeroWoundedChance: 0.5,
+  },
+  'hub-substation': {
+    dativeLabel: 'узловой ПС 750 кВ',
+    dayKilled: [0, 2],
+    dayWounded: [1, 5],
+    nightKilled: [0, 1],
+    nightWounded: [0, 2],
+    dayZeroKilledChance: 0.55,
+    dayZeroWoundedChance: 0.22,
+    nightZeroKilledChance: 0.92,
+    nightZeroWoundedChance: 0.72,
+  },
+  substation: {
+    dativeLabel: 'подстанции 330 кВ',
+    dayKilled: [0, 1],
+    dayWounded: [0, 3],
+    nightKilled: [0, 0],
+    nightWounded: [0, 1],
+    dayZeroKilledChance: 0.72,
+    dayZeroWoundedChance: 0.38,
+    nightZeroKilledChance: 1,
+    nightZeroWoundedChance: 0.85,
+  },
+  'gas-station': {
+    dativeLabel: 'АЗС',
+    dayKilled: [0, 2],
+    dayWounded: [1, 6],
+    nightKilled: [0, 0],
+    nightWounded: [0, 2],
+    dayZeroKilledChance: 0.45,
+    dayZeroWoundedChance: 0.15,
+    nightZeroKilledChance: 0.96,
+    nightZeroWoundedChance: 0.75,
+  },
+  bridge: {
+    dativeLabel: 'мосту',
+    dayKilled: [0, 3],
+    dayWounded: [1, 7],
+    nightKilled: [0, 0],
+    nightWounded: [0, 1],
+    dayZeroKilledChance: 0.45,
+    dayZeroWoundedChance: 0.18,
+    nightZeroKilledChance: 0.95,
+    nightZeroWoundedChance: 0.82,
+  },
+  'fire-station': {
+    dativeLabel: 'пожарной части',
+    dayKilled: [0, 2],
+    dayWounded: [1, 6],
+    nightKilled: [0, 1],
+    nightWounded: [0, 3],
+    dayZeroKilledChance: 0.42,
+    dayZeroWoundedChance: 0.12,
+    nightZeroKilledChance: 0.75,
+    nightZeroWoundedChance: 0.42,
+  },
+  dtek: {
+    dativeLabel: 'базе ДТЭК',
+    dayKilled: [0, 2],
+    dayWounded: [1, 6],
+    nightKilled: [0, 0],
+    nightWounded: [0, 2],
+    dayZeroKilledChance: 0.45,
+    dayZeroWoundedChance: 0.15,
+    nightZeroKilledChance: 0.92,
+    nightZeroWoundedChance: 0.72,
+  },
+};
+
+export function computeObjectStrikeCasualties(params: {
+  buildingId: BuildingId;
+  damage: number;
+  nextHp: number;
+  simMinutes: number;
+}): {
+  killed: number;
+  wounded: number;
+  isNight: boolean;
+} {
+  const profile = BUILDING_CASUALTY_PROFILES[params.buildingId];
+  const hour = getSimClockHours(params.simMinutes);
+  const isNight = hour >= 18.0 || hour < 5.5;
+  const isDestroyed = params.nextHp <= 0;
+  const powerFactor = Math.max(
+    0.45,
+    Math.min(1.45, (params.damage / 65) * (isDestroyed ? 1.28 : 0.92)),
+  );
+
+  const [kMin, kMax] = isNight ? profile.nightKilled : profile.dayKilled;
+  const [wMin, wMax] = isNight ? profile.nightWounded : profile.dayWounded;
+  const zeroKChance = (isNight ? profile.nightZeroKilledChance : profile.dayZeroKilledChance) * (isDestroyed ? 0.78 : 1.0);
+  const zeroWChance = (isNight ? profile.nightZeroWoundedChance : profile.dayZeroWoundedChance) * (isDestroyed ? 0.75 : 1.0);
+
+  let killed = 0;
+  if (kMax > 0 && Math.random() >= zeroKChance) {
+    const rawK = kMin + Math.random() * Math.max(0.25, kMax - kMin);
+    killed = Math.max(1, Math.round(rawK * powerFactor));
+  }
+
+  let wounded = 0;
+  if (wMax > 0 && Math.random() >= zeroWChance) {
+    const rawW = wMin + Math.random() * Math.max(0.25, wMax - wMin);
+    wounded = Math.max(1, Math.round(rawW * powerFactor));
+  }
+
+  if (killed > 0 && wMax > 0 && wounded === 0) {
+    wounded = 1;
+  }
+
+  return { killed, wounded, isNight };
+}
+
 export function buildTelegramMessageText(params: {
   country?: 'UA' | 'RU';
   count?: number;
@@ -1449,7 +1696,15 @@ export function buildTelegramMessageText(params: {
   targetCity?: string;
   nearCity?: string;
   transitOblast?: string;
+  targetBuildingId?: BuildingId;
   targetBuildingName?: string;
+  buildingDestroyed?: boolean;
+  casualtiesKilled?: number;
+  casualtiesWounded?: number;
+  prevCasualtiesKilled?: number;
+  prevCasualtiesWounded?: number;
+  firefighterReportStage?: TelegramFirefighterStage;
+  isNightStrike?: boolean;
   altitudeMode: AltitudeMode;
   eventKind: TelegramIntelEventKind;
   alertSubtype?: TelegramAlertSubtype;
@@ -1569,6 +1824,66 @@ export function buildTelegramMessageText(params: {
         : isRu
           ? 'в регионе'
           : 'в области';
+    if (params.targetBuildingName) {
+      const buildingDative = params.targetBuildingId
+        ? BUILDING_CASUALTY_PROFILES[params.targetBuildingId]?.dativeLabel
+        : undefined;
+      const targetPhrase = buildingDative
+        ? `по ${buildingDative}`
+        : `по объекту («${params.targetBuildingName}»)`;
+      const destroyedNote = params.buildingDestroyed ? ' (объект разрушен)' : '';
+      const stage = params.firefighterReportStage;
+
+      if (
+        stage === 'impact' ||
+        params.casualtiesKilled === undefined ||
+        params.casualtiesWounded === undefined
+      ) {
+        return `💥 Прилёт ${targetPhrase}${destroyedNote} ${wherePlace}.\nНа месте возник пожар, направлены пожарно-спасательные службы.`;
+      }
+
+      const k = Math.max(0, Math.round(params.casualtiesKilled));
+      const w = Math.max(0, Math.round(params.casualtiesWounded));
+      const prevK =
+        params.prevCasualtiesKilled !== undefined
+          ? Math.max(0, Math.round(params.prevCasualtiesKilled))
+          : undefined;
+      const prevW =
+        params.prevCasualtiesWounded !== undefined
+          ? Math.max(0, Math.round(params.prevCasualtiesWounded))
+          : undefined;
+      const grew =
+        (prevK !== undefined && k > prevK) || (prevW !== undefined && w > prevW);
+      const nightNote = params.isNightStrike ? ' (ночное время)' : '';
+
+      let casualtySummary = '';
+      if (k === 0 && w === 0) {
+        casualtySummary = `погибших и раненых нет${nightNote}`;
+      } else if (k === 0) {
+        casualtySummary = `погибших нет, раненых — ${w}${nightNote}`;
+      } else if (w === 0) {
+        casualtySummary = `погибших — ${k}, раненых нет`;
+      } else {
+        casualtySummary = `погибших — ${k}, раненых — ${w}`;
+      }
+
+      if (stage === 'arrived') {
+        return `🚒 Пожарные прибыли на место прилёта ${targetPhrase} ${wherePlace} и ведут тушение.\nПервые данные спасателей: ${casualtySummary}.`;
+      }
+      if (stage === 'update') {
+        const prefix = grew
+          ? 'Число пострадавших увеличилось'
+          : 'Обновление данных спасателей';
+        return `🚒 Пожарные продолжают тушение и разбор завалов на месте прилёта ${targetPhrase} ${wherePlace}.\n${prefix}: ${casualtySummary}.`;
+      }
+      if (stage === 'extinguished') {
+        const prefix = grew
+          ? 'Число пострадавших к концу тушения возросло'
+          : 'Итоговые данные спасателей';
+        return `✅ Пожарные полностью потушили возгорание на месте прилёта ${targetPhrase} ${wherePlace}.\n${prefix}: ${casualtySummary}.`;
+      }
+      return `💥 Прилёт ${targetPhrase}${destroyedNote} ${wherePlace}.\nПо предварительным данным: ${casualtySummary}.`;
+    }
     return `💥 Прогремел взрыв ${wherePlace}! Находитесь в укрытиях!`;
   }
 

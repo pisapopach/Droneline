@@ -2,14 +2,18 @@ import * as THREE from 'three';
 import type { BuildingId } from '../data/munitions';
 import { getPbrTextureSet } from './threeTextures';
 
+// ============================================================================
+// CORE GEOMETRY & SQUARE PLINTH HELPERS
+// ============================================================================
+
 function addShadowDisc(
   parent: THREE.Group,
   x: number,
   z: number,
   rx: number,
   rz: number,
-  opacity = 0.55,
-  y = 0.015,
+  opacity = 0.56,
+  y = 0.008,
 ) {
   const tex = getPbrTextureSet().contactShadowMap;
   const mat = new THREE.MeshBasicMaterial({
@@ -44,6 +48,19 @@ function makeBox(
   return m;
 }
 
+/** Uniform square foundation plinth (default 4.8 x 4.8) with beveled soil/concrete side rim. */
+function addSquarePlinth(
+  group: THREE.Group,
+  size: number,
+  topMat: THREE.Material,
+  rimMat: THREE.Material,
+  h = 0.16,
+) {
+  addShadowDisc(group, 0, 0, size * 0.7, size * 0.7, 0.56, 0.004);
+  group.add(makeBox(size, h * 0.65, size, rimMat, 0, h * 0.325, 0, false, true));
+  group.add(makeBox(size - 0.04, h * 0.38, size - 0.04, topMat, 0, h * 0.81, 0, false, true));
+}
+
 function addFoundation(
   group: THREE.Group,
   w: number,
@@ -56,64 +73,138 @@ function addFoundation(
   group.add(pad);
 }
 
+// ============================================================================
+// MICRO-DETAILS: TREES, CURBS, MANHOLES, VEHICLES, LADDERS, FENCES, PYLONS
+// ============================================================================
+
 function add3DTree(group: THREE.Group, x: number, z: number, scale = 1, baseY = 0.16) {
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3828, roughness: 0.92 });
-  const leafMatA = new THREE.MeshStandardMaterial({ color: 0x356127, roughness: 0.86 });
-  const leafMatB = new THREE.MeshStandardMaterial({ color: 0x497934, roughness: 0.82 });
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4c3c2d, roughness: 0.94 });
+  const leafMatA = new THREE.MeshStandardMaterial({ color: 0x435434, roughness: 0.88 });
+  const leafMatB = new THREE.MeshStandardMaterial({ color: 0x566742, roughness: 0.86 });
 
   const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.055 * scale, 0.085 * scale, 0.36 * scale, 7),
+    new THREE.CylinderGeometry(0.045 * scale, 0.072 * scale, 0.34 * scale, 7),
     trunkMat,
   );
-  trunk.position.set(x, baseY + 0.18 * scale, z);
+  trunk.position.set(x, baseY + 0.17 * scale, z);
   trunk.castShadow = true;
   group.add(trunk);
 
-  const c1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24 * scale, 1), leafMatA);
-  c1.position.set(x, baseY + 0.45 * scale, z);
+  const c1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22 * scale, 1), leafMatA);
+  c1.position.set(x, baseY + 0.42 * scale, z);
   c1.castShadow = true;
   group.add(c1);
 
-  const c2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.17 * scale, 1), leafMatB);
-  c2.position.set(x - 0.08 * scale, baseY + 0.56 * scale, z + 0.07 * scale);
+  const c2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16 * scale, 1), leafMatB);
+  c2.position.set(x - 0.07 * scale, baseY + 0.52 * scale, z + 0.06 * scale);
   c2.castShadow = true;
   group.add(c2);
+}
+
+function addCurbRect(
+  group: THREE.Group,
+  cx: number,
+  cz: number,
+  w: number,
+  d: number,
+  baseY: number,
+  curbMat: THREE.Material,
+  curbH = 0.045,
+) {
+  const t = 0.045;
+  group.add(makeBox(w, curbH, t, curbMat, cx, baseY + curbH / 2, cz - d / 2, false, true));
+  group.add(makeBox(w, curbH, t, curbMat, cx, baseY + curbH / 2, cz + d / 2, false, true));
+  group.add(makeBox(t, curbH, d, curbMat, cx - w / 2, baseY + curbH / 2, cz, false, true));
+  group.add(makeBox(t, curbH, d, curbMat, cx + w / 2, baseY + curbH / 2, cz, false, true));
+}
+
+function addManholeHatch(
+  group: THREE.Group,
+  x: number,
+  z: number,
+  baseY: number,
+  ringMat: THREE.Material,
+  lidMat: THREE.Material,
+) {
+  const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.095, 0.018, 12), ringMat);
+  ring.position.set(x, baseY + 0.009, z);
+  ring.receiveShadow = true;
+  group.add(ring);
+  const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.022, 12), lidMat);
+  lid.position.set(x, baseY + 0.011, z);
+  group.add(lid);
+}
+
+function addTrashBin(group: THREE.Group, x: number, z: number, baseY: number, binMat: THREE.Material) {
+  const bin = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.042, 0.12, 8), binMat);
+  bin.position.set(x, baseY + 0.06, z);
+  bin.castShadow = true;
+  group.add(bin);
+}
+
+function addBench(
+  group: THREE.Group,
+  x: number,
+  z: number,
+  rotY: number,
+  baseY: number,
+  woodMat: THREE.Material,
+  ironMat: THREE.Material,
+) {
+  const bg = new THREE.Group();
+  bg.position.set(x, baseY, z);
+  bg.rotation.y = rotY;
+  bg.add(makeBox(0.24, 0.022, 0.08, woodMat, 0, 0.055, 0));
+  bg.add(makeBox(0.24, 0.06, 0.02, woodMat, 0, 0.1, -0.032));
+  bg.add(makeBox(0.025, 0.055, 0.075, ironMat, -0.09, 0.028, 0));
+  bg.add(makeBox(0.025, 0.055, 0.075, ironMat, 0.09, 0.028, 0));
+  group.add(bg);
+}
+
+function addLowYardFence(
+  group: THREE.Group,
+  cx: number,
+  cz: number,
+  w: number,
+  d: number,
+  baseY: number,
+  railMat: THREE.Material,
+) {
+  const h = 0.095;
+  const hw = w / 2;
+  const hd = d / 2;
+  group.add(makeBox(w, 0.014, 0.014, railMat, cx, baseY + h, cz - hd));
+  group.add(makeBox(w, 0.014, 0.014, railMat, cx, baseY + h, cz + hd));
+  group.add(makeBox(0.014, 0.014, d, railMat, cx - hw, baseY + h, cz));
+  group.add(makeBox(0.014, 0.014, d, railMat, cx + hw, baseY + h, cz));
+  const corners = [
+    [cx - hw, cz - hd],
+    [cx + hw, cz - hd],
+    [cx - hw, cz + hd],
+    [cx + hw, cz + hd],
+    [cx, cz - hd],
+    [cx, cz + hd],
+  ];
+  for (const [px, pz] of corners) {
+    group.add(makeBox(0.018, h + 0.01, 0.018, railMat, px, baseY + (h + 0.01) / 2, pz));
+  }
 }
 
 function addTinyCar(group: THREE.Group, x: number, z: number, colorHex: number, rotY = 0, baseY = 0.16) {
   const carG = new THREE.Group();
   carG.position.set(x, baseY, z);
   carG.rotation.y = rotY;
-  const bodyMat = new THREE.MeshPhysicalMaterial({
-    color: colorHex,
-    roughness: 0.32,
-    metalness: 0.42,
-    clearcoat: 0.72,
-  });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x162230, roughness: 0.14, metalness: 0.75 });
-  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.92 });
-  const headMat = new THREE.MeshStandardMaterial({
-    color: 0xfef3c7,
-    emissive: 0xfde68a,
-    emissiveIntensity: 0.7,
-  });
-  const tailMat = new THREE.MeshStandardMaterial({
-    color: 0xef4444,
-    emissive: 0xdc2626,
-    emissiveIntensity: 0.6,
-  });
+  const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.48, metalness: 0.25 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x222c36, roughness: 0.22, metalness: 0.45 });
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1a1c1e, roughness: 0.92 });
 
-  carG.add(makeBox(0.4, 0.105, 0.195, bodyMat, 0, 0.075, 0));
-  carG.add(makeBox(0.21, 0.078, 0.165, glassMat, -0.02, 0.158, 0));
-  carG.add(makeBox(0.02, 0.032, 0.04, headMat, 0.2, 0.078, -0.06, false, false));
-  carG.add(makeBox(0.02, 0.032, 0.04, headMat, 0.2, 0.078, 0.06, false, false));
-  carG.add(makeBox(0.02, 0.032, 0.04, tailMat, -0.2, 0.078, -0.06, false, false));
-  carG.add(makeBox(0.02, 0.032, 0.04, tailMat, -0.2, 0.078, 0.06, false, false));
-  for (const wx of [-0.12, 0.12]) {
-    for (const wz of [-0.095, 0.095]) {
-      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.032, 10), wheelMat);
+  carG.add(makeBox(0.38, 0.095, 0.185, bodyMat, 0, 0.072, 0));
+  carG.add(makeBox(0.2, 0.072, 0.155, glassMat, -0.02, 0.15, 0));
+  for (const wx of [-0.11, 0.11]) {
+    for (const wz of [-0.09, 0.09]) {
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.03, 10), wheelMat);
       w.rotation.x = Math.PI / 2;
-      w.position.set(wx, 0.042, wz);
+      w.position.set(wx, 0.04, wz);
       carG.add(w);
     }
   }
@@ -128,81 +219,35 @@ function addStreetLight(
   steelMat: THREE.Material,
   armDirX = 0,
   armDirZ = 0,
+  height = 0.64,
 ) {
-  const lampMat = new THREE.MeshStandardMaterial({
-    color: 0xfef3c7,
-    emissive: 0xfde047,
-    emissiveIntensity: 0.9,
-  });
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.028, 0.62, 8), steelMat);
-  pole.position.set(x, baseY + 0.31, z);
+  const lampMat = new THREE.MeshStandardMaterial({ color: 0xc8ccd0, roughness: 0.45 });
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.026, height, 8), steelMat);
+  pole.position.set(x, baseY + height / 2, z);
   pole.castShadow = true;
   group.add(pole);
 
   const arm = makeBox(
-    armDirX !== 0 ? 0.18 : 0.04,
-    0.03,
-    armDirZ !== 0 ? 0.18 : 0.04,
+    armDirX !== 0 ? 0.16 : 0.035,
+    0.025,
+    armDirZ !== 0 ? 0.16 : 0.035,
     steelMat,
-    x + armDirX * 0.08,
-    baseY + 0.61,
-    z + armDirZ * 0.08,
+    x + armDirX * 0.075,
+    baseY + height - 0.01,
+    z + armDirZ * 0.075,
   );
   group.add(arm);
   group.add(
     makeBox(
-      0.07,
-      0.028,
-      0.05,
+      0.065,
+      0.024,
+      0.045,
       lampMat,
-      x + armDirX * 0.15,
-      baseY + 0.59,
-      z + armDirZ * 0.15,
+      x + armDirX * 0.14,
+      baseY + height - 0.025,
+      z + armDirZ * 0.14,
       false,
       false,
-    ),
-  );
-}
-
-function addPerimeterFence(
-  group: THREE.Group,
-  w: number,
-  d: number,
-  baseY: number,
-  postMat: THREE.Material,
-  gateMat: THREE.Material,
-) {
-  const hw = w * 0.48;
-  const hd = d * 0.48;
-  const fenceH = 0.24;
-  // Corners + mid posts
-  for (const px of [-hw, 0, hw]) {
-    for (const pz of [-hd, 0, hd]) {
-      if (px === 0 && pz === 0) continue;
-      if (pz === hd && Math.abs(px) < 0.2) continue; // Gate opening in front
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, fenceH + 0.04, 6), postMat);
-      post.position.set(px, baseY + fenceH / 2, pz);
-      group.add(post);
-    }
-  }
-  // Perimeter rails (leave gap in front center for security gate)
-  group.add(makeBox(w * 0.96, 0.022, 0.022, postMat, 0, baseY + fenceH, -hd));
-  group.add(makeBox(0.022, 0.022, d * 0.96, postMat, -hw, baseY + fenceH, 0));
-  group.add(makeBox(0.022, 0.022, d * 0.96, postMat, hw, baseY + fenceH, 0));
-  group.add(makeBox(w * 0.34, 0.022, 0.022, postMat, -hw * 0.66, baseY + fenceH, hd));
-  group.add(makeBox(w * 0.34, 0.022, 0.022, postMat, hw * 0.66, baseY + fenceH, hd));
-
-  // Security barrier gate arm + guard kiosk
-  group.add(makeBox(0.32, 0.28, 0.26, gateMat, -0.58, baseY + 0.14, hd + 0.05));
-  group.add(
-    makeBox(
-      0.72,
-      0.032,
-      0.032,
-      new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45 }),
-      -0.02,
-      baseY + 0.18,
-      hd + 0.03,
     ),
   );
 }
@@ -213,85 +258,306 @@ function addTruckVehicle(
   z: number,
   rotY: number,
   baseY: number,
-  mode: 'cargo' | 'tanker' | 'military',
-  cabColor = 0xd97706,
-  cargoColor = 0xe2e8f0,
+  mode: 'cargo' | 'tanker' | 'military' | 'firetruck' | 'bucket',
+  cabColor = 0xb5853b,
+  cargoColor = 0xb8b5ab,
 ) {
   const trG = new THREE.Group();
   trG.position.set(x, baseY, z);
   trG.rotation.y = rotY;
-  const cabMat = new THREE.MeshStandardMaterial({ color: cabColor, roughness: 0.42, metalness: 0.35 });
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85, metalness: 0.5 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x162230, roughness: 0.14, metalness: 0.78 });
-  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.92 });
+  const cabMat = new THREE.MeshStandardMaterial({ color: cabColor, roughness: 0.52, metalness: 0.25 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.88, metalness: 0.45 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x24303a, roughness: 0.2, metalness: 0.55 });
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x181a1c, roughness: 0.94 });
   const cargoMat = new THREE.MeshStandardMaterial({
     color: cargoColor,
-    roughness: mode === 'tanker' ? 0.28 : 0.68,
-    metalness: mode === 'tanker' ? 0.65 : 0.18,
+    roughness: mode === 'tanker' ? 0.42 : 0.75,
+    metalness: mode === 'tanker' ? 0.45 : 0.15,
   });
 
-  // Chassis frame & cab
-  trG.add(makeBox(0.92, 0.05, 0.22, frameMat, 0, 0.075, 0));
-  trG.add(makeBox(0.28, 0.24, 0.24, cabMat, 0.32, 0.2, 0));
-  trG.add(makeBox(0.04, 0.11, 0.2, glassMat, 0.45, 0.24, 0));
-  trG.add(
-    makeBox(
-      0.02,
-      0.03,
-      0.045,
-      new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xfde047, emissiveIntensity: 0.8 }),
-      0.47,
-      0.13,
-      -0.07,
-      false,
-      false,
-    ),
-  );
-  trG.add(
-    makeBox(
-      0.02,
-      0.03,
-      0.045,
-      new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xfde047, emissiveIntensity: 0.8 }),
-      0.47,
-      0.13,
-      0.07,
-      false,
-      false,
-    ),
-  );
+  trG.add(makeBox(0.88, 0.048, 0.21, frameMat, 0, 0.072, 0));
+  trG.add(makeBox(0.26, 0.23, 0.23, cabMat, 0.3, 0.195, 0));
+  trG.add(makeBox(0.035, 0.1, 0.19, glassMat, 0.42, 0.23, 0));
 
   if (mode === 'tanker') {
-    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.64, 14), cargoMat);
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.6, 14), cargoMat);
     tank.rotation.z = Math.PI / 2;
-    tank.position.set(-0.16, 0.23, 0);
+    tank.position.set(-0.15, 0.22, 0);
     tank.castShadow = true;
     trG.add(tank);
-    // Top fuel filler domes
-    for (const dx of [-0.32, -0.16, 0.0]) {
-      const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.04, 8), frameMat);
-      dome.position.set(dx, 0.37, 0);
-      trG.add(dome);
-    }
+  } else if (mode === 'firetruck') {
+    trG.add(makeBox(0.6, 0.24, 0.24, cabMat, -0.15, 0.21, 0));
+    // White side locker panels & silver roof ladder
+    trG.add(makeBox(0.46, 0.13, 0.246, cargoMat, -0.15, 0.19, 0));
+    trG.add(makeBox(0.54, 0.035, 0.1, new THREE.MeshStandardMaterial({ color: 0xaab0b6, roughness: 0.48 }), -0.14, 0.35, 0));
+  } else if (mode === 'bucket') {
+    trG.add(makeBox(0.42, 0.12, 0.22, frameMat, -0.15, 0.15, 0));
+    const arm1 = makeBox(0.46, 0.045, 0.045, cabMat, -0.05, 0.3, 0);
+    arm1.rotation.z = 0.48;
+    trG.add(arm1);
+    trG.add(makeBox(0.13, 0.1, 0.13, cargoMat, 0.14, 0.42, 0));
   } else {
-    trG.add(makeBox(0.64, 0.25, 0.25, cargoMat, -0.16, 0.22, 0));
+    trG.add(makeBox(0.6, 0.24, 0.24, cargoMat, -0.15, 0.21, 0));
     if (mode === 'military') {
-      // Canvas ribs over cargo bed
-      for (const rx of [-0.38, -0.18, 0.02]) {
-        trG.add(makeBox(0.03, 0.27, 0.26, frameMat, rx, 0.225, 0));
+      for (const rx of [-0.36, -0.16, 0.04]) {
+        trG.add(makeBox(0.025, 0.25, 0.248, frameMat, rx, 0.215, 0));
       }
     }
   }
 
-  for (const wx of [-0.36, -0.18, 0.3]) {
-    for (const wz of [-0.12, 0.12]) {
-      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 10), wheelMat);
+  for (const wx of [-0.34, -0.16, 0.28]) {
+    for (const wz of [-0.115, 0.115]) {
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.038, 10), wheelMat);
       w.rotation.x = Math.PI / 2;
-      w.position.set(wx, 0.055, wz);
+      w.position.set(wx, 0.052, wz);
       trG.add(w);
     }
   }
   group.add(trG);
+}
+
+/** External spiral staircase rising around a vertical cylindrical tank. */
+function addExternalSpiralStair(
+  group: THREE.Group,
+  cx: number,
+  cz: number,
+  radius: number,
+  baseY: number,
+  topY: number,
+  steelMat: THREE.Material,
+  steps = 16,
+  arcStart = 0.2,
+  arcSpan = Math.PI * 1.15,
+) {
+  const stepH = (topY - baseY) / steps;
+  for (let i = 0; i < steps; i++) {
+    const t = (i + 0.5) / steps;
+    const ang = arcStart + t * arcSpan;
+    const sx = cx + Math.cos(ang) * (radius + 0.065);
+    const sz = cz + Math.sin(ang) * (radius + 0.065);
+    const sy = baseY + (i + 0.5) * stepH;
+
+    const tread = makeBox(0.12, 0.018, 0.075, steelMat, sx, sy, sz);
+    tread.rotation.y = -ang;
+    group.add(tread);
+
+    if (i % 3 === 0 || i === steps - 1) {
+      const postX = cx + Math.cos(ang) * (radius + 0.115);
+      const postZ = cz + Math.sin(ang) * (radius + 0.115);
+      group.add(makeBox(0.014, 0.11, 0.014, steelMat, postX, sy + 0.055, postZ, false, false));
+    }
+  }
+}
+
+/** Post-Soviet PO-2 diamond concrete perimeter fence with optional barbed wire, gate opening, & KPP booth. */
+function addPO2ConcreteFence(
+  group: THREE.Group,
+  w: number,
+  d: number,
+  baseY: number,
+  po2Mat: THREE.Material,
+  postMat: THREE.Material,
+  steelMat: THREE.Material,
+  opts: {
+    barbedWire?: boolean;
+    gateSide?: 'front' | 'none';
+    kppMat?: THREE.Material;
+    hazardMat?: THREE.Material;
+    addAntiRam?: boolean;
+  } = {},
+) {
+  const hw = w / 2;
+  const hd = d / 2;
+  const fh = 0.27;
+  const { barbedWire = true, gateSide = 'front', kppMat, hazardMat, addAntiRam = false } = opts;
+
+  // Back wall (-Z)
+  group.add(makeBox(w, fh, 0.042, po2Mat, 0, baseY + fh / 2, -hd));
+  // Left wall (-X)
+  group.add(makeBox(0.042, fh, d, po2Mat, -hw, baseY + fh / 2, 0));
+  // Right wall (+X)
+  group.add(makeBox(0.042, fh, d, po2Mat, hw, baseY + fh / 2, 0));
+
+  // Front wall (+Z) with or without central gate gap
+  if (gateSide === 'front') {
+    const segW = w * 0.34;
+    group.add(makeBox(segW, fh, 0.042, po2Mat, -hw + segW / 2, baseY + fh / 2, hd));
+    group.add(makeBox(segW, fh, 0.042, po2Mat, hw - segW / 2, baseY + fh / 2, hd));
+    // Sliding steel gate partially open + KPP checkpoint kiosk
+    group.add(makeBox(w * 0.26, fh * 0.9, 0.025, steelMat, -0.08, baseY + fh * 0.45, hd + 0.03));
+    if (kppMat) {
+      group.add(makeBox(0.36, 0.3, 0.28, kppMat, -0.68, baseY + 0.15, hd - 0.18));
+      group.add(makeBox(0.4, 0.035, 0.32, steelMat, -0.68, baseY + 0.315, hd - 0.18));
+    }
+    if (hazardMat) {
+      group.add(makeBox(0.68, 0.028, 0.028, hazardMat, 0.06, baseY + 0.19, hd + 0.08));
+    }
+    if (addAntiRam) {
+      for (const bx of [-0.42, 0.46]) {
+        group.add(makeBox(0.16, 0.11, 0.1, postMat, bx, baseY + 0.055, hd + 0.14));
+      }
+    }
+  } else {
+    group.add(makeBox(w, fh, 0.042, po2Mat, 0, baseY + fh / 2, hd));
+  }
+
+  // Concrete fence pillars
+  for (let i = 0; i <= 4; i++) {
+    const px = -hw + (w * i) / 4;
+    group.add(makeBox(0.065, fh + 0.04, 0.065, postMat, px, baseY + fh / 2 + 0.015, -hd));
+    if (gateSide !== 'front' || Math.abs(px) > w * 0.18) {
+      group.add(makeBox(0.065, fh + 0.04, 0.065, postMat, px, baseY + fh / 2 + 0.015, hd));
+    }
+  }
+  for (let i = 1; i <= 3; i++) {
+    const pz = -hd + (d * i) / 4;
+    group.add(makeBox(0.065, fh + 0.04, 0.065, postMat, -hw, baseY + fh / 2 + 0.015, pz));
+    group.add(makeBox(0.065, fh + 0.04, 0.065, postMat, hw, baseY + fh / 2 + 0.015, pz));
+  }
+
+  if (barbedWire) {
+    const wireY = baseY + fh + 0.045;
+    group.add(makeBox(w, 0.014, 0.014, steelMat, 0, wireY, -hd, false, false));
+    group.add(makeBox(0.014, 0.014, d, steelMat, -hw, wireY, 0, false, false));
+    group.add(makeBox(0.014, 0.014, d, steelMat, hw, wireY, 0, false, false));
+    if (gateSide === 'front') {
+      const segW = w * 0.34;
+      group.add(makeBox(segW, 0.014, 0.014, steelMat, -hw + segW / 2, wireY, hd, false, false));
+      group.add(makeBox(segW, 0.014, 0.014, steelMat, hw - segW / 2, wireY, hd, false, false));
+    } else {
+      group.add(makeBox(w, 0.014, 0.014, steelMat, 0, wireY, hd, false, false));
+    }
+  }
+}
+
+/** Double chain-link mesh fence + barbed-wire top for ammo depot / secured yards. */
+function addChainLinkDoubleFence(
+  group: THREE.Group,
+  wOuter: number,
+  dOuter: number,
+  baseY: number,
+  meshMat: THREE.Material,
+  postMat: THREE.Material,
+  gateSide: 'front' | 'none' = 'front',
+) {
+  for (const offset of [0, 0.16]) {
+    const w = wOuter - offset * 2;
+    const d = dOuter - offset * 2;
+    const hw = w / 2;
+    const hd = d / 2;
+    const fh = 0.25;
+    group.add(makeBox(w, fh, 0.016, meshMat, 0, baseY + fh / 2, -hd, false, false));
+    group.add(makeBox(0.016, fh, d, meshMat, -hw, baseY + fh / 2, 0, false, false));
+    group.add(makeBox(0.016, fh, d, meshMat, hw, baseY + fh / 2, 0, false, false));
+    if (gateSide === 'front') {
+      const segW = w * 0.34;
+      group.add(makeBox(segW, fh, 0.016, meshMat, -hw + segW / 2, baseY + fh / 2, hd, false, false));
+      group.add(makeBox(segW, fh, 0.016, meshMat, hw - segW / 2, baseY + fh / 2, hd, false, false));
+    } else {
+      group.add(makeBox(w, fh, 0.016, meshMat, 0, baseY + fh / 2, hd, false, false));
+    }
+    // Corner posts
+    for (const px of [-hw, 0, hw]) {
+      for (const pz of [-hd, 0, hd]) {
+        if (px === 0 && pz === 0) continue;
+        if (gateSide === 'front' && pz === hd && Math.abs(px) < 0.25) continue;
+        group.add(makeBox(0.03, fh + 0.05, 0.03, postMat, px, baseY + (fh + 0.05) / 2, pz));
+      }
+    }
+  }
+}
+
+/** Corrugated sheet-metal industrial fence with sliding gate. */
+function addCorrugatedFence(
+  group: THREE.Group,
+  w: number,
+  d: number,
+  baseY: number,
+  sheetMat: THREE.Material,
+  postMat: THREE.Material,
+  frontOpen = true,
+  backClosed = true,
+) {
+  const hw = w / 2;
+  const hd = d / 2;
+  const fh = 0.24;
+  if (backClosed) group.add(makeBox(w, fh, 0.028, sheetMat, 0, baseY + fh / 2, -hd));
+  group.add(makeBox(0.028, fh, d, sheetMat, -hw, baseY + fh / 2, 0));
+  group.add(makeBox(0.028, fh, d, sheetMat, hw, baseY + fh / 2, 0));
+  if (frontOpen) {
+    const segW = w * 0.33;
+    group.add(makeBox(segW, fh, 0.028, sheetMat, -hw + segW / 2, baseY + fh / 2, hd));
+    group.add(makeBox(segW, fh, 0.028, sheetMat, hw - segW / 2, baseY + fh / 2, hd));
+    // Sliding gate shifted slightly open
+    group.add(makeBox(w * 0.25, fh * 0.92, 0.026, postMat, -0.14, baseY + fh * 0.46, hd + 0.028));
+  } else {
+    group.add(makeBox(w, fh, 0.028, sheetMat, 0, baseY + fh / 2, hd));
+  }
+  for (const px of [-hw, -hw / 2, 0, hw / 2, hw]) {
+    if (backClosed) group.add(makeBox(0.04, fh + 0.03, 0.04, postMat, px, baseY + fh / 2, -hd));
+    if (!frontOpen || Math.abs(px) > w * 0.18) {
+      group.add(makeBox(0.04, fh + 0.03, 0.04, postMat, px, baseY + fh / 2, hd));
+    }
+  }
+}
+
+function addRooftopShaftsAndVents(
+  group: THREE.Group,
+  x: number,
+  topY: number,
+  z: number,
+  w: number,
+  d: number,
+  concreteMat: THREE.Material,
+  steelDarkMat: THREE.Material,
+) {
+  // Elevator machine penthouse + concrete vent stacks
+  group.add(makeBox(w * 0.26, 0.24, d * 0.3, concreteMat, x - w * 0.16, topY + 0.12, z));
+  group.add(makeBox(w * 0.28, 0.035, d * 0.32, steelDarkMat, x - w * 0.16, topY + 0.25, z));
+  for (const vx of [x + w * 0.14, x + w * 0.32]) {
+    group.add(makeBox(0.11, 0.16, 0.11, concreteMat, vx, topY + 0.08, z - d * 0.12));
+    group.add(makeBox(0.13, 0.025, 0.13, steelDarkMat, vx, topY + 0.17, z - d * 0.12));
+  }
+  // Rooftop antenna mast
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.014, 0.4, 6), steelDarkMat);
+  mast.position.set(x - w * 0.3, topY + 0.2, z + d * 0.2);
+  group.add(mast);
+}
+
+/** Open High-Voltage Switchgear Portal Gantry with suspended insulators + busbar wire. */
+function addHVPortalGantry(
+  group: THREE.Group,
+  x: number,
+  z: number,
+  baseY: number,
+  span: number,
+  height: number,
+  steelMat: THREE.Material,
+  insulatorMat: THREE.Material,
+  rotY = 0,
+  addTallPeaks = true,
+) {
+  const pg = new THREE.Group();
+  pg.position.set(x, baseY, z);
+  pg.rotation.y = rotY;
+  // Two lattice columns
+  for (const lx of [-span / 2, span / 2]) {
+    pg.add(makeBox(0.06, height, 0.06, steelMat, lx, height / 2, 0));
+    if (addTallPeaks) {
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.28, 4), steelMat);
+      spire.position.set(lx, height + 0.14, 0);
+      pg.add(spire);
+    }
+  }
+  // Crossbar truss
+  pg.add(makeBox(span + 0.08, 0.065, 0.065, steelMat, 0, height - 0.05, 0));
+  // 3 suspended phase insulator strings
+  for (const ix of [-span * 0.28, 0, span * 0.28]) {
+    const ins = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.19, 8), insulatorMat);
+    ins.position.set(ix, height - 0.16, 0);
+    pg.add(ins);
+  }
+  group.add(pg);
 }
 
 function addHelipadSpot(
@@ -300,1620 +566,1628 @@ function addHelipadSpot(
   padZ: number,
   baseY: number,
   asphaltMat: THREE.Material,
-  radius = 0.85,
+  radius = 0.72,
 ) {
-  const heliPad = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius + 0.04, 0.05, 24), asphaltMat);
-  heliPad.position.set(padX, baseY + 0.025, padZ);
+  const heliPad = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius + 0.03, 0.04, 24), asphaltMat);
+  heliPad.position.set(padX, baseY + 0.02, padZ);
   heliPad.receiveShadow = true;
   group.add(heliPad);
 
-  const ringMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55 });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(radius * 0.72, radius * 0.83, 24), ringMat);
+  const ringMat = new THREE.MeshStandardMaterial({ color: 0xb9963b, roughness: 0.78 });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(radius * 0.72, radius * 0.82, 24), ringMat);
   ring.rotation.x = -Math.PI / 2;
-  ring.position.set(padX, baseY + 0.055, padZ);
+  ring.position.set(padX, baseY + 0.044, padZ);
   group.add(ring);
 
-  const barL = radius * 0.58;
-  const barO = radius * 0.2;
-  group.add(makeBox(radius * 0.11, 0.012, barL, ringMat, padX - barO, baseY + 0.055, padZ, false, false));
-  group.add(makeBox(radius * 0.11, 0.012, barL, ringMat, padX + barO, baseY + 0.055, padZ, false, false));
-  group.add(makeBox(barO * 2.1, 0.012, radius * 0.11, ringMat, padX, baseY + 0.055, padZ, false, false));
-
-  const edgeLightMat = new THREE.MeshStandardMaterial({
-    color: 0x4ade80,
-    emissive: 0x22c55e,
-    emissiveIntensity: 1.0,
-  });
-  for (let a = 0; a < 6; a++) {
-    const ang = (a * Math.PI) / 3;
-    const lx = padX + Math.cos(ang) * (radius * 0.92);
-    const lz = padZ + Math.sin(ang) * (radius * 0.92);
-    group.add(makeBox(0.055, 0.035, 0.055, edgeLightMat, lx, baseY + 0.05, lz, false, false));
-  }
+  const barL = radius * 0.56;
+  const barO = radius * 0.19;
+  group.add(makeBox(radius * 0.1, 0.01, barL, ringMat, padX - barO, baseY + 0.044, padZ, false, false));
+  group.add(makeBox(radius * 0.1, 0.01, barL, ringMat, padX + barO, baseY + 0.044, padZ, false, false));
+  group.add(makeBox(barO * 2.1, 0.01, radius * 0.1, ringMat, padX, baseY + 0.044, padZ, false, false));
 }
 
-function addRooftopEquipment(
-  group: THREE.Group,
-  x: number,
-  topY: number,
-  z: number,
-  w: number,
-  d: number,
-  concreteMat: THREE.Material,
-  steelLightMat: THREE.Material,
-  steelDarkMat: THREE.Material,
-  solarMat?: THREE.Material,
-) {
-  // Elevator penthouse + louver trim
-  group.add(makeBox(w * 0.34, 0.26, d * 0.32, concreteMat, x - w * 0.14, topY + 0.13, z - d * 0.1));
-  group.add(makeBox(w * 0.36, 0.04, d * 0.34, steelDarkMat, x - w * 0.14, topY + 0.27, z - d * 0.1));
-  // Dual HVAC chiller condensers + vent stacks + ducting
-  for (const hx of [x + w * 0.18, x + w * 0.3]) {
-    group.add(makeBox(0.16, 0.12, 0.18, steelLightMat, hx, topY + 0.06, z + d * 0.16));
-    const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.02, 10), steelDarkMat);
-    fan.position.set(hx, topY + 0.125, z + d * 0.16);
-    group.add(fan);
-  }
-  group.add(makeBox(w * 0.26, 0.06, 0.08, steelLightMat, x + w * 0.02, topY + 0.04, z + d * 0.16));
-  // Rooftop telecom antenna mast + dish
-  const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.018, 0.44, 6), steelLightMat);
-  ant.position.set(x - w * 0.28, topY + 0.22, z + d * 0.22);
-  group.add(ant);
-  group.add(makeBox(0.05, 0.12, 0.03, steelDarkMat, x - w * 0.28, topY + 0.38, z + d * 0.24));
-  // Solar array panel tilted slightly if supplied
-  if (solarMat) {
-    const sp = makeBox(w * 0.38, 0.025, d * 0.28, solarMat, x + w * 0.16, topY + 0.08, z - d * 0.2);
-    sp.rotation.x = 0.26;
-    group.add(sp);
-  }
-}
+// ============================================================================
+// MAIN BUILDING BUILDER (16 INFRASTRUCTURE BUILDINGS + AIRFIELD)
+// ============================================================================
 
 export function buildBuilding3DGroup(id: BuildingId | 'airfield'): THREE.Group {
+  const tex = getPbrTextureSet();
+  const root = new THREE.Group();
+
+  // Shared muted post-Soviet matte material palette
+  const concreteMat = new THREE.MeshStandardMaterial({
+    map: tex.concreteMap,
+    bumpMap: tex.concreteBump,
+    bumpScale: 0.03,
+    roughness: 0.88,
+    metalness: 0.04,
+  });
+  const plinthRimMat = new THREE.MeshStandardMaterial({ color: 0x565550, roughness: 0.94, metalness: 0.02 });
+  const curbMat = new THREE.MeshStandardMaterial({ color: 0x939590, roughness: 0.9 });
+  const asphaltMat = new THREE.MeshStandardMaterial({ map: tex.asphaltMap, roughness: 0.92, metalness: 0.02 });
+  const turfMat = new THREE.MeshStandardMaterial({ map: tex.turfMap, roughness: 0.95, metalness: 0.01 });
+  const gravelMat = new THREE.MeshStandardMaterial({ map: tex.gravelYardMap, roughness: 0.95, metalness: 0.02 });
+  const corrugatedMat = new THREE.MeshStandardMaterial({
+    map: tex.corrugatedMap,
+    bumpMap: tex.corrugatedBump,
+    bumpScale: 0.035,
+    roughness: 0.62,
+    metalness: 0.45,
+  });
+  const sootMetalMat = new THREE.MeshStandardMaterial({
+    map: tex.sootMetalMap,
+    bumpMap: tex.corrugatedBump,
+    bumpScale: 0.032,
+    roughness: 0.72,
+    metalness: 0.4,
+  });
+  const brickMat = new THREE.MeshStandardMaterial({
+    map: tex.brickMap,
+    bumpMap: tex.brickBump,
+    bumpScale: 0.04,
+    roughness: 0.9,
+    metalness: 0.03,
+  });
+  const windowWallMat = new THREE.MeshStandardMaterial({
+    map: tex.windowFacadeMap,
+    bumpMap: tex.windowFacadeBump,
+    bumpScale: 0.045,
+    roughness: 0.76,
+    metalness: 0.08,
+  });
+  const sovietPanelMat = new THREE.MeshStandardMaterial({
+    map: tex.sovietPanelMap,
+    bumpMap: tex.sovietPanelBump,
+    bumpScale: 0.048,
+    roughness: 0.86,
+    metalness: 0.04,
+  });
+  const roofDarkMat = new THREE.MeshStandardMaterial({
+    map: tex.roofGravelMap,
+    roughness: 0.92,
+    metalness: 0.05,
+  });
+  const po2Mat = new THREE.MeshStandardMaterial({
+    map: tex.po2FenceMap,
+    bumpMap: tex.po2FenceBump,
+    bumpScale: 0.04,
+    roughness: 0.9,
+    metalness: 0.02,
+  });
+  const chainLinkMat = new THREE.MeshStandardMaterial({
+    map: tex.chainLinkMap,
+    transparent: true,
+    alphaTest: 0.25,
+    side: THREE.DoubleSide,
+    roughness: 0.68,
+    metalness: 0.48,
+  });
+  const steelDarkMat = new THREE.MeshStandardMaterial({ color: 0x3b4045, roughness: 0.66, metalness: 0.55 });
+  const steelLightMat = new THREE.MeshStandardMaterial({ color: 0x7b8086, roughness: 0.56, metalness: 0.55 });
+  const rustyPipeMat = new THREE.MeshStandardMaterial({ color: 0x6b4735, roughness: 0.78, metalness: 0.42 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x70563c, roughness: 0.9 });
+  const tankMat = new THREE.MeshStandardMaterial({
+    map: tex.tankWeatherMap,
+    bumpMap: tex.tankWeatherBump,
+    bumpScale: 0.025,
+    roughness: 0.58,
+    metalness: 0.35,
+  });
+  const smokestackMat = new THREE.MeshStandardMaterial({ map: tex.smokestackMap, roughness: 0.86 });
+  const hazardMat = new THREE.MeshStandardMaterial({ map: tex.hazardMap, roughness: 0.65 });
+  const roadLineMat = new THREE.MeshStandardMaterial({ color: 0xc8c7be, roughness: 0.85 });
+  const ceramicMat = new THREE.MeshStandardMaterial({ color: 0x745848, roughness: 0.42, metalness: 0.1 });
+  const glassInsulatorMat = new THREE.MeshStandardMaterial({ color: 0x5c7672, roughness: 0.35, metalness: 0.2 });
+
+  const BASE = 4.8;
+
+  // --------------------------------------------------------------------------
+  // 1. ЖИЛОЙ КВАРТАЛ — Two 9-story Soviet panel blocks + courtyard, playground, lawns, benches & low fence
+  // --------------------------------------------------------------------------
+  if (id === 'residential') {
+    addSquarePlinth(root, BASE, asphaltMat, plinthRimMat, 0.16);
+    const panelGrey = new THREE.MeshStandardMaterial({ color: 0x8b8c87, roughness: 0.88 });
+    const balconyGlaze = new THREE.MeshStandardMaterial({ color: 0x3f4c54, roughness: 0.32, metalness: 0.35 });
+    const balconyWood = new THREE.MeshStandardMaterial({ color: 0x6a503a, roughness: 0.88 });
+    const lawnFenceMat = new THREE.MeshStandardMaterial({ color: 0x354738, roughness: 0.72, metalness: 0.4 });
+    const slideMat = new THREE.MeshStandardMaterial({ color: 0x9c6234, roughness: 0.65 });
+
+    // Courtyard sidewalks along blocks + parking stall markings in center-front
+    root.add(makeBox(1.55, 0.01, 0.045, roadLineMat, 0.35, 0.166, 1.56, false, false));
+    for (const px of [-0.28, 0.12, 0.52, 0.92]) {
+      root.add(makeBox(0.04, 0.01, 0.44, roadLineMat, px, 0.166, 1.82, false, false));
+    }
+    addTinyCar(root, -0.08, 1.82, 0x5b656e, Math.PI / 2, 0.16);
+    addTinyCar(root, 0.72, 1.82, 0x735244, Math.PI / 2, 0.16);
+
+    // Two green courtyard lawns with curbs, trees, benches & low dark-green perimeter lawn railings
+    for (const [lx, lz, lw, ld] of [
+      [0.32, -0.2, 1.48, 1.18],
+      [-1.12, 1.42, 1.15, 0.96],
+    ]) {
+      addCurbRect(root, lx, lz, lw + 0.04, ld + 0.04, 0.16, curbMat);
+      root.add(makeBox(lw, 0.03, ld, turfMat, lx, 0.175, lz, false, true));
+      addLowYardFence(root, lx, lz, lw - 0.04, ld - 0.04, 0.19, lawnFenceMat);
+    }
+
+    // Playground inside central courtyard lawn
+    root.add(makeBox(0.58, 0.035, 0.44, new THREE.MeshStandardMaterial({ color: 0x968566, roughness: 0.95 }), 0.1, 0.2, -0.15)); // sandbox
+    root.add(makeBox(0.18, 0.22, 0.18, slideMat, 0.62, 0.3, -0.25)); // play house
+    const slide = makeBox(0.28, 0.03, 0.12, steelLightMat, 0.8, 0.24, -0.25);
+    slide.rotation.z = -0.5;
+    root.add(slide);
+    // Swing frame
+    root.add(makeBox(0.32, 0.025, 0.025, steelDarkMat, 0.42, 0.44, 0.14));
+    root.add(makeBox(0.025, 0.26, 0.025, steelDarkMat, 0.27, 0.31, 0.14));
+    root.add(makeBox(0.025, 0.26, 0.025, steelDarkMat, 0.57, 0.31, 0.14));
+
+    // Trees, yard benches, trash bins, manhole & streetlamp
+    add3DTree(root, -1.28, 1.46, 1.0, 0.18);
+    add3DTree(root, -0.82, 1.25, 0.82, 0.18);
+    add3DTree(root, 0.84, 0.14, 0.95, 0.18);
+    addBench(root, -0.15, 0.52, 0, 0.16, woodMat, steelDarkMat);
+    addBench(root, 0.72, 0.52, 0, 0.16, woodMat, steelDarkMat);
+    addTrashBin(root, 0.04, 0.52, 0.16, steelDarkMat);
+    addManholeHatch(root, -0.45, 0.88, 0.16, concreteMat, steelDarkMat);
+    addStreetLight(root, -0.45, 1.42, 0.16, steelDarkMat, 1, 0, 0.68);
+
+    // Helper for 9-story Soviet panel block with balconies, mixed glazing & entrance canopies
+    const buildNineStoryPanel = (bx: number, bz: number, bw: number, bd: number, rotY: number) => {
+      const bg = new THREE.Group();
+      bg.position.set(bx, 0.16, bz);
+      bg.rotation.y = rotY;
+      const bh = 1.98;
+      bg.add(makeBox(bw, bh, bd, sovietPanelMat, 0, bh / 2, 0));
+      // Ground plinth band + roof cornice + ruberoid roof parapet
+      bg.add(makeBox(bw + 0.04, 0.14, bd + 0.04, panelGrey, 0, 0.07, 0));
+      bg.add(makeBox(bw + 0.04, 0.09, bd + 0.04, roofDarkMat, 0, bh + 0.045, 0));
+      addRooftopShaftsAndVents(bg, 0, bh + 0.09, 0, bw, bd, panelGrey, steelDarkMat);
+
+      // 2 Entrance porches (подъезды) facing courtyard (+Z side) with concrete canopies + steps
+      for (const px of [-bw * 0.25, bw * 0.25]) {
+        bg.add(makeBox(0.28, 0.24, 0.04, steelDarkMat, px, 0.14, bd / 2 + 0.02));
+        bg.add(makeBox(0.38, 0.05, 0.22, panelGrey, px, 0.29, bd / 2 + 0.11)); // canopy
+        bg.add(makeBox(0.36, 0.06, 0.18, concreteMat, px, 0.03, bd / 2 + 0.1)); // steps
+      }
+
+      // Glazed & unglazed projecting balconies across floors 2-9
+      const floors = 8;
+      for (let f = 1; f < floors; f++) {
+        const fy = 0.28 + f * 0.215;
+        for (const bxOff of [-bw * 0.34, -bw * 0.04, bw * 0.3]) {
+          const isGlazed = (f + Math.round(bxOff * 10)) % 3 !== 0;
+          const isWoodClad = (f * 3 + Math.round(bxOff * 5)) % 4 === 0;
+          bg.add(makeBox(0.34, 0.03, 0.14, panelGrey, bxOff, fy - 0.06, bd / 2 + 0.07));
+          bg.add(
+            makeBox(
+              0.34,
+              0.085,
+              0.03,
+              isWoodClad ? balconyWood : panelGrey,
+              bxOff,
+              fy - 0.015,
+              bd / 2 + 0.13,
+            ),
+          );
+          if (isGlazed) {
+            bg.add(makeBox(0.32, 0.08, 0.11, balconyGlaze, bxOff, fy + 0.06, bd / 2 + 0.065));
+          }
+        }
+      }
+      root.add(bg);
+    };
+
+    // Building 1 (North back block facing courtyard) + Building 2 (West block perpendicular)
+    buildNineStoryPanel(0.32, -1.48, 2.75, 0.82, 0);
+    buildNineStoryPanel(-1.55, -0.35, 2.15, 0.8, Math.PI / 2);
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 2. ПРОМЫШЛЕННЫЙ ЗАВОД — Concrete+Brick hall, skylights, red-white smokestack, pipes, truck & PO-2 fence
+  // --------------------------------------------------------------------------
+  if (id === 'factory') {
+    addSquarePlinth(root, BASE, concreteMat, plinthRimMat, 0.16);
+    const hallGrey = new THREE.MeshStandardMaterial({ color: 0x767b7e, roughness: 0.86 });
+
+    // Main factory hall (concrete frame + brick lower walls + ribbed roof + sawtooth skylights)
+    root.add(makeBox(2.35, 0.38, 1.55, brickMat, -0.42, 0.35, -0.68));
+    root.add(makeBox(2.38, 0.56, 1.58, hallGrey, -0.42, 0.82, -0.68));
+    root.add(makeBox(2.44, 0.07, 1.64, corrugatedMat, -0.42, 1.13, -0.68));
+    for (const sx of [-1.15, -0.42, 0.31]) {
+      root.add(makeBox(0.38, 0.16, 1.32, windowWallMat, sx, 1.24, -0.68));
+      root.add(makeBox(0.42, 0.04, 1.36, steelDarkMat, sx, 1.33, -0.68));
+    }
+    // Loading bay doors & concrete loading ramp on front (+Z) side
+    root.add(makeBox(1.8, 0.14, 0.34, concreteMat, -0.5, 0.23, 0.22));
+    for (const gx of [-1.05, -0.45, 0.15]) {
+      root.add(makeBox(0.36, 0.36, 0.04, corrugatedMat, gx, 0.46, 0.1));
+    }
+
+    // Tall red-white aviation-banded brick smokestack + boiler house annex
+    root.add(makeBox(0.75, 0.62, 0.72, brickMat, 1.35, 0.47, -1.08));
+    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.2, 2.38, 14), smokestackMat);
+    stack.position.set(1.5, 1.35, -1.08);
+    stack.castShadow = true;
+    root.add(stack);
+    // Breeching flue duct connecting hall/boiler to stack
+    root.add(makeBox(0.68, 0.22, 0.22, steelDarkMat, 1.05, 0.72, -1.08));
+
+    // Rusty overhead pipe bridge & surface pipes + valves
+    for (const pz of [-0.08, 0.02]) {
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 1.15, 8), rustyPipeMat);
+      pipe.rotation.z = Math.PI / 2;
+      pipe.position.set(1.3, 0.52, pz);
+      pipe.castShadow = true;
+      root.add(pipe);
+    }
+    for (const px of [0.85, 1.75]) {
+      root.add(makeBox(0.06, 0.42, 0.22, steelDarkMat, px, 0.37, -0.03));
+    }
+
+    // Wooden pallets & stacked crates + truck backed at loading dock + manhole
+    for (const [px, pz] of [
+      [1.1, 0.85],
+      [1.42, 0.85],
+      [1.1, 1.18],
+    ]) {
+      root.add(makeBox(0.24, 0.04, 0.22, woodMat, px, 0.18, pz));
+      root.add(makeBox(0.19, 0.14, 0.17, new THREE.MeshStandardMaterial({ color: 0x876c4a, roughness: 0.88 }), px, 0.27, pz));
+    }
+    addTruckVehicle(root, -0.45, 0.88, -Math.PI / 2, 0.16, 'cargo', 0x5c6670, 0xaba79d);
+    addManholeHatch(root, 0.45, 1.18, 0.16, concreteMat, steelDarkMat);
+    addStreetLight(root, 1.82, 1.75, 0.16, steelDarkMat, -1, 0);
+
+    // Perimeter Soviet PO-2 diamond concrete fence with barbed wire, gate & checkpoint kiosk
+    addPO2ConcreteFence(root, 4.45, 4.45, 0.16, po2Mat, concreteMat, steelDarkMat, {
+      barbedWire: true,
+      gateSide: 'front',
+      kppMat: brickMat,
+      hazardMat,
+    });
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 3. АЗС (ЗАПРАВКА) — Canopy, 4 fuel dispensers, panoramic shop, price stele, hatches, curbs & low fence
+  // --------------------------------------------------------------------------
+  if (id === 'gas-station') {
+    addSquarePlinth(root, BASE, asphaltMat, plinthRimMat, 0.16);
+    const fasciaMat = new THREE.MeshStandardMaterial({ color: 0x43574b, roughness: 0.58, metalness: 0.2 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0xb68a36, roughness: 0.62 });
+    const shopGlass = new THREE.MeshStandardMaterial({ color: 0x2c3c46, roughness: 0.18, metalness: 0.55 });
+    const canopyTop = new THREE.MeshStandardMaterial({ color: 0xc2c3bd, roughness: 0.65 });
+    const lowRailMat = new THREE.MeshStandardMaterial({ color: 0x4e5459, roughness: 0.65, metalness: 0.45 });
+
+    // Lane entrance/exit white road markings & concrete curbs
+    addCurbRect(root, 0, 0, 4.55, 4.55, 0.16, curbMat, 0.04);
+    for (const lx of [-1.25, 0.85]) {
+      root.add(makeBox(0.06, 0.008, 1.4, roadLineMat, lx, 0.165, 1.45, false, false));
+    }
+
+    // Main station shop building (rear-left) with panoramic storefront glass + AC unit
+    root.add(makeBox(1.95, 0.56, 1.05, concreteMat, -0.55, 0.44, -1.28));
+    root.add(makeBox(1.55, 0.36, 0.05, shopGlass, -0.55, 0.38, -0.75));
+    root.add(makeBox(2.04, 0.1, 1.14, fasciaMat, -0.55, 0.76, -1.28));
+    root.add(makeBox(0.24, 0.14, 0.22, steelLightMat, -1.1, 0.88, -1.42)); // rooftop HVAC
+
+    // Forecourt canopy on 4 steel columns covering 2 pump islands (4 fuel dispensers)
+    root.add(makeBox(2.65, 0.09, 1.75, canopyTop, -0.25, 1.04, 0.38));
+    root.add(makeBox(2.69, 0.06, 1.79, fasciaMat, -0.25, 1.02, 0.38));
+    root.add(makeBox(2.71, 0.025, 1.81, trimMat, -0.25, 1.06, 0.38));
+    for (const [cx, cz] of [
+      [-1.05, -0.15],
+      [0.55, -0.15],
+      [-1.05, 0.92],
+      [0.55, 0.92],
+    ]) {
+      root.add(makeBox(0.11, 0.86, 0.11, steelLightMat, cx, 0.59, cz));
+    }
+
+    // Two pump islands with 4 dispensers, crash bollards & trash bins
+    for (const iz of [-0.08, 0.82]) {
+      root.add(makeBox(2.05, 0.06, 0.36, curbMat, -0.25, 0.19, iz));
+      for (const px of [-0.68, 0.18]) {
+        root.add(makeBox(0.22, 0.28, 0.14, canopyTop, px, 0.36, iz));
+        root.add(makeBox(0.23, 0.06, 0.15, fasciaMat, px, 0.47, iz));
+      }
+      // Yellow-black crash bollards at island ends + trash bin
+      for (const bx of [-1.22, 0.72]) {
+        const bol = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.18, 8), hazardMat);
+        bol.position.set(bx, 0.26, iz);
+        root.add(bol);
+      }
+      addTrashBin(root, -0.25, iz, 0.22, steelDarkMat);
+    }
+
+    // Price pylon stele near entrance road + underground tank hatches + parked car refueling
+    root.add(makeBox(0.28, 1.08, 0.12, fasciaMat, 1.68, 0.7, 1.48));
+    root.add(makeBox(0.22, 0.54, 0.13, steelDarkMat, 1.68, 0.76, 1.48));
+    for (const hz of [-0.95, -0.58, -0.21]) {
+      addManholeHatch(root, 1.58, hz, 0.16, concreteMat, steelDarkMat);
+    }
+    addTinyCar(root, -0.22, 0.36, 0x5c6870, 0, 0.16);
+    addLowYardFence(root, 0, -2.18, 4.4, 0.04, 0.16, lowRailMat);
+    addLowYardFence(root, -2.18, 0, 0.04, 4.4, 0.16, lowRailMat);
+    addLowYardFence(root, 2.18, 0, 0.04, 4.4, 0.16, lowRailMat);
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 4. НЕФТЕБАЗА / НПЗ — 4 large vertical steel tanks w/ spiral stairs & rust, manifold pipes & bund walls
+  // --------------------------------------------------------------------------
+  if (id === 'oil-depot') {
+    addSquarePlinth(root, BASE, gravelMat, plinthRimMat, 0.16);
+    const valveRedMat = new THREE.MeshStandardMaterial({ color: 0x7c342e, roughness: 0.65 });
+
+    // Concrete containment bund wall around tank farm
+    addCurbRect(root, -0.35, -0.25, 3.25, 3.25, 0.16, concreteMat, 0.22);
+    root.add(makeBox(3.2, 0.03, 3.2, concreteMat, -0.35, 0.175, -0.25, false, true));
+
+    // 4 large cylindrical storage tanks with rust streaks, roof guardrails & spiral staircases
+    for (const [tx, tz, stairAngle] of [
+      [-1.12, -1.02, 0.4],
+      [0.42, -1.02, 0.6],
+      [-1.12, 0.52, -0.3],
+      [0.42, 0.52, 0.1],
+    ]) {
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.92, 24), tankMat);
+      tank.position.set(tx, 0.65, tz);
+      tank.castShadow = true;
+      tank.receiveShadow = true;
+      root.add(tank);
+
+      const coneRoof = new THREE.Mesh(new THREE.ConeGeometry(0.59, 0.13, 24), tankMat);
+      coneRoof.position.set(tx, 1.175, tz);
+      coneRoof.castShadow = true;
+      root.add(coneRoof);
+
+      // Top safety handrail ring + roof hatch
+      const rail = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.012, 6, 20), steelDarkMat);
+      rail.rotation.x = Math.PI / 2;
+      rail.position.set(tx, 1.19, tz);
+      root.add(rail);
+      addManholeHatch(root, tx + 0.18, tz + 0.15, 1.13, steelDarkMat, rustyPipeMat);
+
+      addExternalSpiralStair(root, tx, tz, 0.58, 0.19, 1.14, steelDarkMat, 14, stairAngle, Math.PI * 1.1);
+    }
+
+    // Piping manifold + shutoff valves between tank rows & pump station
+    for (const px of [-0.36, -0.28]) {
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 2.7, 8), steelLightMat);
+      pipe.rotation.x = Math.PI / 2;
+      pipe.position.set(px, 0.3, -0.25);
+      root.add(pipe);
+    }
+    for (const vz of [-0.85, 0.35, 1.48]) {
+      const vw = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.025, 10), valveRedMat);
+      vw.position.set(-0.32, 0.37, vz);
+      root.add(vw);
+    }
+
+    // Pump station building + fuel tanker loading bay
+    root.add(makeBox(0.75, 0.42, 0.95, brickMat, 1.62, 0.37, -0.82));
+    root.add(makeBox(0.8, 0.05, 1.0, roofDarkMat, 1.62, 0.605, -0.82));
+    addTruckVehicle(root, 1.62, 0.82, Math.PI / 2, 0.16, 'tanker', 0x5c646b, 0xbabcb6);
+    addManholeHatch(root, 1.25, 1.55, 0.16, concreteMat, steelDarkMat);
+
+    // Perimeter solid concrete fence with barbed wire & corner floodlight masts
+    addPO2ConcreteFence(root, 4.46, 4.46, 0.16, po2Mat, concreteMat, steelDarkMat, {
+      barbedWire: true,
+      gateSide: 'front',
+      kppMat: concreteMat,
+    });
+    for (const [mx, mz] of [
+      [-1.98, -1.98],
+      [1.98, -1.98],
+      [1.98, 1.98],
+    ]) {
+      addStreetLight(root, mx, mz, 0.16, steelDarkMat, mx > 0 ? -1 : 1, mz > 0 ? -1 : 1, 1.15);
+    }
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 5. ТЭС (ЭЛЕКТРОСТАНЦИЯ) — Turbine/boiler hall, 2 hyperbolic cooling towers, stack, switchgear & barbed fence
+  // --------------------------------------------------------------------------
+  if (id === 'power-plant') {
+    addSquarePlinth(root, BASE, concreteMat, plinthRimMat, 0.16);
+    const towerConcrete = new THREE.MeshStandardMaterial({
+      map: tex.concreteMap,
+      color: 0x999993,
+      roughness: 0.9,
+      side: THREE.DoubleSide,
+    });
+    const insulatedPipe = new THREE.MeshStandardMaterial({ color: 0x8f9294, roughness: 0.62 });
+
+    // Hyperbolic concrete cooling tower generator
+    const buildCoolingTower = (cx: number, cz: number) => {
+      const pts: THREE.Vector2[] = [];
+      for (let i = 0; i <= 14; i++) {
+        const t = i / 14;
+        const r = 0.29 + Math.pow(t - 0.68, 2) * 0.42;
+        pts.push(new THREE.Vector2(r, 0.14 + t * 1.48));
+      }
+      const tower = new THREE.Mesh(new THREE.LatheGeometry(pts, 24), towerConcrete);
+      tower.position.set(cx, 0.16, cz);
+      tower.castShadow = true;
+      tower.receiveShadow = true;
+      root.add(tower);
+
+      // Dark basin + concrete V-columns supporting shell rim
+      const basin = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.53, 0.08, 20), asphaltMat);
+      basin.position.set(cx, 0.2, cz);
+      root.add(basin);
+      for (let k = 0; k < 10; k++) {
+        const a = (k / 10) * Math.PI * 2;
+        const strut = makeBox(0.032, 0.18, 0.032, concreteMat, cx + Math.cos(a) * 0.44, 0.25, cz + Math.sin(a) * 0.44);
+        strut.rotation.z = Math.cos(a) * 0.22;
+        root.add(strut);
+      }
+    };
+
+    buildCoolingTower(-1.35, -1.2);
+    buildCoolingTower(-0.1, -1.32);
+
+    // Massive Turbine & Boiler Hall (concrete + corrugated sandwich cladding)
+    root.add(makeBox(1.88, 0.72, 1.25, concreteMat, 0.98, 0.52, -0.58));
+    root.add(makeBox(1.92, 0.46, 1.28, corrugatedMat, 0.98, 1.08, -0.58));
+    root.add(makeBox(1.96, 0.06, 1.32, roofDarkMat, 0.98, 1.33, -0.58));
+    root.add(makeBox(1.45, 0.22, 0.75, windowWallMat, 0.98, 0.62, 0.05));
+
+    // Tall flue smokestack + steam pipes connecting boiler hall
+    const flue = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.19, 2.52, 14), smokestackMat);
+    flue.position.set(1.68, 1.42, -1.55);
+    flue.castShadow = true;
+    root.add(flue);
+
+    const pipe1 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.55, 8), insulatedPipe);
+    pipe1.rotation.z = Math.PI / 2;
+    pipe1.position.set(-0.45, 0.72, -0.58);
+    root.add(pipe1);
+
+    // Open High-Voltage Switchgear Yard (ОРУ) on crushed gravel pad in foreground
+    root.add(makeBox(2.9, 0.03, 1.45, gravelMat, -0.25, 0.175, 1.05, false, true));
+    addHVPortalGantry(root, -0.85, 0.78, 0.19, 1.05, 0.72, steelLightMat, ceramicMat, 0);
+    addHVPortalGantry(root, 0.55, 0.78, 0.19, 1.05, 0.72, steelLightMat, ceramicMat, 0);
+    // Overhead switchgear conductors
+    for (const bx of [-1.14, -0.85, -0.56, 0.26, 0.55, 0.84]) {
+      root.add(makeBox(0.012, 0.012, 0.62, steelDarkMat, bx, 0.76, 1.05, false, false));
+    }
+    // Step-up transformers near turbine hall
+    for (const tx of [-0.55, 0.65]) {
+      root.add(makeBox(0.36, 0.32, 0.28, steelDarkMat, tx, 0.34, 0.35));
+    }
+    addManholeHatch(root, 1.48, 0.88, 0.16, concreteMat, steelDarkMat);
+
+    addPO2ConcreteFence(root, 4.46, 4.46, 0.16, po2Mat, concreteMat, steelDarkMat, {
+      barbedWire: true,
+      gateSide: 'front',
+      kppMat: concreteMat,
+    });
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 6. СКЛАД БК / АРСЕНАЛ — Earth-bermed arched bunkers + crates under camo net + fire shield + watchtower + double chain-link
+  // --------------------------------------------------------------------------
+  if (id === 'ammo-depot') {
+    addSquarePlinth(root, BASE, turfMat, plinthRimMat, 0.16);
+    const doorMat = new THREE.MeshStandardMaterial({ color: 0x3b4438, roughness: 0.76, metalness: 0.4 });
+    const crateMat = new THREE.MeshStandardMaterial({ color: 0x675b40, roughness: 0.9 });
+    const camoMat = new THREE.MeshStandardMaterial({
+      map: tex.camoNetMap,
+      transparent: true,
+      alphaTest: 0.25,
+      side: THREE.DoubleSide,
+      roughness: 0.92,
+    });
+    const fireBoardMat = new THREE.MeshStandardMaterial({ color: 0x8b332c, roughness: 0.7 });
+
+    // Concrete access drive & loading apron
+    root.add(makeBox(4.0, 0.025, 0.95, concreteMat, 0, 0.172, 1.12, false, true));
+
+    // Earth-bermed arched concrete storage bunkers (2 parallel caponiers)
+    const capShape = new THREE.Shape();
+    capShape.moveTo(-0.56, 0);
+    capShape.absarc(0, 0, 0.56, Math.PI, 0, true);
+    capShape.lineTo(0.56, 0);
+    capShape.closePath();
+    const moundGeo = new THREE.ExtrudeGeometry(capShape, { depth: 1.55, bevelEnabled: false });
+
+    for (const bx of [-1.08, 0.55]) {
+      const berm = new THREE.Mesh(moundGeo, turfMat);
+      berm.position.set(bx, 0.16, -1.68);
+      berm.castShadow = true;
+      berm.receiveShadow = true;
+      root.add(berm);
+
+      // Concrete portal headwall + recessed steel blast doors
+      root.add(makeBox(0.92, 0.52, 0.12, concreteMat, bx, 0.42, -0.13));
+      root.add(makeBox(0.52, 0.36, 0.05, doorMat, bx, 0.34, -0.06));
+      // Vent pipe on top of earthen berm + lightning rod mast
+      const vent = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.26, 8), steelDarkMat);
+      vent.position.set(bx, 0.78, -0.92);
+      root.add(vent);
+      const lRod = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.018, 1.05, 6), steelLightMat);
+      lRod.position.set(bx + 0.38, 0.78, -1.38);
+      root.add(lRod);
+    }
+
+    // Open concrete storage pad with wooden ammo crates under draped camo netting
+    for (let cx = -1.32; cx <= -0.58; cx += 0.26) {
+      for (let cz = 0.88; cz <= 1.32; cz += 0.22) {
+        root.add(makeBox(0.2, 0.14, 0.16, crateMat, cx, 0.255, cz));
+      }
+    }
+    const netGeo = new THREE.PlaneGeometry(1.12, 0.85, 6, 6);
+    const net = new THREE.Mesh(netGeo, camoMat);
+    net.rotation.x = -Math.PI / 2;
+    net.position.set(-0.95, 0.46, 1.1);
+    net.castShadow = true;
+    root.add(net);
+    for (const [px, pz] of [
+      [-1.46, 0.7],
+      [-0.44, 0.7],
+      [-1.46, 1.5],
+      [-0.44, 1.5],
+    ]) {
+      root.add(makeBox(0.025, 0.3, 0.025, woodMat, px, 0.31, pz));
+    }
+
+    // Red fire-safety tool shield + Guard Watchtower
+    root.add(makeBox(0.18, 0.22, 0.04, fireBoardMat, 0.05, 0.32, 0.62));
+    // Watchtower on corner
+    for (const [wx, wz] of [
+      [1.45, 0.45],
+      [1.79, 0.45],
+      [1.45, 0.79],
+      [1.79, 0.79],
+    ]) {
+      root.add(makeBox(0.035, 0.68, 0.035, steelDarkMat, wx, 0.5, wz));
+    }
+    root.add(makeBox(0.46, 0.32, 0.46, concreteMat, 1.62, 0.96, 0.62));
+    root.add(makeBox(0.54, 0.06, 0.54, roofDarkMat, 1.62, 1.15, 0.62));
+
+    addChainLinkDoubleFence(root, 4.46, 4.46, 0.16, chainLinkMat, steelDarkMat, 'front');
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 7. МОРСКОЙ / РЕЧНОЙ ПОРТ — Quay w/ bollards & fenders, moored ship, rusty portal crane, rails, containers, corrugated fence
+  // --------------------------------------------------------------------------
+  if (id === 'port') {
+    const waterMat = new THREE.MeshStandardMaterial({
+      map: tex.waterMap,
+      bumpMap: tex.waterBump,
+      bumpScale: 0.03,
+      roughness: 0.34,
+      metalness: 0.25,
+    });
+    const quayFloorMat = concreteMat;
+    const craneOchre = new THREE.MeshStandardMaterial({ color: 0xa47936, roughness: 0.64, metalness: 0.35 });
+    const railBedMat = new THREE.MeshStandardMaterial({ map: tex.railTrackMap, roughness: 0.85 });
+    const hullMat = new THREE.MeshStandardMaterial({ color: 0x3b3d40, roughness: 0.74 });
+    const hullRustMat = new THREE.MeshStandardMaterial({ color: 0x6c3d32, roughness: 0.82 });
+    const cMatA = new THREE.MeshStandardMaterial({ color: 0x744337, roughness: 0.76 });
+    const cMatB = new THREE.MeshStandardMaterial({ color: 0x455868, roughness: 0.76 });
+    const cMatC = new THREE.MeshStandardMaterial({ color: 0x4f5b46, roughness: 0.76 });
+    const fenderMat = new THREE.MeshStandardMaterial({ color: 0x202224, roughness: 0.92 });
+
+    // Square plinth split between water basin (front +Z) & reinforced concrete quay (back -Z)
+    addSquarePlinth(root, BASE, waterMat, plinthRimMat, 0.14);
+    root.add(makeBox(4.74, 0.18, 2.82, quayFloorMat, 0, 0.22, -0.96, false, true));
+
+    // Quay edge mooring bollards & black rubber dock fenders
+    for (const bx of [-1.75, -0.65, 0.45, 1.55]) {
+      const bol = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.11, 8), steelDarkMat);
+      bol.position.set(bx, 0.36, 0.36);
+      root.add(bol);
+      const fend = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.22, 8), fenderMat);
+      fend.rotation.z = Math.PI / 2;
+      fend.position.set(bx + 0.35, 0.24, 0.46);
+      root.add(fend);
+    }
+
+    // Rail tracks along quay wall + warehouse + stacked containers
+    root.add(makeBox(4.4, 0.015, 0.34, railBedMat, 0, 0.318, 0.02, false, true));
+    root.add(makeBox(1.58, 0.56, 1.05, corrugatedMat, -1.28, 0.59, -1.32));
+    root.add(makeBox(1.64, 0.06, 1.1, roofDarkMat, -1.28, 0.9, -1.32));
+    for (let i = 0; i < 6; i++) {
+      const cx = 0.22 + (i % 3) * 0.56;
+      const cz = i < 3 ? -1.48 : -1.08;
+      const cm = i % 3 === 0 ? cMatA : i % 3 === 1 ? cMatB : cMatC;
+      root.add(makeBox(0.48, 0.22, 0.24, cm, cx, 0.42, cz));
+      if (i % 2 === 0) root.add(makeBox(0.48, 0.22, 0.24, cMatB, cx, 0.64, cz));
+    }
+
+    // Large weathered ochre portal dock crane straddling quay rails
+    for (const lx of [-0.35, 0.28]) {
+      root.add(makeBox(0.08, 0.85, 0.08, craneOchre, lx, 0.72, -0.18));
+      root.add(makeBox(0.08, 0.85, 0.08, craneOchre, lx, 0.72, 0.24));
+    }
+    root.add(makeBox(0.72, 0.14, 0.54, craneOchre, -0.04, 1.18, 0.03));
+    root.add(makeBox(0.28, 0.24, 0.28, craneOchre, -0.04, 1.37, 0.03));
+    const boom = makeBox(0.11, 0.12, 1.65, craneOchre, -0.04, 1.56, 0.65);
+    boom.rotation.x = 0.38;
+    root.add(boom);
+
+    // Moored cargo container ship along quay (+Z water side)
+    const shipG = new THREE.Group();
+    shipG.position.set(0.15, 0.16, 1.38);
+    shipG.add(makeBox(3.4, 0.22, 0.88, hullMat, 0, 0.11, 0));
+    shipG.add(makeBox(3.42, 0.08, 0.9, hullRustMat, 0, 0.04, 0));
+    shipG.add(makeBox(0.55, 0.52, 0.74, new THREE.MeshStandardMaterial({ color: 0xbcbab2, roughness: 0.75 }), -1.25, 0.46, 0));
+    shipG.add(makeBox(0.68, 0.14, 0.78, steelDarkMat, -1.25, 0.62, 0));
+    for (const sx of [-0.55, 0.05, 0.65]) {
+      shipG.add(makeBox(0.5, 0.2, 0.3, cMatA, sx, 0.32, -0.18));
+      shipG.add(makeBox(0.5, 0.2, 0.3, cMatB, sx, 0.32, 0.18));
+      shipG.add(makeBox(0.5, 0.2, 0.3, cMatC, sx, 0.52, -0.18));
+    }
+    root.add(shipG);
+
+    // Landward corrugated steel perimeter fence (back & side edges)
+    addCorrugatedFence(root, 4.46, 2.75, 0.3, corrugatedMat, steelDarkMat, false, true);
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 8. ВОЕННАЯ БАЗА — 2-story khaki HQ, hangars, helipad 'H', comms tower, sandbags, blocks, barbed fence & KPP
+  // --------------------------------------------------------------------------
+  if (id === 'military-base') {
+    addSquarePlinth(root, BASE, concreteMat, plinthRimMat, 0.16);
+    const khakiWallMat = new THREE.MeshStandardMaterial({ color: 0x5c6248, roughness: 0.88 });
+    const sandbagMat = new THREE.MeshStandardMaterial({ color: 0x867a5c, roughness: 0.94 });
+
+    // 2-story khaki headquarters & barracks
+    root.add(makeBox(1.85, 0.72, 0.95, khakiWallMat, -1.05, 0.52, -1.32));
+    root.add(makeBox(1.78, 0.52, 0.97, windowWallMat, -1.05, 0.52, -1.32));
+    root.add(makeBox(1.92, 0.08, 1.02, roofDarkMat, -1.05, 0.91, -1.32));
+    root.add(makeBox(0.32, 0.08, 0.2, concreteMat, -1.05, 0.2, -0.78)); // entrance steps
+
+    // Vehicle hangars (2 bays) + military cargo truck
+    for (const hz of [-0.15, 0.85]) {
+      root.add(makeBox(1.42, 0.54, 0.78, corrugatedMat, -1.25, 0.43, hz));
+      root.add(makeBox(0.05, 0.38, 0.56, steelDarkMat, -0.53, 0.35, hz));
+    }
+    addTruckVehicle(root, 0.1, 0.72, 0.15, 0.16, 'military', 0x4b533b, 0x525c41);
+
+    // Circular helipad with faded ochre "H"
+    addHelipadSpot(root, 1.02, 0.42, 0.16, asphaltMat, 0.78);
+
+    // Lattice comms tower w/ dish & antennas
+    const towerG = new THREE.Group();
+    towerG.position.set(1.28, 0.16, -1.28);
+    for (const [lx, lz] of [
+      [-0.14, -0.14],
+      [0.14, -0.14],
+      [-0.14, 0.14],
+      [0.14, 0.14],
+    ]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.028, 1.65, 6), steelLightMat);
+      leg.position.set(lx * 0.7, 0.825, lz * 0.7);
+      towerG.add(leg);
+    }
+    const whip = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.014, 0.52, 6), steelLightMat);
+    whip.position.set(0, 1.88, 0);
+    towerG.add(whip);
+    const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.04, 0.06, 12), concreteMat);
+    dish.rotation.x = Math.PI / 2;
+    dish.position.set(0, 1.38, 0.15);
+    towerG.add(dish);
+    root.add(towerG);
+
+    // Sandbag bunker positions at KPP entry + manhole
+    root.add(makeBox(0.45, 0.16, 0.14, sandbagMat, -0.68, 0.24, 1.78));
+    root.add(makeBox(0.45, 0.16, 0.14, sandbagMat, 0.72, 0.24, 1.78));
+    addManholeHatch(root, 0.12, -0.58, 0.16, concreteMat, steelDarkMat);
+
+    // Perimeter concrete PO-2 fence w/ barbed wire, striped barrier arm, KPP booth & anti-ram blocks
+    addPO2ConcreteFence(root, 4.46, 4.46, 0.16, po2Mat, concreteMat, steelDarkMat, {
+      barbedWire: true,
+      gateSide: 'front',
+      kppMat: khakiWallMat,
+      hazardMat,
+      addAntiRam: true,
+    });
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 9. МЕТКОМБИНАТ — Soot mill hall, blast furnace w/ stairs & Cowper stoves, slag ladles, ore/coal piles, rail wagons
+  // --------------------------------------------------------------------------
+  if (id === 'metallurgy') {
+    addSquarePlinth(root, BASE, concreteMat, plinthRimMat, 0.16);
+    const furnaceSteel = new THREE.MeshStandardMaterial({ color: 0x36393d, roughness: 0.72, metalness: 0.52 });
+    const oreMat = new THREE.MeshStandardMaterial({ color: 0x623b2c, roughness: 0.96 });
+    const coalMat = new THREE.MeshStandardMaterial({ color: 0x222426, roughness: 0.96 });
+    const railMat = new THREE.MeshStandardMaterial({ map: tex.railTrackMap, roughness: 0.86 });
+
+    // Huge dark soot-stained mill hall with monitor skylights
+    root.add(makeBox(2.45, 0.92, 1.35, sootMetalMat, -0.78, 0.62, -1.15));
+    root.add(makeBox(2.5, 0.06, 1.4, roofDarkMat, -0.78, 1.11, -1.15));
+    root.add(makeBox(2.05, 0.2, 0.42, sootMetalMat, -0.78, 1.22, -1.15));
+
+    // Blast furnace tower + structural collar platforms + downcomer pipe + 3 Cowper hot-blast stoves
+    const bf = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.38, 1.75, 16), furnaceSteel);
+    bf.position.set(1.18, 1.04, -1.02);
+    bf.castShadow = true;
+    root.add(bf);
+    for (const py of [0.85, 1.32, 1.72]) {
+      const deck = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.04, 14), steelLightMat);
+      deck.position.set(1.18, py, -1.02);
+      root.add(deck);
+    }
+    addExternalSpiralStair(root, 1.18, -1.02, 0.36, 0.18, 1.72, steelLightMat, 14, 0.5, Math.PI * 1.25);
+
+    for (const sx of [0.38, 0.68, 0.98]) {
+      const cowper = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.18, 12), furnaceSteel);
+      cowper.position.set(sx, 0.75, -0.35);
+      cowper.castShadow = true;
+      root.add(cowper);
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 8), furnaceSteel);
+      dome.position.set(sx, 1.34, -0.35);
+      root.add(dome);
+    }
+    // Pipe & conveyor trestle bridge connecting furnace to mill hall
+    const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 1.25, 8), rustyPipeMat);
+    bridge.rotation.z = Math.PI / 2;
+    bridge.position.set(0.45, 1.32, -1.05);
+    root.add(bridge);
+
+    // Dual soot-darkened smokestacks
+    for (const [cx, cz] of [
+      [-1.72, -1.55],
+      [1.72, -1.55],
+    ]) {
+      const ch = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.14, 2.05, 12), sootMetalMat);
+      ch.position.set(cx, 1.18, cz);
+      ch.castShadow = true;
+      root.add(ch);
+    }
+
+    // Iron ore & coal conical stockpiles
+    const orePile = new THREE.Mesh(new THREE.ConeGeometry(0.54, 0.44, 14), oreMat);
+    orePile.position.set(-1.38, 0.38, 0.62);
+    orePile.castShadow = true;
+    root.add(orePile);
+    const coalPile = new THREE.Mesh(new THREE.ConeGeometry(0.5, 0.4, 14), coalMat);
+    coalPile.position.set(-0.28, 0.36, 0.66);
+    coalPile.castShadow = true;
+    root.add(coalPile);
+
+    // Railway siding + freight hopper wagons & conical slag ladles
+    root.add(makeBox(4.3, 0.02, 0.42, railMat, 0, 0.17, 1.5, false, true));
+    for (const wx of [-1.25, -0.38]) {
+      root.add(makeBox(0.72, 0.24, 0.26, rustyPipeMat, wx, 0.31, 1.5));
+    }
+    for (const lx of [0.85, 1.42]) {
+      const ladle = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.09, 0.24, 12), furnaceSteel);
+      ladle.position.set(lx, 0.3, 1.5);
+      root.add(ladle);
+    }
+
+    addPO2ConcreteFence(root, 4.46, 4.46, 0.16, po2Mat, concreteMat, steelDarkMat, {
+      barbedWire: false,
+      gateSide: 'front',
+    });
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 10. Ж/Д УЗЕЛ / ДЕПО — Brick loco depot, parallel ballast tracks w/ sleepers, catenary, diesel loco & cars, semaphores
+  // --------------------------------------------------------------------------
+  if (id === 'railway-hub') {
+    addSquarePlinth(root, BASE, gravelMat, plinthRimMat, 0.16);
+    const railMat = new THREE.MeshStandardMaterial({ map: tex.railTrackMap, roughness: 0.88 });
+    const locoGreen = new THREE.MeshStandardMaterial({ color: 0x3b5241, roughness: 0.62 });
+    const wagonBrown = new THREE.MeshStandardMaterial({ color: 0x6b4536, roughness: 0.82 });
+
+    // Brick locomotive depot with 2 tall steel bay doors + skylights & exhaust hoods
+    root.add(makeBox(1.85, 0.72, 1.25, brickMat, -1.05, 0.52, -1.18));
+    root.add(makeBox(1.9, 0.07, 1.3, roofDarkMat, -1.05, 0.91, -1.18));
+    for (const dz of [-1.45, -0.92]) {
+      root.add(makeBox(0.04, 0.48, 0.38, corrugatedMat, -0.11, 0.4, dz));
+    }
+    for (const vx of [-1.45, -0.75]) {
+      root.add(makeBox(0.22, 0.12, 0.65, steelDarkMat, vx, 1.0, -1.18));
+    }
+
+    // 4 parallel rail tracks on raised gravel ballast + wooden ties
+    for (const tz of [-1.45, -0.88, 0.22, 0.88, 1.48]) {
+      const wLen = tz < 0 ? 2.45 : 4.35;
+      const xPos = tz < 0 ? 0.95 : 0;
+      root.add(makeBox(wLen, 0.035, 0.42, railMat, xPos, 0.18, tz, false, true));
+    }
+
+    // Overhead catenary contact-wire portal masts + wires
+    for (const mx of [-1.65, 0.1, 1.65]) {
+      root.add(makeBox(0.05, 0.84, 0.05, concreteMat, mx, 0.58, -0.25));
+      root.add(makeBox(0.05, 0.84, 0.05, concreteMat, mx, 0.58, 1.82));
+      root.add(makeBox(0.04, 0.04, 2.12, steelDarkMat, mx, 0.96, 0.78));
+    }
+    for (const wz of [0.22, 0.88, 1.48]) {
+      root.add(makeBox(3.4, 0.01, 0.01, steelDarkMat, 0, 0.88, wz, false, false));
+    }
+
+    // Weathered diesel locomotive (2TE10 style cab) + freight wagons
+    root.add(makeBox(1.05, 0.32, 0.27, locoGreen, 0.65, 0.37, 0.22));
+    root.add(makeBox(0.28, 0.36, 0.28, steelDarkMat, 1.05, 0.39, 0.22));
+    for (const wx of [-1.15, -0.15, 0.85]) {
+      root.add(makeBox(0.78, 0.27, 0.27, wagonBrown, wx, 0.34, 0.88));
+    }
+    root.add(makeBox(0.76, 0.26, 0.27, steelLightMat, -0.65, 0.34, 1.48));
+
+    // Brick dispatcher booth (Пост ЭЦ) + semaphore signal masts + chain-link perimeter fence
+    root.add(makeBox(0.62, 0.46, 0.52, brickMat, 1.45, 0.39, -0.28));
+    root.add(makeBox(0.66, 0.05, 0.56, roofDarkMat, 1.45, 0.64, -0.28));
+    for (const [sx, sz] of [
+      [-1.85, 0.55],
+      [1.82, 1.18],
+    ]) {
+      root.add(makeBox(0.03, 0.55, 0.03, steelLightMat, sx, 0.44, sz));
+      root.add(makeBox(0.06, 0.14, 0.04, steelDarkMat, sx, 0.68, sz));
+    }
+    addChainLinkDoubleFence(root, 4.46, 4.46, 0.16, chainLinkMat, concreteMat, 'front');
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 11. КОМАНДНЫЙ ПУНКТ — Semi-underground reinforced concrete bunker, airlock entrance, white radome, diesel gen, vents, anti-ram
+  // --------------------------------------------------------------------------
+  if (id === 'command-center') {
+    addSquarePlinth(root, BASE, concreteMat, plinthRimMat, 0.16);
+    const bunkerMat = new THREE.MeshStandardMaterial({ color: 0x767974, roughness: 0.92 });
+    const blastDoorMat = new THREE.MeshStandardMaterial({ color: 0x3b4042, roughness: 0.74, metalness: 0.45 });
+    const radomeMat = new THREE.MeshStandardMaterial({ color: 0xc8c9c2, roughness: 0.52 });
+
+    // Thick semi-underground battered concrete bunker mound & upper deck
+    const mound = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 2.2, 0.56, 4), bunkerMat);
+    mound.rotation.y = Math.PI / 4;
+    mound.position.set(0, 0.44, -0.18);
+    mound.castShadow = true;
+    mound.receiveShadow = true;
+    root.add(mound);
+
+    root.add(makeBox(2.25, 0.14, 2.1, concreteMat, 0, 0.74, -0.18));
+
+    // Hardened entrance airlock (тамбур-шлюз) with recessed ramp & blast door
+    root.add(makeBox(0.95, 0.52, 0.68, concreteMat, -0.15, 0.42, 1.12));
+    root.add(makeBox(0.48, 0.36, 0.08, blastDoorMat, -0.15, 0.34, 1.47));
+
+    // Rooftop white geodesic radome + lattice antenna masts + armored vent shafts
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.46, 18, 14), radomeMat);
+    dome.position.set(-0.55, 1.12, -0.45);
+    dome.castShadow = true;
+    root.add(dome);
+    const domeCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.5, 0.18, 18), concreteMat);
+    domeCollar.position.set(-0.55, 0.89, -0.45);
+    root.add(domeCollar);
+
+    for (const [ax, az] of [
+      [0.65, -0.78],
+      [0.75, 0.25],
+    ]) {
+      const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.03, 1.25, 6), steelLightMat);
+      ant.position.set(ax, 1.42, az);
+      root.add(ant);
+      root.add(makeBox(0.28, 0.025, 0.025, steelLightMat, ax, 1.85, az));
+    }
+
+    // Diesel generator unit + concrete armored ventilation intakes + emergency manhole hatch
+    root.add(makeBox(0.75, 0.36, 0.48, steelDarkMat, 1.32, 0.34, 0.82));
+    for (const vx of [0.18, 0.52]) {
+      root.add(makeBox(0.22, 0.28, 0.22, concreteMat, vx, 0.94, 0.48));
+      root.add(makeBox(0.26, 0.06, 0.26, steelDarkMat, vx, 1.1, 0.48));
+    }
+    addManholeHatch(root, 0.12, -0.18, 0.81, concreteMat, steelDarkMat);
+
+    // Tall PO-2 concrete fence w/ barbed wire + anti-ram blocks at entrance
+    addPO2ConcreteFence(root, 4.46, 4.46, 0.16, po2Mat, concreteMat, steelDarkMat, {
+      barbedWire: true,
+      gateSide: 'front',
+      kppMat: concreteMat,
+      addAntiRam: true,
+    });
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 12. СТРАТЕГИЧЕСКИЙ МОСТ — Road+rail river bridge, concrete piers, steel trusses, crash barriers, reeded banks w/ concrete slabs
+  // --------------------------------------------------------------------------
+  if (id === 'bridge') {
+    const waterMat = new THREE.MeshStandardMaterial({
+      map: tex.waterMap,
+      bumpMap: tex.waterBump,
+      bumpScale: 0.032,
+      roughness: 0.34,
+      metalness: 0.24,
+    });
+    const trussSteel = new THREE.MeshStandardMaterial({ color: 0x525a62, roughness: 0.68, metalness: 0.48 });
+    const railMat = new THREE.MeshStandardMaterial({ map: tex.railTrackMap, roughness: 0.88 });
+    const reedMat = new THREE.MeshStandardMaterial({ color: 0x5d643d, roughness: 0.95 });
+
+    addSquarePlinth(root, BASE, waterMat, plinthRimMat, 0.14);
+
+    // Sloped green riverbanks (-X & +X) with concrete revetment slope slabs + shoreline reeds
+    for (const bx of [-1.85, 1.85]) {
+      const sign = Math.sign(bx);
+      root.add(makeBox(1.05, 0.36, 4.72, turfMat, bx, 0.32, 0, false, true));
+      const slopeSlab = makeBox(0.62, 0.08, 4.7, concreteMat, bx - sign * 0.65, 0.32, 0, false, true);
+      slopeSlab.rotation.z = sign * 0.46;
+      root.add(slopeSlab);
+
+      for (const rz of [-1.75, -1.15, 1.25, 1.82]) {
+        const reed = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.24, 5), reedMat);
+        reed.position.set(bx - sign * 0.88, 0.24, rz);
+        root.add(reed);
+      }
+    }
+
+    // Two massive reinforced concrete piers with cutwaters in river
+    for (const px of [-0.72, 0.72]) {
+      root.add(makeBox(0.32, 0.64, 1.45, concreteMat, px, 0.42, 0));
+      const cutWater = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.64, 4), concreteMat);
+      cutWater.rotation.y = Math.PI / 4;
+      cutWater.position.set(px, 0.42, 0.76);
+      root.add(cutWater);
+    }
+
+    // Continuous concrete deck slab + asphalt 2-lane roadway + white center dashes + parallel rail track
+    root.add(makeBox(4.78, 0.12, 1.38, concreteMat, 0, 0.78, 0));
+    root.add(makeBox(4.78, 0.02, 0.68, asphaltMat, 0, 0.85, 0.24, false, true));
+    for (let dx = -2.1; dx <= 2.1; dx += 0.48) {
+      root.add(makeBox(0.24, 0.01, 0.035, roadLineMat, dx, 0.862, 0.24, false, false));
+    }
+    root.add(makeBox(4.78, 0.025, 0.42, railMat, 0, 0.852, -0.38, false, true));
+
+    // Crash barriers & outer pedestrian railings
+    root.add(makeBox(4.76, 0.09, 0.04, steelLightMat, 0, 0.89, -0.14));
+    root.add(makeBox(4.76, 0.11, 0.03, steelDarkMat, 0, 0.9, 0.66));
+    root.add(makeBox(4.76, 0.11, 0.03, steelDarkMat, 0, 0.9, -0.66));
+
+    // Steel truss superstructure over center span
+    for (const tz of [-0.65, -0.14, 0.65]) {
+      root.add(makeBox(2.4, 0.06, 0.06, trussSteel, 0, 1.42, tz));
+      for (let tx = -1.1; tx <= 1.1; tx += 0.55) {
+        root.add(makeBox(0.05, 0.56, 0.05, trussSteel, tx, 1.14, tz));
+        if (tx < 1.0) {
+          const diag = makeBox(0.04, 0.72, 0.04, trussSteel, tx + 0.275, 1.14, tz);
+          diag.rotation.z = 0.72;
+          root.add(diag);
+        }
+      }
+    }
+    // Cross-bracing portals + bridge lampposts
+    for (const cx of [-1.1, 0, 1.1]) {
+      root.add(makeBox(0.05, 0.05, 1.32, trussSteel, cx, 1.42, 0));
+    }
+    for (const lx of [-1.75, 0, 1.75]) {
+      addStreetLight(root, lx, 0.64, 0.84, steelDarkMat, 0, -1, 0.52);
+    }
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 13. ПОЖАРНАЯ ЧАСТЬ — 2-story brick station, 3 red bay doors, hose-drying tower, 2 fire trucks, water tank & neat fence
+  // --------------------------------------------------------------------------
+  if (id === 'fire-station') {
+    addSquarePlinth(root, BASE, concreteMat, plinthRimMat, 0.16);
+    const fireRedMat = new THREE.MeshStandardMaterial({ color: 0x8f2d27, roughness: 0.62, metalness: 0.2 });
+    const neatFenceMat = new THREE.MeshStandardMaterial({ color: 0x455748, roughness: 0.72, metalness: 0.35 });
+
+    // 2-story brick firehouse + white cornice trim + 3 red garage doors
+    root.add(makeBox(2.45, 0.84, 1.35, brickMat, -0.35, 0.58, -1.05));
+    root.add(makeBox(2.5, 0.07, 1.4, concreteMat, -0.35, 1.03, -1.05));
+    root.add(makeBox(2.42, 0.06, 1.32, roofDarkMat, -0.35, 1.08, -1.05));
+    // Upper crew windows + roof acoustic siren
+    root.add(makeBox(2.2, 0.28, 0.04, windowWallMat, -0.35, 0.82, -0.37));
+    const siren = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.14, 10), steelLightMat);
+    siren.position.set(-0.95, 1.17, -1.05);
+    root.add(siren);
+
+    for (const dx of [-1.15, -0.35, 0.45]) {
+      root.add(makeBox(0.54, 0.44, 0.05, fireRedMat, dx, 0.38, -0.37));
+    }
+
+    // Tall brick hose-drying & training tower on right side of station
+    root.add(makeBox(0.58, 1.85, 0.58, brickMat, 1.25, 1.08, -1.2));
+    root.add(makeBox(0.64, 0.08, 0.64, concreteMat, 1.25, 2.04, -1.2));
+    for (const wy of [0.75, 1.18, 1.62]) {
+      root.add(makeBox(0.22, 0.18, 0.04, windowWallMat, 1.25, wy, -0.9));
+    }
+
+    // Cylindrical reserve fire water tank + apron road lines + 2 red fire trucks outside
+    const waterTank = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.62, 16), steelLightMat);
+    waterTank.position.set(1.75, 0.47, -0.25);
+    waterTank.castShadow = true;
+    root.add(waterTank);
+
+    root.add(makeBox(2.6, 0.01, 0.045, roadLineMat, -0.3, 0.166, 0.55, false, false));
+    addTruckVehicle(root, -0.82, 0.72, Math.PI / 2, 0.16, 'firetruck', 0x8f2d27, 0xc7c6be);
+    addTruckVehicle(root, 0.18, 0.72, Math.PI / 2, 0.16, 'firetruck', 0x8f2d27, 0xc7c6be);
+    addManholeHatch(root, 1.1, 1.32, 0.16, concreteMat, fireRedMat);
+
+    // Neat gray-green sectional perimeter fence & wide exit gate
+    addCorrugatedFence(root, 4.46, 4.46, 0.16, neatFenceMat, concreteMat, true, true);
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 14. ПОДСТАНЦИЯ 330 кВ — Gravel yard, concrete walkways, radiator transformers, steel portals, relay house, 'Danger' fence
+  // --------------------------------------------------------------------------
+  if (id === 'substation') {
+    addSquarePlinth(root, BASE, gravelMat, plinthRimMat, 0.16);
+    const txPaintMat = new THREE.MeshStandardMaterial({ color: 0x5c665d, roughness: 0.64, metalness: 0.35 });
+    const warnSignMat = new THREE.MeshStandardMaterial({ color: 0xba8f2c, roughness: 0.7 });
+
+    // Precast concrete cable-trench walkways across gravel yard
+    root.add(makeBox(3.8, 0.025, 0.24, concreteMat, 0, 0.172, 0.32, false, true));
+    root.add(makeBox(0.24, 0.025, 3.6, concreteMat, 0, 0.172, -0.08, false, true));
+
+    // Two 330kV power transformers with cooling radiator banks, oil conservators & porcelain bushings
+    for (const tx of [-0.92, 0.92]) {
+      root.add(makeBox(0.68, 0.44, 0.48, txPaintMat, tx, 0.38, -0.35));
+      for (const rz of [-0.62, -0.08]) {
+        root.add(makeBox(0.56, 0.34, 0.09, steelLightMat, tx, 0.35, rz));
+      }
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.48, 10), steelLightMat);
+      drum.rotation.z = Math.PI / 2;
+      drum.position.set(tx, 0.68, -0.45);
+      root.add(drum);
+      for (const bx of [tx - 0.18, tx, tx + 0.18]) {
+        const bush = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.036, 0.24, 8), ceramicMat);
+        bush.position.set(bx, 0.71, -0.22);
+        root.add(bush);
+      }
+    }
+
+    // Tall steel portal gantries w/ insulator strings & overhead busbars + relay control house
+    addHVPortalGantry(root, -0.95, -1.35, 0.16, 1.45, 0.98, steelLightMat, ceramicMat);
+    addHVPortalGantry(root, 0.95, -1.35, 0.16, 1.45, 0.98, steelLightMat, ceramicMat);
+    addHVPortalGantry(root, -0.95, 0.85, 0.16, 1.45, 0.88, steelLightMat, glassInsulatorMat);
+    addHVPortalGantry(root, 0.95, 0.85, 0.16, 1.45, 0.88, steelLightMat, glassInsulatorMat);
+    for (const wx of [-1.32, -0.95, -0.58, 0.58, 0.95, 1.32]) {
+      root.add(makeBox(0.012, 0.012, 2.2, steelDarkMat, wx, 0.96, -0.25, false, false));
+    }
+
+    // Relay control building (ОПУ) + surge arresters
+    root.add(makeBox(1.15, 0.46, 0.72, brickMat, -1.35, 0.39, 1.48));
+    root.add(makeBox(1.2, 0.05, 0.76, roofDarkMat, -1.35, 0.64, 1.48));
+    addPO2ConcreteFence(root, 4.46, 4.46, 0.16, po2Mat, concreteMat, steelDarkMat, {
+      barbedWire: true,
+      gateSide: 'front',
+    });
+    // Yellow "Опасно" warning placards mounted on front concrete fence
+    for (const sx of [-1.25, 1.25]) {
+      root.add(makeBox(0.16, 0.12, 0.02, warnSignMat, sx, 0.32, 2.26, false, false));
+    }
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 15. УЗЛОВАЯ ПС 750 кВ — Expansive gravel yard, blast walls, massive autotransformers, giant 750kV pylons, control house, floodlights
+  // --------------------------------------------------------------------------
+  if (id === 'hub-substation') {
+    addSquarePlinth(root, BASE, gravelMat, plinthRimMat, 0.16);
+    const txPaintMat = new THREE.MeshStandardMaterial({ color: 0x566058, roughness: 0.62, metalness: 0.35 });
+
+    // Concrete access tracks
+    root.add(makeBox(4.15, 0.024, 0.24, concreteMat, 0, 0.172, 0.45, false, true));
+    root.add(makeBox(0.24, 0.024, 3.85, concreteMat, 0, 0.172, 0, false, true));
+
+    // 3 Massive 750kV single-phase autotransformers separated by tall concrete fire-blast walls
+    for (const tx of [-1.18, 0, 1.18]) {
+      root.add(makeBox(0.74, 0.56, 0.56, txPaintMat, tx, 0.44, -0.2));
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.62, 12), steelLightMat);
+      drum.rotation.z = Math.PI / 2;
+      drum.position.set(tx, 0.82, -0.32);
+      root.add(drum);
+      // Giant angled 750kV HV bushings
+      for (const bx of [tx - 0.18, tx + 0.18]) {
+        const bush = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.048, 0.42, 8), glassInsulatorMat);
+        bush.position.set(bx, 0.9, -0.08);
+        bush.rotation.x = 0.25;
+        root.add(bush);
+      }
+    }
+    for (const wx of [-0.59, 0.59]) {
+      root.add(makeBox(0.12, 0.82, 0.92, concreteMat, wx, 0.57, -0.2));
+    }
+
+    // Giant 750kV steel portal pylons with long glass insulator strings & overhead busbars
+    for (const pz of [-1.45, 0.95]) {
+      addHVPortalGantry(root, -1.08, pz, 0.16, 1.72, 1.32, steelLightMat, glassInsulatorMat);
+      addHVPortalGantry(root, 1.08, pz, 0.16, 1.72, 1.32, steelLightMat, glassInsulatorMat);
+    }
+    for (const wx of [-1.52, -1.08, -0.64, 0.64, 1.08, 1.52]) {
+      root.add(makeBox(0.015, 0.015, 2.45, steelDarkMat, wx, 1.28, -0.25, false, false));
+    }
+
+    // 2-story Main Control Building (ОПУ) + corner floodlight towers
+    root.add(makeBox(1.42, 0.68, 0.86, windowWallMat, -1.25, 0.5, 1.48));
+    root.add(makeBox(1.48, 0.06, 0.92, roofDarkMat, -1.25, 0.87, 1.48));
+    for (const [fx, fz] of [
+      [-1.95, -1.95],
+      [1.95, -1.95],
+    ]) {
+      addStreetLight(root, fx, fz, 0.16, steelLightMat, fx > 0 ? -1 : 1, 1, 1.38);
+    }
+
+    addPO2ConcreteFence(root, 4.46, 4.46, 0.16, po2Mat, concreteMat, steelDarkMat, {
+      barbedWire: true,
+      gateSide: 'front',
+      kppMat: concreteMat,
+    });
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 16. БАЗА ДТЭК (РЕМОНТ) — Admin w/ muted yellow-black trim, open garage bay, yellow vans & bucket truck, cable spools & poles
+  // --------------------------------------------------------------------------
+  if (id === 'dtek') {
+    addSquarePlinth(root, BASE, asphaltMat, plinthRimMat, 0.16);
+    const dtekWallMat = new THREE.MeshStandardMaterial({ color: 0x7c8185, roughness: 0.78 });
+    const dtekYellowMat = new THREE.MeshStandardMaterial({ color: 0xb9912a, roughness: 0.62 });
+    const dtekDarkMat = new THREE.MeshStandardMaterial({ color: 0x26292d, roughness: 0.74 });
+    const bayInterior = new THREE.MeshStandardMaterial({ color: 0x1c1e20, roughness: 0.94 });
+
+    // 1-story admin building w/ muted yellow-black DTEK trim + entrance canopy
+    root.add(makeBox(1.95, 0.58, 1.15, dtekWallMat, -1.05, 0.45, -1.18));
+    root.add(makeBox(1.98, 0.12, 1.18, dtekYellowMat, -1.05, 0.76, -1.18));
+    root.add(makeBox(2.02, 0.05, 1.22, dtekDarkMat, -1.05, 0.84, -1.18));
+    root.add(makeBox(1.55, 0.24, 0.04, windowWallMat, -1.05, 0.48, -0.59));
+    root.add(makeBox(0.45, 0.04, 0.24, dtekDarkMat, -1.05, 0.42, -0.48));
+
+    // Adjacent repair garage bay with open roller door showing dark interior
+    root.add(makeBox(1.25, 0.66, 1.15, corrugatedMat, 0.62, 0.49, -1.18));
+    root.add(makeBox(1.28, 0.06, 1.18, roofDarkMat, 0.62, 0.85, -1.18));
+    root.add(makeBox(0.75, 0.44, 0.16, bayInterior, 0.62, 0.38, -0.66));
+    root.add(makeBox(0.78, 0.08, 0.05, dtekYellowMat, 0.62, 0.62, -0.59));
+
+    // Storage yard: wooden cable spools, spare insulators & stacked tapered concrete utility poles
+    for (const [sx, sz] of [
+      [-1.78, 0.35],
+      [-1.42, 0.42],
+      [-1.72, 0.82],
+    ]) {
+      const spool = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.14, 12), woodMat);
+      spool.rotation.z = Math.PI / 2;
+      spool.position.set(sx, 0.32, sz);
+      spool.castShadow = true;
+      root.add(spool);
+      const wireCore = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.11, 10), steelDarkMat);
+      wireCore.rotation.z = Math.PI / 2;
+      wireCore.position.set(sx, 0.32, sz);
+      root.add(wireCore);
+    }
+    for (const pz of [1.22, 1.38]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.055, 1.48, 8), concreteMat);
+      pole.rotation.z = Math.PI / 2;
+      pole.position.set(-1.18, 0.215, pz);
+      root.add(pole);
+    }
+    // Rack of spare glass insulators
+    root.add(makeBox(0.45, 0.22, 0.26, woodMat, -1.55, 0.27, 1.65));
+
+    // Yellow emergency vans + aerial bucket truck (автовышка) on asphalt apron
+    addTruckVehicle(root, 0.62, 0.32, 0.2, 0.16, 'bucket', 0xb9912a, 0xc4c4bc);
+    addTruckVehicle(root, 1.32, 0.92, Math.PI * 0.48, 0.16, 'cargo', 0xb9912a, 0xb9912a);
+    addTruckVehicle(root, 0.32, 1.28, -0.1, 0.16, 'cargo', 0xb9912a, 0x2a2d32);
+    addManholeHatch(root, -0.25, 0.42, 0.16, concreteMat, dtekDarkMat);
+
+    // Gray corrugated metal fence with wide sliding gate
+    addCorrugatedFence(root, 4.46, 4.46, 0.16, corrugatedMat, steelDarkMat, true, true);
+    return root;
+  }
+
+  // --------------------------------------------------------------------------
+  // 17. ВОЕННЫЙ АЭРОДРОМ — PAG concrete slab runway w/ bitumen seams & launch line, earth-bermed JBU shelters, ATC w/ radar, fuel depot, jet under camo net & PO-2 fence w/ KPP
+  // --------------------------------------------------------------------------
+  addSquarePlinth(root, BASE, turfMat, plinthRimMat, 0.16);
+
+  const runwayMat = new THREE.MeshStandardMaterial({
+    map: tex.runwayMap,
+    bumpMap: tex.runwayBump,
+    bumpScale: 0.032,
+    roughness: 0.88,
+    metalness: 0.03,
+  });
+  const launchLineMat = new THREE.MeshStandardMaterial({ color: 0xb58b32, roughness: 0.78 });
+  const camoNetMat = new THREE.MeshStandardMaterial({
+    map: tex.camoNetMap,
+    transparent: true,
+    alphaTest: 0.25,
+    side: THREE.DoubleSide,
+    roughness: 0.92,
+  });
+  const towerGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x35434c,
+    roughness: 0.22,
+    metalness: 0.48,
+  });
+  const lampHousingMat = new THREE.MeshStandardMaterial({ color: 0x9c8b4e, roughness: 0.6 });
+  const greenLampMat = new THREE.MeshStandardMaterial({ color: 0x4c7852, roughness: 0.6 });
+
+  // Main PAG concrete slab runway (z = +1.22) with concrete overrun shoulders & edge marker lamps
+  root.add(makeBox(4.24, 0.04, 1.06, runwayMat, 0, 0.18, 1.22, false, true));
+  for (const bx of [-2.02, 2.02]) {
+    root.add(makeBox(0.18, 0.025, 1.02, concreteMat, bx, 0.172, 1.22, false, true));
+  }
+  for (let lx = -1.85; lx <= 1.85; lx += 0.62) {
+    root.add(makeBox(0.055, 0.035, 0.055, lampHousingMat, lx, 0.2, 0.66, false, false));
+    root.add(makeBox(0.055, 0.035, 0.055, lampHousingMat, lx, 0.2, 1.78, false, false));
+  }
+  for (const lz of [0.85, 1.1, 1.35, 1.6]) {
+    root.add(makeBox(0.055, 0.035, 0.06, greenLampMat, -2.14, 0.2, lz, false, false));
+  }
+
+  // Parallel concrete taxiway (z = +0.26), dispersal apron (z = -0.58) & clear launch/takeoff guideline (пусковая линия)
+  root.add(makeBox(3.75, 0.03, 0.34, concreteMat, -0.05, 0.175, 0.26, false, true));
+  root.add(makeBox(3.5, 0.01, 0.042, launchLineMat, -0.05, 0.193, 0.26, false, false));
+  for (const cx of [-1.52, -0.1, 1.38]) {
+    root.add(makeBox(0.32, 0.03, 0.56, concreteMat, cx, 0.175, 0.56, false, true));
+    root.add(makeBox(0.042, 0.01, 0.54, launchLineMat, cx, 0.193, 0.56, false, false));
+  }
+  // Launch starter threshold link onto runway centerline
+  root.add(makeBox(0.045, 0.01, 0.5, launchLineMat, -1.52, 0.203, 0.96, false, false));
+
+  // Concrete dispersal apron connecting JBU shelters & camouflaged fighter parking stand
+  root.add(makeBox(2.95, 0.032, 0.92, concreteMat, -0.55, 0.176, -0.45, false, true));
+  for (const px of [-1.45, -0.35, 0.52]) {
+    root.add(makeBox(0.038, 0.01, 0.72, launchLineMat, px, 0.195, -0.1, false, false));
+  }
+
+  // Two Earth-Bermed Arched Reinforced-Concrete Aircraft Shelters (ЖБУ)
+  const earthArchShape = new THREE.Shape();
+  earthArchShape.moveTo(-0.58, 0);
+  earthArchShape.absarc(0, 0, 0.58, Math.PI, 0, true);
+  earthArchShape.lineTo(0.58, 0);
+  earthArchShape.closePath();
+  const earthBermGeo = new THREE.ExtrudeGeometry(earthArchShape, { depth: 1.08, bevelEnabled: false });
+
+  const innerArchShape = new THREE.Shape();
+  innerArchShape.moveTo(-0.46, 0);
+  innerArchShape.absarc(0, 0, 0.46, Math.PI, 0, true);
+  innerArchShape.lineTo(0.46, 0);
+  innerArchShape.closePath();
+  const innerVaultGeo = new THREE.ExtrudeGeometry(innerArchShape, { depth: 1.12, bevelEnabled: false });
+
+  for (const hx of [-1.45, -0.32]) {
+    const berm = new THREE.Mesh(earthBermGeo, turfMat);
+    berm.position.set(hx, 0.16, -2.02);
+    berm.castShadow = true;
+    berm.receiveShadow = true;
+    root.add(berm);
+
+    const vault = new THREE.Mesh(innerVaultGeo, concreteMat);
+    vault.position.set(hx, 0.16, -2.04);
+    vault.castShadow = true;
+    vault.receiveShadow = true;
+    root.add(vault);
+
+    // Concrete portal face + heavy split steel blast doors + rear exhaust baffle
+    root.add(makeBox(0.96, 0.48, 0.08, concreteMat, hx, 0.4, -0.94));
+    root.add(makeBox(0.32, 0.36, 0.05, steelDarkMat, hx - 0.17, 0.34, -0.89));
+    root.add(makeBox(0.32, 0.36, 0.05, steelDarkMat, hx + 0.17, 0.34, -0.89));
+    root.add(makeBox(0.34, 0.18, 0.1, steelDarkMat, hx, 0.25, -2.06));
+  }
+
+  // Fighter Jet parked on concrete stand under draped camouflage netting (истребитель под масксетью)
+  const jetG = new THREE.Group();
+  jetG.position.set(0.52, 0.21, -0.78);
+  jetG.rotation.y = -Math.PI / 2;
+  const jetBodyMat = new THREE.MeshStandardMaterial({ color: 0x6f777d, roughness: 0.58, metalness: 0.38 });
+  const canopyMat = new THREE.MeshStandardMaterial({ color: 0x3a434a, roughness: 0.24, metalness: 0.55 });
+  jetG.add(makeBox(0.86, 0.09, 0.14, jetBodyMat, 0, 0.045, 0));
+  jetG.add(makeBox(0.22, 0.06, 0.08, canopyMat, 0.2, 0.095, 0));
+  const jetWings = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.025, 0.72), jetBodyMat);
+  jetWings.position.set(-0.08, 0.04, 0);
+  jetWings.castShadow = true;
+  jetG.add(jetWings);
+  jetG.add(makeBox(0.14, 0.14, 0.03, jetBodyMat, -0.35, 0.12, -0.065));
+  jetG.add(makeBox(0.14, 0.14, 0.03, jetBodyMat, -0.35, 0.12, 0.065));
+  root.add(jetG);
+
+  // Draped camo net canopy over fighter stand
+  const camoCanopy = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 1.05, 4, 4), camoNetMat);
+  camoCanopy.rotation.x = -Math.PI / 2;
+  camoCanopy.position.set(0.52, 0.52, -0.82);
+  camoCanopy.castShadow = true;
+  root.add(camoCanopy);
+  for (const [px, pz] of [
+    [0.08, -1.32],
+    [0.96, -1.32],
+    [0.08, -0.32],
+    [0.96, -0.32],
+  ]) {
+    root.add(makeBox(0.028, 0.36, 0.028, woodMat, px, 0.34, pz));
+  }
+
+  // ATC Control Tower (КДП) with muted cab glazing, balcony railing, radar dish & comms antennas
+  root.add(makeBox(0.54, 1.05, 0.54, brickMat, 1.56, 0.685, -1.48));
+  root.add(makeBox(0.76, 0.05, 0.76, concreteMat, 1.56, 1.22, -1.48));
+  root.add(makeBox(0.68, 0.28, 0.68, towerGlassMat, 1.56, 1.38, -1.48));
+  root.add(makeBox(0.76, 0.07, 0.76, roofDarkMat, 1.56, 1.55, -1.48));
+  // Radar scanner dish + comm whip masts
+  root.add(makeBox(0.08, 0.16, 0.08, steelDarkMat, 1.56, 1.66, -1.48));
+  root.add(makeBox(0.34, 0.1, 0.05, steelLightMat, 1.56, 1.76, -1.48));
+  const antMast = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.018, 0.55, 6), steelDarkMat);
+  antMast.position.set(1.78, 1.85, -1.68);
+  root.add(antMast);
+
+  // Fuel Depot (Склад ГСМ) with 2 weathered horizontal tanks on containment pad + fuel tanker truck
+  addCurbRect(root, 1.54, -0.35, 0.96, 1.15, 0.16, concreteMat, 0.08);
+  root.add(makeBox(0.92, 0.025, 1.12, concreteMat, 1.54, 0.172, -0.35, false, true));
+  for (const fz of [-0.62, -0.1]) {
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.66, 16), tankMat);
+    tank.rotation.z = Math.PI / 2;
+    tank.position.set(1.54, 0.36, fz);
+    tank.castShadow = true;
+    root.add(tank);
+  }
+  addTruckVehicle(root, 0.85, 0.02, 0.15, 0.16, 'tanker', 0x5c6469, 0xbabbb4);
+
+  // Windsock pole, manhole hatches & service road behind runway edge
+  const wsPole = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.56, 6), steelDarkMat);
+  wsPole.position.set(-1.95, 0.44, 0.48);
+  root.add(wsPole);
+  const wsCone = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.18, 8), new THREE.MeshStandardMaterial({ color: 0xa65a34, roughness: 0.78 }));
+  wsCone.rotation.z = -Math.PI / 2;
+  wsCone.position.set(-1.86, 0.68, 0.48);
+  root.add(wsCone);
+  addManholeHatch(root, 1.1, 0.45, 0.16, concreteMat, steelDarkMat);
+
+  // Full PO-2 diamond concrete perimeter fence w/ barbed wire, KPP guardhouse & striped barrier gate
+  addPO2ConcreteFence(root, 4.5, 4.5, 0.16, po2Mat, concreteMat, steelDarkMat, {
+    barbedWire: true,
+    gateSide: 'front',
+    kppMat: brickMat,
+    hazardMat,
+    addAntiRam: true,
+  });
+
+  return root;
+}
+
+/**
+ * Wide tactical-map 3D military airfield in weathered post-Soviet style:
+ * centered long PAG concrete runway along z = 0 (aligned to AIRFIELD_RUNWAY_TILT_RAD),
+ * parallel taxiway & turnoffs with yellow starter/launch lines, concrete dispersal apron,
+ * 3 earth-bermed ЖБУ shelters, camouflaged fighter stand, ATC tower, fuel depot & PO-2 fence.
+ */
+export function buildAirfieldMap3DGroup(): THREE.Group {
   const tex = getPbrTextureSet();
   const root = new THREE.Group();
 
   const concreteMat = new THREE.MeshStandardMaterial({
     map: tex.concreteMap,
     bumpMap: tex.concreteBump,
-    bumpScale: 0.028,
-    roughness: 0.86,
-    metalness: 0.05,
-  });
-  const asphaltMat = new THREE.MeshStandardMaterial({
-    map: tex.asphaltMap,
+    bumpScale: 0.025,
     roughness: 0.9,
     metalness: 0.04,
-  });
-  const corrugatedMat = new THREE.MeshStandardMaterial({
-    map: tex.corrugatedMap,
-    bumpMap: tex.corrugatedBump,
-    bumpScale: 0.038,
-    roughness: 0.48,
-    metalness: 0.62,
   });
   const brickMat = new THREE.MeshStandardMaterial({
     map: tex.brickMap,
     bumpMap: tex.brickBump,
     bumpScale: 0.032,
     roughness: 0.88,
-    metalness: 0.02,
   });
-  const roofGravelMat = new THREE.MeshStandardMaterial({
-    map: tex.roofGravelMap,
+  const roofDarkMat = new THREE.MeshStandardMaterial({ color: 0x35393d, roughness: 0.86 });
+  const steelDarkMat = new THREE.MeshStandardMaterial({ color: 0x2f353b, roughness: 0.68, metalness: 0.5 });
+  const steelLightMat = new THREE.MeshStandardMaterial({ color: 0x7e878f, roughness: 0.56, metalness: 0.45 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c4632, roughness: 0.92 });
+  const po2Mat = new THREE.MeshStandardMaterial({
+    map: tex.po2FenceMap,
+    bumpMap: tex.po2FenceBump,
+    bumpScale: 0.042,
     roughness: 0.92,
-    metalness: 0.05,
   });
-  const solarMat = new THREE.MeshStandardMaterial({
-    map: tex.solarMap,
-    roughness: 0.2,
-    metalness: 0.55,
+  const turfMat = new THREE.MeshStandardMaterial({
+    map: tex.turfMap,
+    color: 0x8d9584,
+    roughness: 0.96,
   });
-  const steelDarkMat = new THREE.MeshStandardMaterial({
-    color: 0x262d36,
-    roughness: 0.4,
-    metalness: 0.82,
+  const plinthRimMat = new THREE.MeshStandardMaterial({ color: 0x262922, roughness: 0.96 });
+  const hazardMat = new THREE.MeshStandardMaterial({ map: tex.hazardMap, roughness: 0.72 });
+  const tankMat = new THREE.MeshStandardMaterial({
+    map: tex.tankWeatherMap,
+    bumpMap: tex.tankWeatherBump,
+    bumpScale: 0.025,
+    roughness: 0.64,
+    metalness: 0.25,
   });
-  const steelLightMat = new THREE.MeshStandardMaterial({
-    color: 0x8f9aa6,
-    roughness: 0.34,
-    metalness: 0.85,
+  const longRunwayMat = new THREE.MeshStandardMaterial({
+    map: tex.longRunwayMap,
+    bumpMap: tex.longRunwayBump,
+    bumpScale: 0.032,
+    roughness: 0.88,
+    metalness: 0.03,
   });
-  const roofDarkMat = new THREE.MeshStandardMaterial({
-    color: 0x373e48,
-    roughness: 0.86,
-    metalness: 0.1,
+  const launchLineMat = new THREE.MeshStandardMaterial({ color: 0xb98d34, roughness: 0.76 });
+  const camoNetMat = new THREE.MeshStandardMaterial({
+    map: tex.camoNetMap,
+    transparent: true,
+    alphaTest: 0.25,
+    side: THREE.DoubleSide,
+    roughness: 0.92,
   });
-
-  if (id === 'residential') {
-    const courtyardMat = new THREE.MeshStandardMaterial({ color: 0x4f5f42, roughness: 0.92 });
-    addFoundation(root, 4.8, 4.6, courtyardMat, 0.14);
-    // Paved courtyard road + pedestrian sidewalks + parking bays
-    root.add(makeBox(4.4, 0.03, 0.74, asphaltMat, 0, 0.155, 0.35, false, true));
-    root.add(makeBox(0.7, 0.03, 3.9, asphaltMat, 0.05, 0.155, 0, false, true));
-    root.add(makeBox(4.4, 0.035, 0.14, concreteMat, 0, 0.16, -0.04, false, true));
-    const paintMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6 });
-    for (let px = -0.7; px <= 1.6; px += 0.45) {
-      root.add(makeBox(0.04, 0.01, 0.26, paintMat, px, 0.174, 0.55, false, false));
-    }
-
-    const facadeTex1 = tex.windowFacadeMap.clone();
-    facadeTex1.repeat.set(2, 2.6);
-    facadeTex1.needsUpdate = true;
-    const facadeMat1 = new THREE.MeshStandardMaterial({
-      map: facadeTex1,
-      bumpMap: tex.windowFacadeBump,
-      bumpScale: 0.028,
-      roughness: 0.62,
-      metalness: 0.16,
-    });
-    const warmWallMat = new THREE.MeshStandardMaterial({ color: 0xc2b6a2, roughness: 0.85 });
-    const terracottaMat = new THREE.MeshStandardMaterial({ color: 0x8b4636, roughness: 0.78 });
-    const railMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.7 });
-
-    const towers = [
-      { x: -1.25, z: -1.05, w: 1.48, h: 2.4, d: 1.18, accent: terracottaMat },
-      { x: 1.22, z: -0.95, w: 1.38, h: 1.8, d: 1.25, accent: warmWallMat },
-      { x: -1.12, z: 1.3, w: 1.52, h: 1.45, d: 1.08, accent: warmWallMat },
-    ];
-
-    for (const t of towers) {
-      addShadowDisc(root, t.x, t.z, t.w * 0.75, t.d * 0.75, 0.46, 0.15);
-      const bldg = new THREE.Mesh(
-        new THREE.BoxGeometry(t.w, t.h, t.d),
-        [facadeMat1, facadeMat1, roofGravelMat, concreteMat, facadeMat1, facadeMat1],
-      );
-      bldg.position.set(t.x, 0.14 + t.h / 2, t.z);
-      bldg.castShadow = true;
-      bldg.receiveShadow = true;
-      root.add(bldg);
-
-      // Ground-floor lobby entrance canopy
-      root.add(makeBox(0.46, 0.05, 0.24, steelDarkMat, t.x, 0.42, t.z + t.d / 2 + 0.1));
-      root.add(makeBox(0.32, 0.24, 0.06, steelDarkMat, t.x, 0.27, t.z + t.d / 2 + 0.02));
-
-      // Roof parapet rim & full HVAC/solar equipment
-      root.add(makeBox(t.w + 0.08, 0.09, t.d + 0.08, t.accent, t.x, 0.14 + t.h + 0.04, t.z));
-      addRooftopEquipment(
-        root,
-        t.x,
-        0.14 + t.h + 0.02,
-        t.z,
-        t.w,
-        t.d,
-        concreteMat,
-        steelLightMat,
-        steelDarkMat,
-        t.h > 2 ? solarMat : undefined,
-      );
-
-      // Protruding concrete balconies + metal guardrails + side-wall AC split condensers
-      const floors = Math.floor(t.h / 0.44);
-      for (let f = 1; f < floors; f++) {
-        const by = 0.14 + f * 0.44;
-        const bz = t.z + t.d / 2 + 0.075;
-        root.add(makeBox(t.w * 0.56, 0.055, 0.16, concreteMat, t.x, by, bz));
-        root.add(makeBox(t.w * 0.56, 0.065, 0.02, railMat, t.x, by + 0.06, bz + 0.07));
-        // Side-wall split AC units & glowing stairwell vertical window accent
-        root.add(makeBox(0.09, 0.07, 0.05, steelLightMat, t.x + t.w * 0.38, by + 0.08, t.z + t.d / 2 + 0.03));
-        root.add(makeBox(0.06, 0.09, 0.11, steelLightMat, t.x + t.w / 2 + 0.03, by + 0.06, t.z + 0.18));
-      }
-      // Illuminated vertical stairwell glazing strip on right wing
-      const stairGlass = new THREE.MeshStandardMaterial({
-        color: 0xfef3c7,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 0.35,
-        roughness: 0.25,
-      });
-      root.add(makeBox(0.14, t.h * 0.84, 0.03, stairGlass, t.x - t.w * 0.37, 0.14 + t.h * 0.45, t.z + t.d / 2 + 0.015));
-    }
-
-    // Playground canopy + sandbox + slide + park benches + green hedges + trees + streetlights + cars
-    root.add(makeBox(0.68, 0.03, 0.68, new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.9 }), 1.24, 0.16, 1.24));
-    root.add(makeBox(0.32, 0.2, 0.26, new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 }), 1.15, 0.28, 1.18));
-    root.add(makeBox(0.28, 0.04, 0.1, new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.4 }), 1.38, 0.22, 1.34));
-    root.add(makeBox(0.24, 0.06, 0.09, new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 }), 0.65, 0.19, 1.05));
-    root.add(makeBox(0.24, 0.06, 0.09, new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 }), 0.65, 0.19, 1.48));
-    // Bus shelter & utility waste enclosure
-    root.add(makeBox(0.55, 0.24, 0.22, steelDarkMat, 1.85, 0.27, 0.12));
-    root.add(makeBox(0.58, 0.03, 0.28, new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.25 }), 1.85, 0.4, 0.12));
-    add3DTree(root, 1.68, 1.42, 1.05, 0.14);
-    add3DTree(root, 0.72, 1.56, 0.88, 0.14);
-    add3DTree(root, -0.2, -1.52, 0.95, 0.14);
-    add3DTree(root, 1.92, -1.72, 0.85, 0.14);
-    add3DTree(root, -2.05, 0.1, 0.9, 0.14);
-    addStreetLight(root, 0.42, 0.75, 0.15, steelDarkMat, 0, -1);
-    addStreetLight(root, -0.35, -0.05, 0.15, steelDarkMat, 0, 1);
-    addStreetLight(root, 1.55, 0.75, 0.15, steelDarkMat, 0, -1);
-    addTinyCar(root, 0.72, 0.42, 0x3b82f6, Math.PI / 2, 0.17);
-    addTinyCar(root, 1.28, 0.42, 0xd97706, Math.PI / 2, 0.17);
-    addTinyCar(root, -0.45, 0.35, 0xe2e8f0, Math.PI, 0.17);
-    addTinyCar(root, 0.18, -1.18, 0x64748b, 0, 0.17);
-    return root;
-  }
-
-  if (id === 'factory') {
-    addFoundation(root, 4.95, 4.55, concreteMat, 0.16);
-    root.add(makeBox(4.7, 0.03, 1.02, asphaltMat, 0, 0.17, 1.58, false, true));
-
-    // Twin sawtooth industrial assembly halls + skylight glazing
-    const sawShape = new THREE.Shape();
-    sawShape.moveTo(-1.85, 0);
-    sawShape.lineTo(1.85, 0);
-    sawShape.lineTo(1.85, 1.05);
-    sawShape.lineTo(1.2, 1.42);
-    sawShape.lineTo(1.2, 1.05);
-    sawShape.lineTo(0.2, 1.42);
-    sawShape.lineTo(0.2, 1.05);
-    sawShape.lineTo(-0.85, 1.42);
-    sawShape.lineTo(-0.85, 1.05);
-    sawShape.lineTo(-1.85, 1.42);
-    sawShape.closePath();
-
-    const hallGeo = new THREE.ExtrudeGeometry(sawShape, {
-      depth: 1.55,
-      bevelEnabled: true,
-      bevelThickness: 0.03,
-      bevelSize: 0.03,
-      bevelSegments: 2,
-    });
-    const hall1 = new THREE.Mesh(hallGeo, corrugatedMat);
-    hall1.position.set(-0.22, 0.16, -1.68);
-    hall1.castShadow = true;
-    hall1.receiveShadow = true;
-    root.add(hall1);
-
-    const hall2 = new THREE.Mesh(hallGeo, brickMat);
-    hall2.scale.set(0.92, 0.86, 0.75);
-    hall2.position.set(-0.3, 0.16, 0.15);
-    hall2.castShadow = true;
-    hall2.receiveShadow = true;
-    root.add(hall2);
-
-    // Sawtooth northlight skylight strips
-    const skylightMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.2,
-      roughness: 0.2,
-    });
-    for (const sx of [-1.25, -0.25, 0.78]) {
-      root.add(makeBox(0.04, 0.28, 1.42, skylightMat, sx + 0.35, 1.38, -0.92));
-    }
-    // Roll-up loading bay doors with hazard trim
-    for (const dx of [-1.1, -0.2, 0.7]) {
-      root.add(makeBox(0.54, 0.56, 0.08, steelDarkMat, dx, 0.44, 1.31));
-      root.add(makeBox(0.6, 0.08, 0.12, new THREE.MeshStandardMaterial({ map: tex.hazardMap }), dx, 0.76, 1.31));
-    }
-
-    // Tall brick/concrete smokestack with red/white aviation stripes + maintenance ladder
-    const stackX = 1.84;
-    const stackZ = -1.25;
-    const stackBase = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, 2.8, 16), brickMat);
-    stackBase.position.set(stackX, 0.16 + 1.4, stackZ);
-    stackBase.castShadow = true;
-    root.add(stackBase);
-    const whiteBand = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.195, 0.21, 0.25, 16),
-      new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.6 }),
-    );
-    whiteBand.position.set(stackX, 2.42, stackZ);
-    root.add(whiteBand);
-    const redBand = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.185, 0.198, 0.26, 16),
-      new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.55 }),
-    );
-    redBand.position.set(stackX, 2.7, stackZ);
-    root.add(redBand);
-    root.add(makeBox(0.06, 2.4, 0.06, steelDarkMat, stackX, 1.35, stackZ + 0.22));
-
-    // Overhead pipe bridge & external steel silos with conical hoppers + cyclone dust collector + cooling tank
-    root.add(makeBox(1.85, 0.12, 0.26, steelLightMat, 0.5, 1.32, 0.05));
-    const ductPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.2, 10), steelLightMat);
-    ductPipe.rotation.z = Math.PI / 2;
-    ductPipe.position.set(-0.2, 1.58, -0.8);
-    root.add(ductPipe);
-    for (const sx of [-1.92, -1.42]) {
-      const silo = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1.45, 16), steelLightMat);
-      silo.position.set(sx, 0.16 + 0.725, 1.5);
-      silo.castShadow = true;
-      root.add(silo);
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.24, 16), steelDarkMat);
-      cone.position.set(sx, 0.16 + 1.56, 1.5);
-      root.add(cone);
-    }
-    // Rooftop turbine exhaust fans on main hall
-    for (const vx of [-1.45, -0.55, 0.35]) {
-      const fanHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.2, 12), steelLightMat);
-      fanHousing.position.set(vx, 1.52, -0.9);
-      root.add(fanHousing);
-    }
-
-    // Yard overhead gantry crane spanning loading bay + cargo semi-truck + containers + drums
-    const hazardMat = new THREE.MeshStandardMaterial({ map: tex.hazardMap, roughness: 0.48 });
-    for (const gx of [-0.95, 1.25]) {
-      for (const gz of [1.22, 1.98]) {
-        root.add(makeBox(0.07, 0.95, 0.07, hazardMat, gx, 0.64, gz));
-      }
-    }
-    root.add(makeBox(2.38, 0.11, 0.14, hazardMat, 0.15, 1.12, 1.6));
-    root.add(makeBox(0.24, 0.14, 0.24, steelDarkMat, 0.35, 1.03, 1.6));
-    addTruckVehicle(root, -0.2, 1.65, 0, 0.18, 'cargo', 0x2563eb, 0xf1f5f9);
-    root.add(makeBox(0.75, 0.3, 0.32, new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.6 }), 1.58, 0.31, 1.38));
-    root.add(makeBox(0.75, 0.3, 0.32, new THREE.MeshStandardMaterial({ color: 0xc2410c, roughness: 0.6 }), 1.58, 0.31, 1.74));
-    addPerimeterFence(root, 4.82, 4.42, 0.16, steelDarkMat, concreteMat);
-    addStreetLight(root, -2.1, 1.95, 0.16, steelDarkMat, 1, 0);
-    addStreetLight(root, 2.1, 1.95, 0.16, steelDarkMat, -1, 0);
-    return root;
-  }
-
-  if (id === 'gas-station') {
-    addFoundation(root, 4.7, 4.3, asphaltMat, 0.14);
-    root.add(makeBox(3.6, 0.04, 2.45, concreteMat, -0.25, 0.16, 0.25, false, true));
-
-    // Convenience store / operator kiosk with illuminated glass storefront & rooftop AC
-    const shopMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.62 });
-    const glassMat = new THREE.MeshPhysicalMaterial({
-      color: 0x7dd3fc,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.3,
-      roughness: 0.12,
-      metalness: 0.4,
-      clearcoat: 1.0,
-    });
-    root.add(makeBox(1.88, 0.86, 1.08, shopMat, -0.95, 0.58, -1.25));
-    root.add(makeBox(1.56, 0.54, 0.06, glassMat, -0.95, 0.52, -0.7));
-    root.add(makeBox(2.08, 0.12, 1.28, new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.4 }), -0.95, 1.06, -1.25));
-    addRooftopEquipment(root, -0.95, 1.12, -1.25, 1.8, 1.0, concreteMat, steelLightMat, steelDarkMat, solarMat);
-
-    // Elevated fuel forecourt canopy with illuminated under-lights
-    const canopyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.3 });
-    const fasciaMat = new THREE.MeshStandardMaterial({
-      color: 0xf59e0b,
-      emissive: 0xd97706,
-      emissiveIntensity: 0.28,
-      roughness: 0.38,
-    });
-    root.add(makeBox(2.92, 0.14, 1.9, canopyMat, 0.1, 1.5, 0.48));
-    root.add(makeBox(2.98, 0.1, 1.96, fasciaMat, 0.1, 1.58, 0.48));
-    const ledMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfef3c7, emissiveIntensity: 0.9 });
-    for (const lx of [-0.6, 0.8]) {
-      root.add(makeBox(0.5, 0.02, 0.14, ledMat, lx, 1.42, 0.1, false, false));
-      root.add(makeBox(0.5, 0.02, 0.14, ledMat, lx, 1.42, 0.85, false, false));
-    }
-
-    for (const cx of [-0.95, 1.15]) {
-      for (const cz of [-0.22, 1.18]) {
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.078, 1.34, 12), steelLightMat);
-        col.position.set(cx, 0.81, cz);
-        col.castShadow = true;
-        root.add(col);
-        root.add(makeBox(0.22, 0.14, 0.22, new THREE.MeshStandardMaterial({ map: tex.hazardMap }), cx, 0.23, cz));
-      }
-    }
-
-    // 4 double-sided fuel dispensers on concrete curbs + yellow crash bollards
-    const pumpBody = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
-    const pumpHead = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
-    const bollardMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45 });
-    for (const px of [-0.55, 0.72]) {
-      for (const pz of [0.1, 0.85]) {
-        root.add(makeBox(0.42, 0.06, 0.24, concreteMat, px, 0.19, pz));
-        root.add(makeBox(0.24, 0.42, 0.14, pumpBody, px, 0.43, pz));
-        root.add(makeBox(0.26, 0.1, 0.16, pumpHead, px, 0.65, pz));
-        for (const bx of [px - 0.24, px + 0.24]) {
-          const bol = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.24, 8), bollardMat);
-          bol.position.set(bx, 0.28, pz);
-          root.add(bol);
-        }
-      }
-    }
-
-    // Car wash bay beside convenience shop + underground fuel tank manhole hatches
-    root.add(makeBox(0.95, 0.78, 1.05, shopMat, 0.56, 0.54, -1.25));
-    root.add(makeBox(0.68, 0.56, 0.06, glassMat, 0.56, 0.45, -0.71));
-    root.add(makeBox(1.04, 0.1, 1.15, fasciaMat, 0.56, 0.96, -1.25));
-    for (const mx of [-1.65, -1.35, -1.05]) {
-      const hatch = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.025, 12), steelDarkMat);
-      hatch.position.set(mx, 0.16, 1.55);
-      root.add(hatch);
-    }
-    // Outdoor cafe umbrella tables + air/vacuum station
-    for (const tx of [-1.55, -0.95]) {
-      const umb = new THREE.Mesh(
-        new THREE.ConeGeometry(0.22, 0.12, 8),
-        new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.6 }),
-      );
-      umb.position.set(tx, 0.48, -0.45);
-      root.add(umb);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.34, 6), steelDarkMat);
-      pole.position.set(tx, 0.31, -0.45);
-      root.add(pole);
-    }
-
-    // Fuel price totem pylon with LED strips + detailed cylindrical fuel tanker unloading
-    root.add(makeBox(0.32, 1.95, 0.14, steelDarkMat, 1.95, 1.12, -1.25));
-    root.add(makeBox(0.36, 0.72, 0.16, fasciaMat, 1.95, 1.72, -1.25));
-    root.add(makeBox(0.28, 0.12, 0.18, ledMat, 1.95, 1.48, -1.25, false, false));
-    root.add(makeBox(0.28, 0.12, 0.18, ledMat, 1.95, 1.24, -1.25, false, false));
-    addTruckVehicle(root, 1.62, 0.25, Math.PI / 2, 0.16, 'tanker', 0xea580c, 0xdbeafe);
-    addTinyCar(root, -0.55, 0.46, 0xef4444, 0.05, 0.18);
-    addTinyCar(root, 0.72, 1.22, 0xe2e8f0, -0.04, 0.18);
-    add3DTree(root, -2.05, -1.65, 0.85, 0.14);
-    add3DTree(root, 2.02, 1.75, 0.82, 0.14);
-    return root;
-  }
-
-  if (id === 'oil-depot') {
-    const gravelMat = new THREE.MeshStandardMaterial({ color: 0x5c574f, roughness: 0.94 });
-    addFoundation(root, 4.95, 4.65, gravelMat, 0.15);
-
-    // Concrete bund containment walls + floodlight masts
-    for (const bz of [-2.18, 2.18]) {
-      root.add(makeBox(4.75, 0.26, 0.12, concreteMat, 0, 0.27, bz));
-    }
-    for (const bx of [-2.32, 2.32]) {
-      root.add(makeBox(0.12, 0.26, 4.42, concreteMat, bx, 0.27, 0));
-    }
-
-    const tankWhiteMat = new THREE.MeshStandardMaterial({ color: 0xd8dfe6, roughness: 0.36, metalness: 0.55 });
-    const hazardBandMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.45, metalness: 0.25 });
-
-    // 3 large cylindrical vertical crude oil storage tanks with top perimeter handrails & spiral stair cages
-    const tanks = [
-      { x: -1.12, z: -0.95, r: 0.85, h: 1.28 },
-      { x: 1.05, z: -0.95, r: 0.85, h: 1.28 },
-      { x: -1.05, z: 1.05, r: 0.78, h: 1.18 },
-    ];
-    for (const tk of tanks) {
-      addShadowDisc(root, tk.x, tk.z, tk.r * 1.25, tk.r * 1.25, 0.48, 0.16);
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(tk.r, tk.r, tk.h, 28), tankWhiteMat);
-      cyl.position.set(tk.x, 0.15 + tk.h / 2, tk.z);
-      cyl.castShadow = true;
-      cyl.receiveShadow = true;
-      root.add(cyl);
-
-      const band = new THREE.Mesh(
-        new THREE.CylinderGeometry(tk.r + 0.012, tk.r + 0.012, 0.16, 28),
-        hazardBandMat,
-      );
-      band.position.set(tk.x, 0.15 + tk.h * 0.78, tk.z);
-      root.add(band);
-
-      const dome = new THREE.Mesh(
-        new THREE.SphereGeometry(tk.r, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.35),
-        steelLightMat,
-      );
-      dome.scale.set(1, 0.45, 1);
-      dome.position.set(tk.x, 0.15 + tk.h - 0.18, tk.z);
-      dome.castShadow = true;
-      root.add(dome);
-
-      // Top safety handrail ring & vent stack
-      const railRing = new THREE.Mesh(
-        new THREE.TorusGeometry(tk.r * 0.9, 0.018, 6, 28),
-        steelDarkMat,
-      );
-      railRing.rotation.x = Math.PI / 2;
-      railRing.position.set(tk.x, 0.15 + tk.h + 0.08, tk.z);
-      root.add(railRing);
-
-      // Vertical external access ladder cage
-      root.add(makeBox(0.12, tk.h, 0.08, steelDarkMat, tk.x + tk.r + 0.03, 0.15 + tk.h / 2, tk.z));
-    }
-
-    // Spherical LPG Horton pressure sphere on steel legs + cross bracing
-    const sphereX = 1.2;
-    const sphereZ = 1.05;
-    const lpgSphere = new THREE.Mesh(new THREE.SphereGeometry(0.55, 24, 18), tankWhiteMat);
-    lpgSphere.position.set(sphereX, 0.86, sphereZ);
-    lpgSphere.castShadow = true;
-    root.add(lpgSphere);
-    for (let a = 0; a < 4; a++) {
-      const ang = (a * Math.PI) / 2 + Math.PI / 4;
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.78, 8), steelDarkMat);
-      leg.position.set(sphereX + Math.cos(ang) * 0.38, 0.52, sphereZ + Math.sin(ang) * 0.38);
-      root.add(leg);
-    }
-
-    // Refinery distillation fractionating columns + service platforms + burning flare stack
-    for (const [cx, cz, ch, cr] of [
-      [1.82, -0.25, 2.15, 0.16],
-      [1.82, 0.28, 1.65, 0.13],
-    ]) {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(cr, cr * 1.08, ch, 16), steelLightMat);
-      col.position.set(cx, 0.15 + ch / 2, cz);
-      col.castShadow = true;
-      root.add(col);
-      for (const py of [0.85, 1.45]) {
-        if (py < ch) {
-          const plat = new THREE.Mesh(new THREE.TorusGeometry(cr + 0.06, 0.02, 6, 16), steelDarkMat);
-          plat.rotation.x = Math.PI / 2;
-          plat.position.set(cx, 0.15 + py, cz);
-          root.add(plat);
-        }
-      }
-    }
-    // Flare stack with glowing pilot flame tip
-    const flare = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.06, 2.35, 10), steelDarkMat);
-    flare.position.set(2.05, 1.32, -1.75);
-    root.add(flare);
-    const flareFlame = new THREE.Mesh(
-      new THREE.ConeGeometry(0.11, 0.28, 10),
-      new THREE.MeshStandardMaterial({
-        color: 0xfde047,
-        emissive: 0xf97316,
-        emissiveIntensity: 1.8,
-        roughness: 0.25,
-      }),
-    );
-    flareFlame.position.set(2.05, 2.6, -1.75);
-    root.add(flareFlame);
-
-    // Overhead multi-pipe manifold + red shutoff valves + pump house + tanker loading rack
-    for (const pz of [-0.14, -0.02]) {
-      const pipeCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-1.1, 0.65, pz),
-        new THREE.Vector3(0.0, 0.65, pz),
-        new THREE.Vector3(1.5, 0.65, pz),
-      ]);
-      const pipe = new THREE.Mesh(new THREE.TubeGeometry(pipeCurve, 12, 0.058, 10, false), steelLightMat);
-      pipe.castShadow = true;
-      root.add(pipe);
-    }
-    for (const vx of [-0.55, 0.15, 0.65]) {
-      const valve = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.085, 0.085, 0.04, 10),
-        new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.4 }),
-      );
-      valve.position.set(vx, 0.76, -0.08);
-      root.add(valve);
-    }
-    root.add(makeBox(0.84, 0.48, 0.6, corrugatedMat, -0.05, 0.39, 1.48));
-    // Loading rack canopy + parked tanker truck
-    root.add(makeBox(1.1, 0.08, 0.54, roofDarkMat, 0.92, 0.96, 1.72));
-    root.add(makeBox(0.06, 0.8, 0.06, steelDarkMat, 0.45, 0.55, 1.72));
-    root.add(makeBox(0.06, 0.8, 0.06, steelDarkMat, 1.38, 0.55, 1.72));
-    addTruckVehicle(root, 0.92, 1.74, 0, 0.16, 'tanker', 0x3b82f6, 0xe2e8f0);
-    addStreetLight(root, -2.15, 2.0, 0.15, steelDarkMat, 1, -1);
-    addStreetLight(root, 2.15, 2.0, 0.15, steelDarkMat, -1, -1);
-    return root;
-  }
-
-  if (id === 'power-plant') {
-    addFoundation(root, 5.15, 4.75, concreteMat, 0.16);
-
-    // Massive Turbine Hall + crane monitor roof + auxiliary boiler house
-    root.add(makeBox(2.48, 1.08, 1.68, corrugatedMat, -0.95, 0.7, 0.85));
-    root.add(makeBox(2.58, 0.12, 1.78, roofGravelMat, -0.95, 1.28, 0.85));
-    root.add(makeBox(1.85, 0.24, 0.65, concreteMat, -0.95, 1.44, 0.85));
-
-    // Twin iconic Hyperbolic Cooling Towers via LatheGeometry + base V-columns
-    const hyperPoints: THREE.Vector2[] = [];
-    for (let i = 0; i <= 14; i++) {
-      const t = i / 14;
-      const y = t * 2.2;
-      const r = 0.69 - Math.sin(t * Math.PI * 0.82) * 0.24 + t * 0.04;
-      hyperPoints.push(new THREE.Vector2(r, y));
-    }
-    const towerGeo = new THREE.LatheGeometry(hyperPoints, 28);
-    const towerMat = new THREE.MeshStandardMaterial({
-      map: tex.concreteMap,
-      color: 0xd0d6dc,
-      roughness: 0.82,
-      side: THREE.DoubleSide,
-    });
-    const darkThroatMat = new THREE.MeshStandardMaterial({ color: 0x141a22, roughness: 0.9 });
-
-    for (const [tx, tz] of [
-      [-1.35, -1.05],
-      [0.35, -1.15],
-    ]) {
-      addShadowDisc(root, tx, tz, 0.92, 0.92, 0.5, 0.165);
-      const tMesh = new THREE.Mesh(towerGeo, towerMat);
-      tMesh.position.set(tx, 0.16, tz);
-      tMesh.castShadow = true;
-      tMesh.receiveShadow = true;
-      root.add(tMesh);
-
-      const throat = new THREE.Mesh(new THREE.CircleGeometry(0.46, 22), darkThroatMat);
-      throat.rotation.x = -Math.PI / 2;
-      throat.position.set(tx, 2.3, tz);
-      root.add(throat);
-
-      const rimBand = new THREE.Mesh(
-        new THREE.TorusGeometry(0.5, 0.032, 8, 28),
-        new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.55 }),
-      );
-      rimBand.rotation.x = Math.PI / 2;
-      rimBand.position.set(tx, 2.34, tz);
-      root.add(rimBand);
-
-      // Diagonal concrete V-support struts around cooling tower base
-      for (let sIdx = 0; sIdx < 12; sIdx++) {
-        const ang = (sIdx * Math.PI * 2) / 12;
-        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.28, 6), concreteMat);
-        strut.position.set(tx + Math.cos(ang) * 0.68, 0.26, tz + Math.sin(ang) * 0.68);
-        strut.rotation.z = (sIdx % 2 === 0 ? 1 : -1) * 0.34;
-        root.add(strut);
-      }
-
-      // Soft translucent steam wisp ring emerging above cooling tower throat
-      const steamMat = new THREE.MeshStandardMaterial({
-        color: 0xf8fafc,
-        transparent: true,
-        opacity: 0.34,
-        roughness: 0.95,
-      });
-      const steam = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 1), steamMat);
-      steam.scale.set(1.2, 0.55, 1.2);
-      steam.position.set(tx + 0.06, 2.52, tz - 0.04);
-      root.add(steam);
-    }
-
-    // Tall striped flue stack + inclined fuel/coal conveyor gallery into boiler house
-    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.23, 2.8, 16), concreteMat);
-    stack.position.set(1.75, 1.56, -1.15);
-    stack.castShadow = true;
-    root.add(stack);
-    const stackTip = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.145, 0.16, 0.36, 16),
-      new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 }),
-    );
-    stackTip.position.set(1.75, 2.76, -1.15);
-    root.add(stackTip);
-    const conv = makeBox(1.55, 0.22, 0.26, steelDarkMat, -0.55, 0.95, 1.75);
-    conv.rotation.z = 0.28;
-    root.add(conv);
-
-    // Outdoor High-Voltage Switchyard Transformers, Ceramic Bushings & Sagging Overhead Power Lines
-    const trfMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.48, metalness: 0.65 });
-    const coilGlowMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.55,
-      roughness: 0.3,
-    });
-    for (const tx of [0.85, 1.65]) {
-      root.add(makeBox(0.56, 0.54, 0.66, trfMat, tx, 0.43, 0.95));
-      for (const bx of [-0.15, 0, 0.15]) {
-        const bush = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.32, 8), coilGlowMat);
-        bush.position.set(tx + bx, 0.84, 0.95);
-        root.add(bush);
-        const cable = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(tx + bx, 0.98, 0.95),
-          new THREE.Vector3(tx + bx, 1.24, 1.3),
-          new THREE.Vector3(tx + bx, 1.56, 1.65),
-        ]);
-        root.add(new THREE.Mesh(new THREE.TubeGeometry(cable, 8, 0.012, 5, false), steelDarkMat));
-      }
-    }
-    // HV switchyard portal gantry frame + circuit breaker cabinets
-    root.add(makeBox(0.08, 1.45, 0.08, steelLightMat, 0.45, 0.88, 1.65));
-    root.add(makeBox(0.08, 1.45, 0.08, steelLightMat, 2.05, 0.88, 1.65));
-    root.add(makeBox(1.72, 0.08, 0.08, steelLightMat, 1.25, 1.58, 1.65));
-    addPerimeterFence(root, 4.95, 4.55, 0.16, steelDarkMat, concreteMat);
-    return root;
-  }
-
-  if (id === 'ammo-depot') {
-    const turfMat = new THREE.MeshStandardMaterial({ color: 0x445234, roughness: 0.92 });
-    addFoundation(root, 4.85, 4.45, turfMat, 0.14);
-    root.add(makeBox(4.35, 0.03, 0.72, concreteMat, 0, 0.15, 0.12, false, true));
-
-    // Earth-bermed arched concrete reinforcement bunkers
-    const archShape = new THREE.Shape();
-    archShape.moveTo(-0.75, 0);
-    archShape.absarc(0, 0, 0.75, Math.PI, 0, true);
-    archShape.lineTo(0.75, 0);
-    archShape.closePath();
-
-    const archGeo = new THREE.ExtrudeGeometry(archShape, {
-      depth: 1.55,
-      bevelEnabled: true,
-      bevelThickness: 0.05,
-      bevelSize: 0.04,
-      bevelSegments: 3,
-    });
-
-    const bunkerConfigs = [
-      { x: -1.15, z: -1.7 },
-      { x: 1.05, z: -1.7 },
-      { x: -1.15, z: 0.55 },
-    ];
-    for (const bk of bunkerConfigs) {
-      const m = new THREE.Mesh(archGeo, turfMat);
-      m.position.set(bk.x, 0.14, bk.z);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      root.add(m);
-
-      // Front reinforced concrete headwall, ventilator stack & steel blast doors
-      root.add(makeBox(1.56, 0.82, 0.1, concreteMat, bk.x, 0.55, bk.z + 1.56));
-      root.add(makeBox(0.78, 0.55, 0.12, steelDarkMat, bk.x, 0.42, bk.z + 1.58));
-      const vent = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.3, 8), steelLightMat);
-      vent.position.set(bk.x, 0.98, bk.z + 0.75);
-      root.add(vent);
-    }
-
-    // Stacked dark green munition crates + cylindrical missile tubes + blast revetment wall + supply truck
-    const crateMat = new THREE.MeshStandardMaterial({ map: tex.natoOliveMap, roughness: 0.78 });
-    for (let cx = 0.45; cx <= 1.45; cx += 0.48) {
-      root.add(makeBox(0.38, 0.25, 0.34, crateMat, cx, 0.27, 1.15));
-      root.add(makeBox(0.34, 0.22, 0.3, crateMat, cx + 0.02, 0.49, 1.15));
-    }
-    // Cylindrical missile canisters on skids + protective blast L-wall
-    for (const mz of [0.55, 0.72]) {
-      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.86, 10), crateMat);
-      tube.rotation.z = Math.PI / 2;
-      tube.position.set(0.95, 0.24, mz);
-      root.add(tube);
-    }
-    root.add(makeBox(1.45, 0.56, 0.12, concreteMat, 0.95, 0.42, 0.32));
-    addTruckVehicle(root, 0.48, 1.68, 0, 0.14, 'military', 0x4d5d3d, 0x3b492f);
-
-    // Opposite corner watchtowers with roof searchlight
-    for (const [wx, wz] of [
-      [1.95, 1.65],
-      [-2.0, -1.75],
-    ]) {
-      root.add(makeBox(0.38, 1.15, 0.38, steelDarkMat, wx, 0.72, wz));
-      root.add(makeBox(0.62, 0.34, 0.62, concreteMat, wx, 1.42, wz));
-      root.add(makeBox(0.72, 0.08, 0.72, roofDarkMat, wx, 1.64, wz));
-    }
-    addPerimeterFence(root, 4.75, 4.35, 0.14, steelDarkMat, concreteMat);
-    return root;
-  }
-
-  if (id === 'port') {
-    const waterMat = new THREE.MeshPhysicalMaterial({
-      map: tex.waterMap,
-      bumpMap: tex.waterBump,
-      bumpScale: 0.04,
-      roughness: 0.16,
-      metalness: 0.15,
-      clearcoat: 0.88,
-    });
-    const hazardMat = new THREE.MeshStandardMaterial({ map: tex.hazardMap, roughness: 0.5 });
-
-    addShadowDisc(root, 0, 0, 3.3, 3.1, 0.55, 0.005);
-    root.add(makeBox(5.1, 0.12, 4.6, waterMat, 0, 0.06, 0, false, true));
-    root.add(makeBox(5.1, 0.34, 2.35, concreteMat, 0, 0.17, -1.12, false, true));
-
-    // Quay mooring bollards & rubber fender tires along quay wall
-    for (let bx = -2.1; bx <= 2.1; bx += 0.84) {
-      const bol = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.14, 8), steelDarkMat);
-      bol.position.set(bx, 0.4, -0.02);
-      root.add(bol);
-    }
-
-    // Quayside customs warehouse & stacked ISO containers
-    root.add(makeBox(1.85, 0.74, 0.96, corrugatedMat, -1.45, 0.7, -1.6));
-    const containerColors = [0xdc2626, 0x2563eb, 0x16a34a, 0xd97706];
-    for (let i = 0; i < 4; i++) {
-      root.add(
-        makeBox(
-          0.62,
-          0.26,
-          0.28,
-          new THREE.MeshStandardMaterial({ color: containerColors[i], roughness: 0.55 }),
-          0.35 + (i % 2) * 0.7,
-          0.46 + Math.floor(i / 2) * 0.26,
-          -1.65,
-        ),
-      );
-    }
-
-    // Two Towering Ship-to-Shore Gantry Cranes with tension cables & operator cab
-    for (const gx of [-0.65, 1.15]) {
-      for (const lx of [-0.24, 0.24]) {
-        for (const lz of [-0.85, -0.15]) {
-          root.add(makeBox(0.08, 1.6, 0.08, hazardMat, gx + lx, 1.08, lz));
-        }
-      }
-      root.add(makeBox(0.32, 0.15, 2.6, hazardMat, gx, 1.88, 0.12));
-      root.add(makeBox(0.28, 0.18, 0.28, steelDarkMat, gx, 1.75, 0.85));
-      // A-frame top apex & backstay cables
-      root.add(makeBox(0.18, 0.45, 0.18, hazardMat, gx, 2.15, -0.45));
-      const stay = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.75, 6), steelLightMat);
-      stay.position.set(gx, 2.1, 0.42);
-      stay.rotation.x = 1.32;
-      root.add(stay);
-    }
-
-    // Docked Container Vessel in Harbor Water (detailed bridge tiers, radar mast, lifeboats, wake & tugboat)
-    const hullMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.55, metalness: 0.35 });
-    const deckMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.65 });
-    const bridgeWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.38 });
-    root.add(makeBox(3.55, 0.38, 0.98, hullMat, 0.15, 0.24, 1.05));
-    const bow = new THREE.Mesh(new THREE.ConeGeometry(0.49, 0.88, 4), hullMat);
-    bow.rotation.z = -Math.PI / 2;
-    bow.rotation.x = Math.PI / 4;
-    bow.scale.set(1, 1, 0.42);
-    bow.position.set(2.18, 0.24, 1.05);
-    root.add(bow);
-    root.add(makeBox(3.25, 0.05, 0.86, deckMat, 0.1, 0.44, 1.05));
-    // Multi-tier bridge superstructure + radar mast + orange enclosed lifeboats
-    root.add(makeBox(0.56, 0.56, 0.74, bridgeWhiteMat, -1.25, 0.72, 1.05));
-    root.add(makeBox(0.42, 0.26, 0.92, bridgeWhiteMat, -1.24, 1.12, 1.05));
-    root.add(makeBox(0.36, 0.1, 0.86, steelDarkMat, -1.24, 1.14, 1.05));
-    root.add(makeBox(0.05, 0.38, 0.05, steelLightMat, -1.22, 1.42, 1.05));
-    root.add(makeBox(0.05, 0.05, 0.32, steelLightMat, -1.22, 1.52, 1.05));
-    root.add(makeBox(0.24, 0.32, 0.24, new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 }), -1.42, 1.12, 1.05));
-    root.add(makeBox(0.22, 0.1, 0.12, new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.4 }), -1.22, 0.86, 1.48));
-    // Harbor yellow safety line along quay + container terminal truck + moored tugboat
-    root.add(makeBox(5.0, 0.015, 0.06, new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 }), 0, 0.35, -0.02, false, false));
-    addTruckVehicle(root, 0.2, -1.1, 0, 0.34, 'cargo', 0xf59e0b, 0x2563eb);
-    root.add(makeBox(0.72, 0.18, 0.32, hullMat, 2.02, 0.16, 1.85));
-    root.add(makeBox(0.26, 0.22, 0.24, new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.45 }), 2.05, 0.32, 1.85));
-    for (let cx = -0.65; cx <= 1.25; cx += 0.62) {
-      for (const cz of [0.85, 1.22]) {
-        root.add(
-          makeBox(
-            0.54,
-            0.34,
-            0.26,
-            new THREE.MeshStandardMaterial({
-              color: containerColors[Math.abs(Math.round(cx * 3 + cz * 5)) % 4],
-              roughness: 0.55,
-            }),
-            cx,
-            0.63,
-            cz,
-          ),
-        );
-      }
-    }
-    return root;
-  }
-
-  if (id === 'military-base') {
-    const baseDirt = new THREE.MeshStandardMaterial({ color: 0x454d38, roughness: 0.92 });
-    const camoMat = new THREE.MeshStandardMaterial({ map: tex.uaPixelCamoMap, roughness: 0.78 });
-    addFoundation(root, 4.95, 4.55, baseDirt, 0.15);
-    root.add(makeBox(4.35, 0.03, 3.85, concreteMat, 0, 0.16, 0, false, true));
-
-    // Command HQ & Barracks + rooftop comms & HVAC
-    root.add(makeBox(1.88, 0.8, 1.18, camoMat, -1.15, 0.56, -1.1));
-    root.add(makeBox(1.94, 0.08, 1.24, roofDarkMat, -1.15, 1.0, -1.1));
-    addRooftopEquipment(root, -1.15, 1.02, -1.1, 1.75, 1.05, concreteMat, steelLightMat, steelDarkMat);
-
-    // Armored vehicle motor pool revetment with detailed military trucks & APC hull
-    root.add(makeBox(1.95, 0.05, 1.32, asphaltMat, -1.05, 0.18, 1.05, false, true));
-    addTruckVehicle(root, -1.15, 0.76, 0, 0.2, 'military', 0x4b5c3b, 0x3b4a2f);
-    addTruckVehicle(root, -1.15, 1.32, 0, 0.2, 'military', 0x4b5c3b, 0x3b4a2f);
-    // Secondary barracks building + fuel tank
-    root.add(makeBox(1.15, 0.54, 0.78, concreteMat, 0.35, 0.44, -1.2));
-    root.add(makeBox(1.22, 0.06, 0.84, roofDarkMat, 0.35, 0.74, -1.2));
-    const baseTank = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.72, 12), new THREE.MeshStandardMaterial({ map: tex.natoOliveMap, roughness: 0.7 }));
-    baseTank.rotation.z = Math.PI / 2;
-    baseTank.position.set(0.35, 0.35, -0.35);
-    root.add(baseTank);
-
-    // Helipad with parked utility helicopter (fuselage, tail boom, 5 rotor blades)
-    const padX = 1.2;
-    const padZ = 0.85;
-    addHelipadSpot(root, padX, padZ, 0.17, asphaltMat, 0.92);
-    const heliG = new THREE.Group();
-    heliG.position.set(padX, 0.24, padZ);
-    heliG.rotation.y = -0.5;
-    const heliMat = new THREE.MeshStandardMaterial({ color: 0x3f4e37, roughness: 0.6 });
-    heliG.add(makeBox(0.62, 0.22, 0.24, heliMat, 0.08, 0.12, 0));
-    heliG.add(makeBox(0.54, 0.08, 0.08, heliMat, -0.45, 0.16, 0));
-    heliG.add(makeBox(0.12, 0.18, 0.05, heliMat, -0.7, 0.24, 0));
-    heliG.add(makeBox(0.16, 0.12, 0.2, new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.15 }), 0.36, 0.14, 0));
-    heliG.add(makeBox(0.95, 0.015, 0.05, steelDarkMat, 0.08, 0.26, 0));
-    heliG.add(makeBox(0.05, 0.015, 0.95, steelDarkMat, 0.08, 0.26, 0));
-    root.add(heliG);
-
-    // Lattice radar comms tower + perimeter fence & checkpoint gate
-    root.add(makeBox(0.34, 1.48, 0.34, steelLightMat, 1.42, 0.9, -1.25));
-    const dish = new THREE.Mesh(
-      new THREE.SphereGeometry(0.32, 16, 12),
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.3 }),
-    );
-    dish.position.set(1.42, 1.75, -1.25);
-    root.add(dish);
-    addPerimeterFence(root, 4.8, 4.4, 0.15, steelDarkMat, concreteMat);
-    return root;
-  }
-
-  if (id === 'metallurgy') {
-    const slagPad = new THREE.MeshStandardMaterial({ color: 0x322f2d, roughness: 0.92 });
-    addFoundation(root, 5.05, 4.65, slagPad, 0.16);
-
-    // Main rolling-mill heavy hall + rooftop monitor vents
-    root.add(makeBox(2.68, 1.08, 1.78, corrugatedMat, -0.85, 0.7, 0.95));
-    root.add(makeBox(2.24, 0.28, 0.48, steelDarkMat, -0.85, 1.35, 0.95));
-
-    // Giant Blast Furnace Tower (LatheGeometry + external stair rings & inclined skip hoist bridge)
-    const bfX = 1.15;
-    const bfZ = -0.95;
-    const bfPts = [
-      new THREE.Vector2(0.75, 0),
-      new THREE.Vector2(0.75, 0.55),
-      new THREE.Vector2(0.56, 1.35),
-      new THREE.Vector2(0.45, 2.08),
-      new THREE.Vector2(0.58, 2.18),
-      new THREE.Vector2(0.32, 2.48),
-    ];
-    const bfMesh = new THREE.Mesh(new THREE.LatheGeometry(bfPts, 20), steelDarkMat);
-    bfMesh.position.set(bfX, 0.16, bfZ);
-    bfMesh.castShadow = true;
-    root.add(bfMesh);
-
-    // External blast furnace catwalk rings
-    for (const ry of [1.15, 1.95]) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.035, 8, 20), steelLightMat);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.set(bfX, ry, bfZ);
-      root.add(ring);
-    }
-
-    // Triple hot-blast Cowper stoves + inclined skip-hoist conveyor bridge to blast furnace top
-    for (const sx of [-0.62, -0.05, 0.52]) {
-      const stove = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1.78, 16), steelLightMat);
-      stove.position.set(sx, 1.05, -1.25);
-      stove.castShadow = true;
-      root.add(stove);
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 10), steelLightMat);
-      cap.position.set(sx, 1.94, -1.25);
-      root.add(cap);
-    }
-    const skipBridge = makeBox(1.85, 0.18, 0.24, steelDarkMat, 1.55, 1.42, 0.18);
-    skipBridge.rotation.y = Math.PI / 2;
-    skipBridge.rotation.z = -0.82;
-    root.add(skipBridge);
-
-    // Overhead hot gas main duct
-    const ductCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(bfX, 2.15, bfZ),
-      new THREE.Vector3(0.45, 2.3, -1.1),
-      new THREE.Vector3(-0.62, 1.98, -1.25),
-    ]);
-    root.add(new THREE.Mesh(new THREE.TubeGeometry(ductCurve, 12, 0.1, 10, false), steelDarkMat));
-
-    // Glowing molten slag ladle pit + rail torpedo ladle car + stacked hot steel slabs
-    const moltenMat = new THREE.MeshStandardMaterial({
-      color: 0xf97316,
-      emissive: 0xea580c,
-      emissiveIntensity: 1.5,
-      roughness: 0.35,
-    });
-    const pit = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.35, 0.26, 16), moltenMat);
-    pit.position.set(1.35, 0.29, 1.05);
-    root.add(pit);
-    root.add(makeBox(0.6, 0.08, 0.6, steelDarkMat, 1.35, 0.2, 1.05));
-    // Hot-rolled steel coils / ingots in yard
-    for (const cx of [-1.85, -1.42, -1.0]) {
-      const coil = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.24, 14), steelLightMat);
-      coil.rotation.z = Math.PI / 2;
-      coil.position.set(cx, 0.3, -1.2);
-      root.add(coil);
-    }
-    return root;
-  }
-
-  if (id === 'railway-hub') {
-    const ballastMat = new THREE.MeshStandardMaterial({ color: 0x4b443e, roughness: 0.94 });
-    addFoundation(root, 5.15, 4.55, ballastMat, 0.15);
-
-    const railMat = new THREE.MeshStandardMaterial({ map: tex.railTrackMap, roughness: 0.72, metalness: 0.35 });
-    for (const rz of [-1.45, -0.55, 0.35, 1.25]) {
-      root.add(makeBox(4.95, 0.03, 0.56, railMat, 0, 0.17, rz, false, true));
-    }
-
-    // Brick Locomotive Repair Depot + arched clerestory + elevated pedestrian overpass across tracks
-    root.add(makeBox(1.88, 0.9, 1.72, brickMat, -1.35, 0.61, -1.0));
-    root.add(makeBox(1.94, 0.14, 1.78, corrugatedMat, -1.35, 1.1, -1.0));
-    root.add(makeBox(1.5, 0.08, 0.36, concreteMat, 1.05, 0.21, -0.1, false, true));
-    root.add(makeBox(1.1, 0.04, 0.28, steelLightMat, 1.05, 0.56, -0.1));
-    // Pedestrian overpass bridge spanning tracks
-    root.add(makeBox(0.32, 0.14, 3.3, steelLightMat, 0.25, 1.18, -0.05));
-    root.add(makeBox(0.12, 1.04, 0.12, steelDarkMat, 0.25, 0.68, -1.68));
-    root.add(makeBox(0.12, 1.04, 0.12, steelDarkMat, 0.25, 0.68, 1.58));
-
-    // Overhead catenary steel gantries + contact wire + trackside green/red signal mast
-    for (const gx of [-0.15, 1.45]) {
-      root.add(makeBox(0.08, 1.18, 0.08, steelLightMat, gx, 0.74, -1.85));
-      root.add(makeBox(0.08, 1.18, 0.08, steelLightMat, gx, 0.74, 1.65));
-      root.add(makeBox(0.08, 0.08, 3.6, steelLightMat, gx, 1.28, -0.1));
-    }
-    root.add(makeBox(0.06, 0.75, 0.06, steelDarkMat, 2.1, 0.52, -0.15));
-    root.add(makeBox(0.08, 0.14, 0.08, new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.2 }), 2.1, 0.85, -0.15, false, false));
-    for (const wz of [-0.55, 0.35, 1.25]) {
-      root.add(makeBox(4.7, 0.02, 0.02, steelLightMat, 0, 1.2, wz, false, false));
-    }
-
-    // Diesel Locomotive with bogies & glowing headlight + Tank & Freight Cars + 2nd Green Train
-    const locoMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.42, metalness: 0.45 });
-    const tankCarMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.6 });
-    const freightMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.7 });
-
-    root.add(makeBox(1.38, 0.42, 0.34, locoMat, 1.1, 0.44, 0.35));
-    root.add(makeBox(0.38, 0.16, 0.32, new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 }), 1.58, 0.48, 0.35));
-    root.add(
-      makeBox(
-        0.04,
-        0.08,
-        0.1,
-        new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xfde047, emissiveIntensity: 1.0 }),
-        1.8,
-        0.44,
-        0.35,
-        false,
-        false,
-      ),
-    );
-    for (const tx of [-0.25, -1.45]) {
-      const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.165, 0.98, 16), tankCarMat);
-      tank.rotation.z = Math.PI / 2;
-      tank.position.set(tx, 0.44, 0.35);
-      tank.castShadow = true;
-      root.add(tank);
-    }
-    for (const fx of [0.95, -0.25, -1.45]) {
-      root.add(makeBox(0.98, 0.36, 0.34, freightMat, fx, 0.4, 1.25));
-    }
-    return root;
-  }
-
-  if (id === 'command-center') {
-    const gravelMat = new THREE.MeshStandardMaterial({ color: 0x424a42, roughness: 0.9 });
-    addFoundation(root, 4.75, 4.45, gravelMat, 0.16);
-
-    const bunkerShape = new THREE.Shape();
-    bunkerShape.moveTo(-1.85, 0);
-    bunkerShape.lineTo(1.85, 0);
-    bunkerShape.lineTo(1.42, 0.98);
-    bunkerShape.lineTo(-1.42, 0.98);
-    bunkerShape.closePath();
-
-    const bunkerGeo = new THREE.ExtrudeGeometry(bunkerShape, {
-      depth: 2.35,
-      bevelEnabled: true,
-      bevelThickness: 0.05,
-      bevelSize: 0.05,
-      bevelSegments: 2,
-    });
-    const bunkerMesh = new THREE.Mesh(bunkerGeo, concreteMat);
-    bunkerMesh.position.set(-0.25, 0.16, -1.25);
-    bunkerMesh.castShadow = true;
-    bunkerMesh.receiveShadow = true;
-    root.add(bunkerMesh);
-
-    // Blast doors, armored ventilation hoods, Jersey barriers, backup diesel generator & perimeter fence
-    root.add(makeBox(0.95, 0.62, 0.15, steelDarkMat, -0.25, 0.48, 1.13));
-    root.add(makeBox(0.45, 0.24, 0.45, steelDarkMat, -1.25, 1.26, -0.45));
-    root.add(makeBox(0.55, 0.34, 0.42, steelLightMat, 1.58, 0.33, -1.15));
-    for (const jx of [-1.6, -0.8, 0.8, 1.6]) {
-      root.add(makeBox(0.55, 0.22, 0.14, concreteMat, jx, 0.27, 1.72));
-    }
-    addPerimeterFence(root, 4.65, 4.35, 0.16, steelDarkMat, concreteMat);
-
-    // Geodesic SATCOM Radome sphere + parabolic dish + tall comms mast + helipad + comms truck
-    const radomeMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.28, metalness: 0.1 });
-    const radome = new THREE.Mesh(new THREE.SphereGeometry(0.58, 22, 16), radomeMat);
-    radome.position.set(-0.82, 1.54, -0.1);
-    radome.castShadow = true;
-    root.add(radome);
-
-    const dishPts = [
-      new THREE.Vector2(0.01, 0),
-      new THREE.Vector2(0.22, 0.05),
-      new THREE.Vector2(0.38, 0.18),
-    ];
-    const dish = new THREE.Mesh(new THREE.LatheGeometry(dishPts, 18), steelLightMat);
-    dish.position.set(0.55, 1.36, -0.5);
-    dish.rotation.x = Math.PI / 4;
-    dish.castShadow = true;
-    root.add(dish);
-
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.12, 1.68, 8), steelLightMat);
-    mast.position.set(0.65, 1.98, 0.4);
-    mast.castShadow = true;
-    root.add(mast);
-    const beacon = new THREE.Mesh(
-      new THREE.SphereGeometry(0.08, 10, 8),
-      new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.5 }),
-    );
-    beacon.position.set(0.65, 2.84, 0.4);
-    root.add(beacon);
-
-    addHelipadSpot(root, 1.55, 0.92, 0.16, asphaltMat, 0.62);
-    addTruckVehicle(root, -1.45, 1.25, Math.PI / 2, 0.16, 'military', 0x4b5c3b, 0x3f4e34);
-    return root;
-  }
-
-  if (id === 'bridge') {
-    const waterMat = new THREE.MeshPhysicalMaterial({
-      map: tex.waterMap,
-      bumpMap: tex.waterBump,
-      bumpScale: 0.04,
-      roughness: 0.16,
-      metalness: 0.15,
-      clearcoat: 0.88,
-    });
-    const bankMat = new THREE.MeshStandardMaterial({ color: 0x4b5a3c, roughness: 0.92 });
-    addShadowDisc(root, 0, 0, 3.2, 2.8, 0.5, 0.005);
-
-    root.add(makeBox(5.1, 0.14, 4.1, waterMat, 0, 0.07, 0, false, true));
-    root.add(makeBox(1.0, 0.36, 4.1, bankMat, -2.05, 0.18, 0, false, true));
-    root.add(makeBox(1.0, 0.36, 4.1, bankMat, 2.05, 0.18, 0, false, true));
-
-    // Concrete river piers with pointed cutwater prows
-    for (const px of [-0.95, 0.95]) {
-      root.add(makeBox(0.32, 0.72, 1.38, concreteMat, px, 0.36, 0));
-      for (const side of [-1, 1]) {
-        const prow = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.68, 4), concreteMat);
-        prow.position.set(px, 0.35, side * 0.72);
-        prow.rotation.y = Math.PI / 4;
-        root.add(prow);
-      }
-    }
-
-    // Multi-lane asphalt bridge roadway + center Jersey divider + concrete parapets + lamps + traffic
-    root.add(makeBox(5.1, 0.18, 1.24, concreteMat, 0, 0.72, 0));
-    root.add(makeBox(5.1, 0.04, 0.98, asphaltMat, 0, 0.82, 0, false, true));
-    root.add(makeBox(5.1, 0.08, 0.06, concreteMat, 0, 0.86, 0));
-    const dashMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.5 });
-    for (let dx = -2.1; dx <= 2.1; dx += 0.65) {
-      root.add(makeBox(0.32, 0.015, 0.03, dashMat, dx, 0.845, -0.24, false, false));
-      root.add(makeBox(0.32, 0.015, 0.03, dashMat, dx, 0.845, 0.24, false, false));
-    }
-    root.add(makeBox(5.1, 0.12, 0.07, steelLightMat, 0, 0.88, -0.56));
-    root.add(makeBox(5.1, 0.12, 0.07, steelLightMat, 0, 0.88, 0.56));
-
-    for (const lx of [-1.8, 0, 1.8]) {
-      addStreetLight(root, lx, -0.56, 0.82, steelLightMat, 0, 1);
-      addStreetLight(root, lx, 0.56, 0.82, steelLightMat, 0, -1);
-    }
-    addTinyCar(root, -0.45, -0.24, 0x3b82f6, 0, 0.84);
-    addTinyCar(root, 1.35, 0.24, 0xe2e8f0, Math.PI, 0.84);
-    addTinyCar(root, -1.75, 0.24, 0xef4444, Math.PI, 0.84);
-    addTruckVehicle(root, 0.45, -0.24, 0, 0.84, 'cargo', 0x2563eb, 0xf8fafc);
-
-    // Twin A-frame Cable-Stayed Concrete Pylons + red aviation beacons + taut steel stay cables
-    const cableMat = new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.3, metalness: 0.85 });
-    const beaconMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.4 });
-    for (const px of [-0.95, 0.95]) {
-      for (const pz of [-0.56, 0.56]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.95, 0.14), concreteMat);
-        leg.position.set(px, 1.65, pz * 0.76);
-        leg.rotation.x = pz < 0 ? 0.14 : -0.14;
-        leg.castShadow = true;
-        root.add(leg);
-      }
-      root.add(makeBox(0.16, 0.16, 0.7, concreteMat, px, 2.48, 0));
-      const bcn = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), beaconMat);
-      bcn.position.set(px, 2.6, 0);
-      root.add(bcn);
-
-      for (const side of [-1, 1]) {
-        for (let k = 1; k <= 3; k++) {
-          const targetX = px + side * (k * 0.45);
-          for (const pz of [-0.54, 0.54]) {
-            const p0 = new THREE.Vector3(px, 2.42 - k * 0.12, pz * 0.6);
-            const p1 = new THREE.Vector3(targetX, 0.86, pz);
-            const len = p0.distanceTo(p1);
-            const cable = new THREE.Mesh(
-              new THREE.CylinderGeometry(0.015, 0.015, len, 6),
-              cableMat,
-            );
-            cable.position.copy(p0).lerp(p1, 0.5);
-            cable.quaternion.setFromUnitVectors(
-              new THREE.Vector3(0, 1, 0),
-              p1.clone().sub(p0).normalize(),
-            );
-            root.add(cable);
-          }
-        }
-      }
-    }
-    return root;
-  }
-
-  if (id === 'fire-station') {
-    const yardMat = new THREE.MeshStandardMaterial({ color: 0x45533c, roughness: 0.92 });
-    const fireRedMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.56, metalness: 0.14 });
-    const darkRedTrimMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.6 });
-    const whiteTrimMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.48 });
-    const bayDoorGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.28,
-      metalness: 0.55,
-    });
-    const waterTankMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.42, metalness: 0.35 });
-    const beaconRedMat = new THREE.MeshStandardMaterial({
-      color: 0xef4444,
-      emissive: 0xef4444,
-      emissiveIntensity: 1.8,
-    });
-    const beaconBlueMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 1.5,
-    });
-
-    addFoundation(root, 4.9, 4.45, yardMat, 0.14);
-    // Concrete station apron + asphalt front driveway
-    root.add(makeBox(4.35, 0.03, 2.05, concreteMat, 0, 0.155, -0.35, false, true));
-    root.add(makeBox(4.65, 0.03, 1.55, asphaltMat, 0, 0.155, 1.25, false, true));
-    // Red-white safety driveway markings in front of bays
-    for (const bx of [-0.65, 0.72]) {
-      root.add(makeBox(0.96, 0.012, 0.08, fireRedMat, bx, 0.172, 0.62, false, false));
-      root.add(makeBox(0.96, 0.012, 0.08, whiteTrimMat, bx, 0.172, 0.74, false, false));
-    }
-
-    // Main 2-bay firehouse hall
-    addShadowDisc(root, 0.15, -0.78, 1.8, 1.15, 0.48, 0.15);
-    root.add(makeBox(2.85, 1.16, 1.72, fireRedMat, 0.2, 0.72, -0.82));
-    // White fascia & slate roof deck with HVAC/siren
-    root.add(makeBox(2.94, 0.11, 1.8, whiteTrimMat, 0.2, 1.32, -0.82));
-    root.add(makeBox(2.98, 0.14, 1.84, roofDarkMat, 0.2, 1.44, -0.82));
-    addRooftopEquipment(root, 0.45, 1.51, -0.82, 1.8, 1.3, concreteMat, steelLightMat, steelDarkMat);
-    // Two tall sectional garage bay doors
-    for (const dx of [-0.55, 0.72]) {
-      root.add(makeBox(0.94, 0.84, 0.06, bayDoorGlassMat, dx, 0.56, 0.05));
-      root.add(makeBox(1.02, 0.07, 0.1, whiteTrimMat, dx, 1.0, 0.06));
-      for (const ry of [0.36, 0.58, 0.78]) {
-        root.add(makeBox(0.9, 0.03, 0.08, steelLightMat, dx, ry, 0.06));
-      }
-      // Red/white safety bollards beside bays
-      root.add(makeBox(0.06, 0.24, 0.06, fireRedMat, dx - 0.52, 0.26, 0.14));
-      root.add(makeBox(0.06, 0.24, 0.06, fireRedMat, dx + 0.52, 0.26, 0.14));
-    }
-
-    // Tall hose-drying & watch tower on left side
-    addShadowDisc(root, -1.62, -0.92, 0.75, 0.75, 0.5, 0.15);
-    root.add(makeBox(0.86, 2.38, 0.88, brickMat, -1.62, 1.33, -0.92));
-    root.add(makeBox(0.94, 0.12, 0.96, darkRedTrimMat, -1.62, 2.55, -0.92));
-    root.add(makeBox(0.96, 0.08, 0.98, roofDarkMat, -1.62, 2.65, -0.92));
-    // Watch tower illuminated windows + siren mast & glowing red emergency beacon
-    const towerWinMat = new THREE.MeshStandardMaterial({
-      color: 0xbae6fd,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.45,
-      roughness: 0.2,
-    });
-    for (const wy of [1.25, 1.75, 2.22]) {
-      root.add(makeBox(0.46, 0.22, 0.05, towerWinMat, -1.62, wy, -0.46));
-    }
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.045, 0.62, 8), steelLightMat);
-    mast.position.set(-1.62, 2.98, -0.92);
-    root.add(mast);
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 8), beaconRedMat);
-    beacon.position.set(-1.62, 3.31, -0.92);
-    root.add(beacon);
-
-    // Reserve firefighting water tank & yellow hydrant on right side
-    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.96, 16), waterTankMat);
-    tank.position.set(1.96, 0.64, -0.92);
-    tank.castShadow = true;
-    root.add(tank);
-    root.add(makeBox(0.14, 0.28, 0.14, new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 }), 1.88, 0.3, 0.25));
-
-    // Detailed parked red fire truck on front apron with ladder & flashing lightbar
-    const truckG = new THREE.Group();
-    truckG.position.set(-0.35, 0.17, 1.18);
-    truckG.rotation.y = 0.06;
-    truckG.add(makeBox(0.98, 0.28, 0.34, fireRedMat, 0, 0.22, 0));
-    truckG.add(makeBox(0.32, 0.26, 0.32, fireRedMat, 0.36, 0.21, 0));
-    truckG.add(makeBox(0.94, 0.06, 0.355, whiteTrimMat, 0, 0.2, 0));
-    truckG.add(makeBox(0.06, 0.16, 0.28, bayDoorGlassMat, 0.51, 0.25, 0));
-    truckG.add(makeBox(0.76, 0.05, 0.12, steelLightMat, -0.1, 0.4, 0)); // roof extension ladder
-    truckG.add(makeBox(0.08, 0.05, 0.12, beaconRedMat, 0.38, 0.37, -0.07, false, false));
-    truckG.add(makeBox(0.08, 0.05, 0.12, beaconBlueMat, 0.38, 0.37, 0.07, false, false));
-    root.add(truckG);
-
-    // Second fire truck parked angled near right driveway
-    const truck2 = truckG.clone();
-    truck2.position.set(1.18, 0.17, 1.32);
-    truck2.rotation.y = -0.28;
-    root.add(truck2);
-
-    add3DTree(root, -2.08, 1.62, 0.95, 0.14);
-    add3DTree(root, 2.08, 1.56, 0.88, 0.14);
-    add3DTree(root, -2.1, -1.75, 0.85, 0.14);
-    addStreetLight(root, -1.25, 1.9, 0.15, steelDarkMat, 0, -1);
-    addStreetLight(root, 1.6, 1.9, 0.15, steelDarkMat, 0, -1);
-    return root;
-  }
-
-  if (id === 'substation') {
-    const gravelMat = new THREE.MeshStandardMaterial({ color: 0x4b535c, roughness: 0.94 });
-    const hvBlueMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.65,
-      roughness: 0.25,
-    });
-    const trfBodyMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.72 });
-    const ceramicMat = new THREE.MeshStandardMaterial({ color: 0x7dd3fc, roughness: 0.22, metalness: 0.2 });
-
-    addFoundation(root, 4.75, 4.3, gravelMat, 0.14);
-    root.add(makeBox(4.35, 0.03, 3.85, concreteMat, 0, 0.155, 0, false, true));
-
-    // Relay control building
-    addShadowDisc(root, 1.42, 0.85, 0.9, 0.8, 0.45, 0.16);
-    root.add(makeBox(1.18, 0.76, 1.12, concreteMat, 1.42, 0.54, 0.85));
-    root.add(makeBox(1.26, 0.1, 1.2, roofDarkMat, 1.42, 0.95, 0.85));
-    root.add(makeBox(0.55, 0.06, 0.06, hvBlueMat, 1.42, 0.92, 1.42));
-
-    // Two 330 kV autotransformers with radiator fins + glowing porcelain bushings
-    for (const tz of [-0.95, 0.55]) {
-      addShadowDisc(root, -0.75, tz, 0.8, 0.65, 0.48, 0.16);
-      root.add(makeBox(1.12, 0.68, 0.78, trfBodyMat, -0.75, 0.5, tz));
-      root.add(makeBox(1.26, 0.48, 0.12, steelDarkMat, -0.75, 0.48, tz + 0.43));
-      root.add(makeBox(1.26, 0.48, 0.12, steelDarkMat, -0.75, 0.48, tz - 0.43));
-      // Conservator oil drum on top
-      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.82, 12), steelLightMat);
-      drum.rotation.z = Math.PI / 2;
-      drum.position.set(-0.75, 0.98, tz - 0.18);
-      root.add(drum);
-      for (const bx of [-0.3, 0, 0.3]) {
-        const bush = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.055, 0.42, 8), ceramicMat);
-        bush.position.set(-0.75 + bx, 1.04, tz + 0.14);
-        root.add(bush);
-      }
-    }
-
-    // Steel gantry portals + overhead 330 kV busbars
-    for (const gx of [-1.75, -0.75, 0.25, 1.25]) {
-      for (const gz of [-1.62, -0.15]) {
-        root.add(makeBox(0.08, 1.48, 0.08, steelLightMat, gx, 0.9, gz));
-      }
-      root.add(makeBox(0.08, 0.08, 1.56, steelLightMat, gx, 1.62, -0.88));
-    }
-    for (const bz of [-1.3, -0.88, -0.45]) {
-      root.add(makeBox(3.15, 0.03, 0.03, hvBlueMat, -0.25, 1.65, bz));
-    }
-
-    // Utility service van + perimeter fence
-    addTruckVehicle(root, 0.42, 1.42, Math.PI / 2, 0.16, 'cargo', 0xe2e8f0, 0x0284c7);
-    addPerimeterFence(root, 4.6, 4.15, 0.14, steelDarkMat, concreteMat);
-    addStreetLight(root, -1.9, 1.75, 0.14, steelDarkMat, 1, -1);
-    return root;
-  }
-
-  if (id === 'hub-substation') {
-    const gravelMat = new THREE.MeshStandardMaterial({ color: 0x3b434d, roughness: 0.92 });
-    const ehvCyanMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.95,
-      roughness: 0.2,
-    });
-    const hubAccentMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.42, metalness: 0.4 });
-    const trfMat = new THREE.MeshStandardMaterial({ color: 0x525d6b, roughness: 0.42, metalness: 0.72 });
-
-    addFoundation(root, 5.4, 4.9, gravelMat, 0.16);
-    root.add(makeBox(5.05, 0.03, 4.45, concreteMat, 0, 0.175, 0, false, true));
-
-    // Three massive 750 kV single-phase autotransformer banks with concrete blast firewalls between them
-    for (const [tx, tz] of [
-      [-1.42, -0.95],
-      [-0.18, -0.95],
-      [1.06, -0.95],
-    ]) {
-      addShadowDisc(root, tx, tz, 0.65, 0.72, 0.5, 0.18);
-      root.add(makeBox(0.82, 0.84, 0.96, trfMat, tx, 0.6, tz));
-      root.add(makeBox(0.86, 0.1, 1.0, hubAccentMat, tx, 1.04, tz));
-      for (const bz of [-0.2, 0.2]) {
-        const bush = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.075, 0.64, 10), ehvCyanMat);
-        bush.position.set(tx, 1.38, tz + bz);
-        bush.rotation.z = 0.14;
-        root.add(bush);
-      }
-    }
-    // Concrete blast barrier walls separating 750 kV transformer bays
-    for (const wx of [-0.8, 0.44]) {
-      root.add(makeBox(0.12, 1.08, 1.38, concreteMat, wx, 0.72, -0.95));
-    }
-
-    // Dual tall 750 kV lattice transmission pylons + overhead high-voltage portal gantries
-    for (const [px, pz] of [
-      [-1.78, 1.05],
-      [0.2, 1.05],
-    ]) {
-      for (const lx of [-0.22, 0.22]) {
-        for (const lz of [-0.22, 0.22]) {
-          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.055, 2.35, 6), steelLightMat);
-          leg.position.set(px + lx * 0.6, 1.34, pz + lz * 0.6);
-          root.add(leg);
-        }
-      }
-      root.add(makeBox(1.22, 0.08, 0.16, steelLightMat, px, 2.15, pz));
-      root.add(makeBox(0.95, 0.07, 0.14, steelLightMat, px, 2.48, pz));
-      const beacon = new THREE.Mesh(
-        new THREE.SphereGeometry(0.06, 8, 6),
-        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.5 }),
-      );
-      beacon.position.set(px, 2.58, pz);
-      root.add(beacon);
-    }
-
-    // Overhead 750 kV glowing busbars across yard
-    for (const bz of [-1.72, 0.12, 1.05]) {
-      root.add(makeBox(4.1, 0.04, 0.04, ehvCyanMat, -0.25, 1.92, bz));
-    }
-    for (const gx of [-1.78, -0.75, 0.28, 1.32]) {
-      root.add(makeBox(0.09, 1.8, 0.09, steelLightMat, gx, 1.06, 0.12));
-      root.add(makeBox(0.09, 1.8, 0.09, steelLightMat, gx, 1.06, -1.72));
-    }
-
-    // Hardened Dispatch Control Building & Telemetry Radome
-    addShadowDisc(root, 1.65, 1.12, 0.95, 0.85, 0.48, 0.18);
-    root.add(makeBox(1.42, 0.86, 1.24, concreteMat, 1.65, 0.6, 1.12));
-    root.add(makeBox(1.48, 0.12, 1.3, hubAccentMat, 1.65, 1.06, 1.12));
-    root.add(makeBox(0.75, 0.07, 0.06, ehvCyanMat, 1.65, 0.86, 1.76));
-    addPerimeterFence(root, 5.25, 4.75, 0.16, steelDarkMat, concreteMat);
-    addStreetLight(root, -2.2, 1.95, 0.16, steelDarkMat, 1, -1);
-    addStreetLight(root, 2.2, 1.95, 0.16, steelDarkMat, -1, -1);
-    return root;
-  }
-
-  if (id === 'dtek') {
-    const dtekYellowMat = new THREE.MeshStandardMaterial({
-      color: 0xfacc15,
-      roughness: 0.42,
-      metalness: 0.25,
-    });
-    const dtekAmberGlowMat = new THREE.MeshStandardMaterial({
-      color: 0xfde047,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 1.0,
-    });
-    const spoolWoodMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 });
-
-    addFoundation(root, 4.8, 4.35, asphaltMat, 0.14);
-    root.add(makeBox(4.35, 0.03, 1.55, concreteMat, 0, 0.155, 1.15, false, true));
-
-    // Main DTEK equipment garage & workshop with iconic yellow fascia
-    addShadowDisc(root, -0.75, -0.75, 1.45, 1.05, 0.48, 0.16);
-    root.add(makeBox(2.5, 0.92, 1.65, corrugatedMat, -0.75, 0.62, -0.75));
-    root.add(makeBox(2.58, 0.1, 1.74, roofDarkMat, -0.75, 1.12, -0.75));
-    root.add(makeBox(2.6, 0.14, 1.76, dtekYellowMat, -0.75, 1.02, -0.75));
-    // Two dark rolling bay doors facing apron
-    for (const dx of [-1.35, -0.15]) {
-      root.add(makeBox(0.72, 0.56, 0.06, steelDarkMat, dx, 0.44, 0.08));
-    }
-
-    // Dispatch & Transformer Test Annex
-    root.add(makeBox(1.15, 0.72, 1.25, concreteMat, 1.35, 0.52, -0.78));
-    root.add(makeBox(1.22, 0.1, 1.32, dtekYellowMat, 1.35, 0.92, -0.78));
-
-    // High-voltage cable reels & spare mobile transformer in yard
-    for (const [rx, rz] of [
-      [1.15, 0.35],
-      [1.68, 0.35],
-    ]) {
-      const reel = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.28, 12), spoolWoodMat);
-      reel.rotation.z = Math.PI / 2;
-      reel.position.set(rx, 0.37, rz);
-      reel.castShadow = true;
-      root.add(reel);
-    }
-    root.add(makeBox(0.54, 0.42, 0.48, steelLightMat, 1.42, 0.36, 1.25));
-
-    // Parked yellow DTEK emergency repair trucks ready on apron
-    addTruckVehicle(root, -1.25, 1.15, Math.PI / 2, 0.16, 'cargo', 0xfacc15, 0x1e293b);
-    addTruckVehicle(root, -0.15, 1.22, Math.PI / 2, 0.16, 'cargo', 0xfacc15, 0x1e293b);
-    // Amber beacon mast
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 1.55, 8), steelLightMat);
-    mast.position.set(1.92, 0.92, -1.55);
-    root.add(mast);
-    const mastLamp = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), dtekAmberGlowMat);
-    mastLamp.position.set(1.92, 1.72, -1.55);
-    root.add(mastLamp);
-
-    addPerimeterFence(root, 4.65, 4.18, 0.14, steelDarkMat, concreteMat);
-    addStreetLight(root, -1.95, 1.75, 0.14, steelDarkMat, 1, -1);
-    return root;
-  }
-
-  // 'airfield' — Realistic 3D Military Airbase Diorama with Full Runway, Taxiway Connectors & Approach Lights
-  const apronMat = concreteMat;
-  const fieldGrassMat = new THREE.MeshStandardMaterial({ color: 0x35432e, roughness: 0.92 });
-  const runwayMat = new THREE.MeshStandardMaterial({ map: tex.runwayMap, roughness: 0.84 });
-  const taxiYellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 });
-  const rwEdgeLight = new THREE.MeshStandardMaterial({
-    color: 0xfde047,
-    emissive: 0xfacc15,
-    emissiveIntensity: 1.1,
+  const towerGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x35434c,
+    roughness: 0.22,
+    metalness: 0.48,
   });
-  const rwGreenLight = new THREE.MeshStandardMaterial({
-    color: 0x4ade80,
-    emissive: 0x22c55e,
-    emissiveIntensity: 1.2,
-  });
+  const lampHousingMat = new THREE.MeshStandardMaterial({ color: 0xa6944e, roughness: 0.55 });
+  const greenLampMat = new THREE.MeshStandardMaterial({ color: 0x508456, roughness: 0.55 });
 
-  addFoundation(root, 6.4, 4.9, fieldGrassMat, 0.14);
+  // Ground compound plinth centered horizontally at x = 0; runway centerline sits at z = 0
+  const baseW = 9.36;
+  const baseD = 3.74;
+  const baseZ = -0.55;
+  addShadowDisc(root, 0, baseZ, baseW * 0.56, baseD * 0.66, 0.52, 0.004);
+  root.add(makeBox(baseW, 0.1, baseD, plinthRimMat, 0, 0.05, baseZ, false, true));
+  root.add(makeBox(baseW - 0.06, 0.06, baseD - 0.06, turfMat, 0, 0.13, baseZ, false, true));
 
-  root.add(makeBox(6.15, 0.045, 1.38, runwayMat, 0, 0.16, 1.38, false, true));
-  for (const bx of [-2.85, 2.85]) {
-    root.add(makeBox(0.35, 0.03, 1.34, concreteMat, bx, 0.155, 1.38, false, true));
+  // Main PAG concrete slab runway (x ∈ [-4.15, +4.15], centered at z = 0)
+  root.add(makeBox(8.3, 0.044, 1.04, longRunwayMat, 0, 0.182, 0, false, true));
+  // Concrete blast overrun pads at both ends
+  for (const ox of [-4.33, 4.33]) {
+    root.add(makeBox(0.36, 0.026, 0.98, concreteMat, ox, 0.173, 0, false, true));
+    root.add(makeBox(0.05, 0.01, 0.62, launchLineMat, ox, 0.189, 0, false, false));
   }
-  for (let lx = -2.55; lx <= 2.55; lx += 0.64) {
-    root.add(makeBox(0.08, 0.05, 0.08, rwEdgeLight, lx, 0.19, 0.68, false, false));
-    root.add(makeBox(0.08, 0.05, 0.08, rwEdgeLight, lx, 0.19, 2.08, false, false));
+  // Runway edge marker housings & threshold end bars
+  for (let lx = -3.72; lx <= 3.72; lx += 0.74) {
+    root.add(makeBox(0.055, 0.032, 0.055, lampHousingMat, lx, 0.196, -0.57, false, false));
+    root.add(makeBox(0.055, 0.032, 0.055, lampHousingMat, lx, 0.196, 0.57, false, false));
   }
-  for (const lz of [0.9, 1.22, 1.54, 1.86]) {
-    root.add(makeBox(0.08, 0.05, 0.09, rwGreenLight, -3.02, 0.19, lz, false, false));
-  }
-
-  root.add(makeBox(5.1, 0.035, 0.42, asphaltMat, 0, 0.155, 0.2, false, true));
-  root.add(makeBox(4.8, 0.015, 0.05, taxiYellowMat, 0, 0.175, 0.2, false, false));
-  for (const cx of [-2.1, 0, 2.1]) {
-    root.add(makeBox(0.36, 0.035, 0.68, asphaltMat, cx, 0.155, 0.56, false, true));
-    root.add(makeBox(0.05, 0.015, 0.62, taxiYellowMat, cx, 0.175, 0.56, false, false));
-  }
-
-  root.add(makeBox(4.2, 0.04, 1.65, apronMat, -0.45, 0.16, -1.05, false, true));
-
-  const hasShape = new THREE.Shape();
-  hasShape.moveTo(-0.62, 0);
-  hasShape.absarc(0, 0, 0.62, Math.PI, 0, true);
-  hasShape.lineTo(0.62, 0);
-  hasShape.closePath();
-  const hasGeo = new THREE.ExtrudeGeometry(hasShape, {
-    depth: 1.15,
-    bevelEnabled: true,
-    bevelThickness: 0.03,
-    bevelSize: 0.03,
-    bevelSegments: 2,
-  });
-  for (const hx of [-1.7, -0.3]) {
-    const hMesh = new THREE.Mesh(hasGeo, corrugatedMat);
-    hMesh.position.set(hx, 0.16, -2.02);
-    hMesh.castShadow = true;
-    hMesh.receiveShadow = true;
-    root.add(hMesh);
-    root.add(makeBox(0.9, 0.46, 0.08, steelDarkMat, hx, 0.39, -0.89));
+  for (const lz of [-0.36, -0.12, 0.12, 0.36]) {
+    root.add(makeBox(0.055, 0.032, 0.06, greenLampMat, -4.18, 0.196, lz, false, false));
+    root.add(makeBox(0.055, 0.032, 0.06, greenLampMat, 4.18, 0.196, lz, false, false));
   }
 
-  const towerGlass = new THREE.MeshPhysicalMaterial({
-    color: 0x38bdf8,
-    emissive: 0x0284c7,
-    emissiveIntensity: 0.4,
-    roughness: 0.1,
-    metalness: 0.5,
-    clearcoat: 1.0,
-  });
-  root.add(makeBox(0.45, 1.32, 0.45, concreteMat, 1.88, 0.82, -1.25));
-  root.add(makeBox(0.7, 0.34, 0.7, towerGlass, 1.88, 1.6, -1.25));
-  root.add(makeBox(0.78, 0.08, 0.78, roofDarkMat, 1.88, 1.8, -1.25));
-  root.add(makeBox(0.42, 0.12, 0.1, steelLightMat, 1.88, 1.94, -1.25));
-
-  for (const fz of [-0.62, -0.22]) {
-    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.65, 14), steelLightMat);
-    tank.rotation.z = Math.PI / 2;
-    tank.position.set(2.05, 0.34, fz);
-    tank.castShadow = true;
-    root.add(tank);
+  // Parallel concrete taxiway (z = -0.84) & 3 turnoff connectors onto runway
+  root.add(makeBox(7.2, 0.03, 0.32, concreteMat, 0, 0.175, -0.84, false, true));
+  root.add(makeBox(6.95, 0.01, 0.042, launchLineMat, 0, 0.193, -0.84, false, false));
+  for (const cx of [-3.36, -0.22, 3.36]) {
+    root.add(makeBox(0.34, 0.03, 0.44, concreteMat, cx, 0.175, -0.58, false, true));
+    root.add(makeBox(0.042, 0.01, 0.52, launchLineMat, cx, 0.193, -0.6, false, false));
   }
 
-  const jetMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.36, metalness: 0.68 });
-  const canopyGlassMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.15, metalness: 0.7 });
-  for (const [jx, jz, jRot] of [
-    [-0.65, -0.52, -0.35],
-    [-1.78, -0.52, -0.2],
+  // Wide concrete dispersal apron north of taxiway (connecting ЖБУ shelters, jet stand & fuel pad)
+  root.add(makeBox(5.65, 0.032, 0.78, concreteMat, -0.58, 0.176, -1.36, false, true));
+  for (const px of [-2.62, -1.42, -0.22, 0.96]) {
+    root.add(makeBox(0.038, 0.01, 0.64, launchLineMat, px, 0.195, -1.24, false, false));
+  }
+
+  // 3 Earth-Bermed Arched Reinforced-Concrete Aircraft Shelters (ЖБУ)
+  const earthArchShape = new THREE.Shape();
+  earthArchShape.moveTo(-0.48, 0);
+  earthArchShape.absarc(0, 0, 0.48, Math.PI, 0, true);
+  earthArchShape.lineTo(0.48, 0);
+  earthArchShape.closePath();
+  const earthBermGeo = new THREE.ExtrudeGeometry(earthArchShape, { depth: 0.78, bevelEnabled: false });
+
+  const innerArchShape = new THREE.Shape();
+  innerArchShape.moveTo(-0.38, 0);
+  innerArchShape.absarc(0, 0, 0.38, Math.PI, 0, true);
+  innerArchShape.lineTo(0.38, 0);
+  innerArchShape.closePath();
+  const innerVaultGeo = new THREE.ExtrudeGeometry(innerArchShape, { depth: 0.81, bevelEnabled: false });
+
+  for (const hx of [-2.62, -1.42, -0.22]) {
+    const berm = new THREE.Mesh(earthBermGeo, turfMat);
+    berm.position.set(hx, 0.16, -2.26);
+    berm.castShadow = true;
+    berm.receiveShadow = true;
+    root.add(berm);
+
+    const vault = new THREE.Mesh(innerVaultGeo, concreteMat);
+    vault.position.set(hx, 0.16, -2.27);
+    vault.castShadow = true;
+    vault.receiveShadow = true;
+    root.add(vault);
+
+    // Concrete front portal + split heavy steel blast doors + rear exhaust baffle
+    root.add(makeBox(0.8, 0.4, 0.07, concreteMat, hx, 0.36, -1.48));
+    root.add(makeBox(0.26, 0.3, 0.04, steelDarkMat, hx - 0.14, 0.31, -1.44));
+    root.add(makeBox(0.26, 0.3, 0.04, steelDarkMat, hx + 0.14, 0.31, -1.44));
+    root.add(makeBox(0.28, 0.16, 0.09, steelDarkMat, hx, 0.24, -2.29));
+  }
+
+  // Fighter jet parked on concrete stand under draped camouflage netting
+  const jetG = new THREE.Group();
+  jetG.position.set(0.96, 0.21, -1.42);
+  jetG.rotation.y = -Math.PI / 2;
+  const jetBodyMat = new THREE.MeshStandardMaterial({ color: 0x6f777d, roughness: 0.56, metalness: 0.38 });
+  const canopyMat = new THREE.MeshStandardMaterial({ color: 0x3a434a, roughness: 0.24, metalness: 0.55 });
+  jetG.add(makeBox(0.84, 0.09, 0.14, jetBodyMat, 0, 0.045, 0));
+  jetG.add(makeBox(0.22, 0.06, 0.08, canopyMat, 0.2, 0.095, 0));
+  const jetWings = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.025, 0.7), jetBodyMat);
+  jetWings.position.set(-0.08, 0.04, 0);
+  jetWings.castShadow = true;
+  jetG.add(jetWings);
+  jetG.add(makeBox(0.14, 0.14, 0.03, jetBodyMat, -0.34, 0.12, -0.065));
+  jetG.add(makeBox(0.14, 0.14, 0.03, jetBodyMat, -0.34, 0.12, 0.065));
+  root.add(jetG);
+
+  const camoCanopy = new THREE.Mesh(new THREE.PlaneGeometry(0.98, 0.96, 4, 4), camoNetMat);
+  camoCanopy.rotation.x = -Math.PI / 2;
+  camoCanopy.position.set(0.96, 0.48, -1.42);
+  camoCanopy.castShadow = true;
+  root.add(camoCanopy);
+  for (const [px, pz] of [
+    [0.5, -1.86],
+    [1.42, -1.86],
+    [0.5, -0.98],
+    [1.42, -0.98],
   ]) {
-    const jetG = new THREE.Group();
-    jetG.position.set(jx, 0.24, jz);
-    jetG.rotation.y = jRot;
-    jetG.add(makeBox(1.12, 0.11, 0.18, jetMat, 0, 0.05, 0));
-    jetG.add(makeBox(0.28, 0.08, 0.1, canopyGlassMat, 0.26, 0.11, 0));
-    const wings = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.03, 0.98), jetMat);
-    wings.position.set(-0.1, 0.04, 0);
-    wings.castShadow = true;
-    jetG.add(wings);
-    jetG.add(makeBox(0.18, 0.18, 0.04, jetMat, -0.45, 0.15, -0.08));
-    jetG.add(makeBox(0.18, 0.18, 0.04, jetMat, -0.45, 0.15, 0.08));
-    root.add(jetG);
+    root.add(makeBox(0.028, 0.32, 0.028, woodMat, px, 0.32, pz));
   }
-  // Fuel bowser tanker truck on apron + jet blast wall
-  addTruckVehicle(root, 0.72, -0.78, 0.25, 0.18, 'tanker', 0x64748b, 0xe2e8f0);
-  root.add(makeBox(2.2, 0.28, 0.1, concreteMat, -1.0, 0.32, -1.92));
+
+  // Brick & Glass ATC Control Tower (КДП)
+  root.add(makeBox(0.48, 0.94, 0.48, brickMat, 2.18, 0.63, -1.66));
+  root.add(makeBox(0.68, 0.05, 0.68, concreteMat, 2.18, 1.11, -1.66));
+  root.add(makeBox(0.6, 0.24, 0.6, towerGlassMat, 2.18, 1.25, -1.66));
+  root.add(makeBox(0.68, 0.06, 0.68, roofDarkMat, 2.18, 1.39, -1.66));
+  root.add(makeBox(0.08, 0.14, 0.08, steelDarkMat, 2.18, 1.49, -1.66));
+  const antMast = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.018, 0.48, 6), steelDarkMat);
+  antMast.position.set(2.38, 1.65, -1.84);
+  root.add(antMast);
+
+  // Fuel Depot (Склад ГСМ) with 3 weathered horizontal cisterns + parked fuel tanker truck
+  addCurbRect(root, 3.38, -1.52, 1.32, 0.96, 0.16, concreteMat, 0.075);
+  root.add(makeBox(1.28, 0.025, 0.92, concreteMat, 3.38, 0.172, -1.52, false, true));
+  for (const fz of [-1.78, -1.52, -1.26]) {
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.86, 16), tankMat);
+    tank.rotation.z = Math.PI / 2;
+    tank.position.set(3.38, 0.32, fz);
+    tank.castShadow = true;
+    root.add(tank);
+  }
+  addTruckVehicle(root, 2.66, -1.16, 0.1, 0.16, 'tanker', 0x5c6469, 0xbabbb4);
+
+  // Windsock & concrete manhole hatches south/north of runway
+  const wsPole = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.52, 6), steelDarkMat);
+  wsPole.position.set(-3.65, 0.42, 0.76);
+  root.add(wsPole);
+  const wsCone = new THREE.Mesh(
+    new THREE.ConeGeometry(0.042, 0.18, 8),
+    new THREE.MeshStandardMaterial({ color: 0xa65a34, roughness: 0.78 }),
+  );
+  wsCone.rotation.z = -Math.PI / 2;
+  wsCone.position.set(-3.56, 0.64, 0.76);
+  root.add(wsCone);
+  addManholeHatch(root, 1.65, -0.7, 0.16, concreteMat, steelDarkMat);
+  addManholeHatch(root, -1.85, 0.8, 0.16, concreteMat, steelDarkMat);
+
+  // Soviet PO-2 diamond concrete perimeter fence leaving runway ends completely open
+  const fenceH = 0.25;
+  const fBaseY = 0.16;
+  const backZ = -2.35;
+  const frontZ = 1.22;
+  const sideX = 4.56;
+  // Back PO-2 wall
+  root.add(makeBox(sideX * 2, fenceH, 0.042, po2Mat, 0, fBaseY + fenceH / 2, backZ));
+  // Front PO-2 wall split around KPP gate at x = +1.85
+  const leftFrontLen = sideX + 1.35; // -4.56 to +1.35
+  root.add(makeBox(leftFrontLen, fenceH, 0.042, po2Mat, -sideX + leftFrontLen / 2, fBaseY + fenceH / 2, frontZ));
+  const rightFrontLen = sideX - 2.35; // +2.35 to +4.56
+  root.add(makeBox(rightFrontLen, fenceH, 0.042, po2Mat, sideX - rightFrontLen / 2, fBaseY + fenceH / 2, frontZ));
+  // Side PO-2 segments keeping z ∈ [-0.66, +0.66] unobstructed for takeoff/landing
+  const northSideLen = Math.abs(backZ - -0.66);
+  const southSideLen = Math.abs(frontZ - 0.66);
+  for (const sx of [-sideX, sideX]) {
+    root.add(makeBox(0.042, fenceH, northSideLen, po2Mat, sx, fBaseY + fenceH / 2, (backZ - 0.66) / 2));
+    root.add(makeBox(0.042, fenceH, southSideLen, po2Mat, sx, fBaseY + fenceH / 2, (frontZ + 0.66) / 2));
+  }
+  // KPP brick checkpoint kiosk, striped barrier arm & anti-ram blocks at front gate (x = +1.85)
+  root.add(makeBox(0.42, 0.28, 0.3, brickMat, 1.18, fBaseY + 0.14, frontZ - 0.2));
+  root.add(makeBox(0.46, 0.035, 0.34, steelDarkMat, 1.18, fBaseY + 0.295, frontZ - 0.2));
+  root.add(makeBox(0.84, 0.028, 0.028, hazardMat, 1.85, fBaseY + 0.18, frontZ + 0.06));
+  for (const bx of [1.46, 2.24]) {
+    root.add(makeBox(0.16, 0.11, 0.1, concreteMat, bx, fBaseY + 0.055, frontZ + 0.12));
+  }
 
   return root;
 }
+

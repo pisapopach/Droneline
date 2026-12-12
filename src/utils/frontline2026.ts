@@ -214,7 +214,7 @@ export function isFactionPlacementAllowed(
     }
     return {
       allowed: false,
-      reason: 'Российские БПЛА, ракеты и аэродромы можно ставить только в РФ и на оккупированной территории',
+      reason: 'Российскую технику, БПЛА, ракеты и ПВО можно ставить только в РФ и на оккупированной территории',
     };
   }
 
@@ -223,6 +223,115 @@ export function isFactionPlacementAllowed(
   }
   return {
     allowed: false,
-    reason: 'Украинские БПЛА и ракеты можно ставить только на подконтрольной Украине территории',
+    reason: 'Украинскую технику, БПЛА, ракеты и ПВО можно ставить только на подконтрольной Украине территории',
   };
 }
+
+export function isFactionTargetAllowed(
+  attackerFaction: 'RU' | 'UA',
+  lat: number,
+  lng: number,
+): { allowed: boolean; reason?: string } {
+  const territory = getTerritoryAt(lat, lng);
+  if (!territory) {
+    return {
+      allowed: false,
+      reason: 'Цель должна находиться на территории противника',
+    };
+  }
+  const occupied = isPointInOccupiedTerritory(lat, lng);
+  if (attackerFaction === 'RU') {
+    if (territory === 'UA' && !occupied) {
+      return { allowed: true };
+    }
+    return {
+      allowed: false,
+      reason: 'Российские цели можно пускать только по подконтрольной Украине территории',
+    };
+  }
+
+  if (territory === 'RU' || occupied) {
+    return { allowed: true };
+  }
+  return {
+    allowed: false,
+    reason: 'Украинские цели можно пускать только по территории РФ и оккупированной территории',
+  };
+}
+
+export const AI_FORWARD_BELT_MIN_KM = 26;
+export const AI_FORWARD_BELT_MAX_KM = 65;
+export const AI_MID_REAR_MIN_KM = 68;
+export const AI_DEEP_REAR_MIN_KM = 135;
+
+const activeFrontlineSamplePts: Array<{ lat: number; lng: number }> = (() => {
+  const pts: Array<{ lat: number; lng: number }> = [];
+  const probes: Array<[number, number]> = [
+    [0.09, 0],
+    [-0.09, 0],
+    [0, 0.11],
+    [0, -0.11],
+    [0.07, -0.09],
+    [-0.07, -0.09],
+  ];
+  const isNearControlledUa = (lat: number, lng: number): boolean => {
+    for (const [dLat, dLng] of probes) {
+      const pLat = lat + dLat;
+      const pLng = lng + dLng;
+      if (getTerritoryAt(pLat, pLng) === 'UA' && !isPointInOccupiedTerritory(pLat, pLng)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const pushUnique = (lat: number, lng: number) => {
+    for (let i = pts.length - 1; i >= Math.max(0, pts.length - 8); i--) {
+      if (Math.abs(pts[i].lat - lat) < 0.05 && Math.abs(pts[i].lng - lng) < 0.07) {
+        return;
+      }
+    }
+    pts.push({ lat, lng });
+  };
+
+  for (const feat of deepstateOccupiedGeoJson.features) {
+    const polys =
+      feat.geometry.type === 'Polygon' ? [feat.geometry.coordinates] : feat.geometry.coordinates;
+    for (const rings of polys) {
+      const outer = rings[0];
+      if (!outer || outer.length === 0) continue;
+      const step = Math.max(1, Math.floor(outer.length / 95));
+      for (let i = 0; i < outer.length; i += step) {
+        const [lng, lat] = outer[i];
+        if (isNearControlledUa(lat, lng)) {
+          pushUnique(lat, lng);
+        }
+      }
+    }
+  }
+
+  const borderCoords = uaRuBorderGeoJson.geometry.coordinates;
+  const bStep = Math.max(1, Math.floor(borderCoords.length / 120));
+  for (let i = 0; i < borderCoords.length; i += bStep) {
+    const [lng, lat] = borderCoords[i];
+    if (isNearControlledUa(lat, lng)) {
+      pushUnique(lat, lng);
+    }
+  }
+
+  return pts;
+})();
+
+export function getDistanceFromFrontlineKm(lat: number, lng: number): number {
+  if (activeFrontlineSamplePts.length === 0) return 999;
+  const cosLat = Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+  let minSq = Infinity;
+  for (let i = 0; i < activeFrontlineSamplePts.length; i++) {
+    const p = activeFrontlineSamplePts[i];
+    const dLatKm = (lat - p.lat) * 111.32;
+    const dLngKm = (lng - p.lng) * 111.32 * cosLat;
+    const dSq = dLatKm * dLatKm + dLngKm * dLngKm;
+    if (dSq < minSq) minSq = dSq;
+  }
+  return Math.sqrt(minSq);
+}
+

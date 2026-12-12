@@ -321,6 +321,130 @@ input[type="range"].tac-slider::-moz-range-thumb {
   will-change: transform;
 }
 
+@keyframes festiveBulbTwinkle {
+  0%, 100% {
+    opacity: 0.62;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.09);
+  }
+}
+
+@keyframes festiveBulbWave {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.88);
+  }
+  38% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+}
+
+@keyframes santaSleighCruise {
+  0% {
+    transform: translate3d(-240px, 8px, 0) rotate(-1.2deg);
+    opacity: 0;
+  }
+  6% {
+    opacity: 1;
+  }
+  25% {
+    transform: translate3d(24vw, -6px, 0) rotate(0.8deg);
+  }
+  50% {
+    transform: translate3d(52vw, 6px, 0) rotate(-0.9deg);
+  }
+  75% {
+    transform: translate3d(80vw, -5px, 0) rotate(0.9deg);
+  }
+  94% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(106vw, 4px, 0) rotate(-0.5deg);
+    opacity: 0;
+  }
+}
+
+@keyframes auroraDrift {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(28px, -10px, 0) scale(1.06);
+    opacity: 0.96;
+  }
+}
+
+@keyframes auroraDriftAlt {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0) scale(1.04);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translate3d(-24px, 12px, 0) scale(0.96);
+    opacity: 0.92;
+  }
+}
+
+.santa-sleigh-cruise {
+  animation: santaSleighCruise 24s linear infinite;
+  will-change: transform, opacity;
+}
+
+.festive-aurora-ribbon {
+  animation: auroraDrift 14s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.festive-aurora-ribbon-alt {
+  animation: auroraDriftAlt 18s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.telegram-phone-drawer {
+  transform: translate3d(0, calc(-100% - 4.5rem), 0);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition:
+    transform 340ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 220ms ease,
+    visibility 0s linear 340ms;
+}
+
+.telegram-phone-drawer.is-open {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    transform 420ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 240ms ease,
+    visibility 0s linear 0s;
+}
+
+@keyframes mobileTelegramDropIn {
+  0% {
+    opacity: 0.35;
+    transform: translate3d(0, -100%, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.mobile-telegram-drop-in {
+  animation: mobileTelegramDropIn 360ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .menu-radar-sweep,
   .tree-bulb-a,
@@ -335,8 +459,17 @@ input[type="range"].tac-slider::-moz-range-thumb {
   .ornament-sway-6,
   .tree-star-rays,
   .secret-popup-card,
-  .secret-drone-float {
+  .secret-drone-float,
+  .santa-sleigh-cruise,
+  .festive-aurora-ribbon,
+  .festive-aurora-ribbon-alt,
+  .mobile-telegram-drop-in {
     animation: none;
+  }
+
+  .telegram-phone-drawer,
+  .telegram-phone-drawer.is-open {
+    transition: none;
   }
 }
 

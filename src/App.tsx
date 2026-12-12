@@ -28,6 +28,8 @@ import {
   Minus,
   Moon,
   Navigation,
+  PartyPopper,
+  Pause,
   Plane,
   Play,
   Plus,
@@ -42,10 +44,12 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Sun,
   Swords,
   Timer,
   Trash2,
+  TreePine,
   Trophy,
   Undo2,
   UserPlus,
@@ -81,14 +85,25 @@ import {
 import { MobileHud } from './components/MobileHud';
 import { ChristmasTreeModal } from './components/ChristmasTreeModal';
 import { ChristmasTreeStage } from './components/ChristmasTreeStage';
+import {
+  ButtonHollySprig,
+  ChristmasAuroraSky,
+  HeroCardChristmasGarland,
+  HudWinterGarlandBar,
+  MenuHolidayConfettiCanvas,
+  SantaSleighFlyby,
+  SubmenuChristmasTrim,
+  TopMusicalGarland,
+} from './components/FestiveMenuDecor';
 import { MainMenuSnowfall } from './components/MainMenuSnowfall';
+import { TacticalLoadingOverlay } from './components/TacticalLoadingOverlay';
+import { prewarmBootAssets, prewarmMapAssets } from './utils/assetWarmup';
 import { isGeran5Unlocked } from './utils/holidayUnlock';
 import {
   TacticalMap,
   type AiIntelPatch,
   type AirfieldOrderItem,
   type MapStats,
-  type MapStyleId,
   type PendingPlacement,
   type PlacedAirDefense,
   type PlacedAirfield,
@@ -143,12 +158,17 @@ import {
   type BuildingLevel,
   type MunitionId,
 } from './data/munitions';
-import { isPointInOccupiedTerritory } from './utils/frontline2026';
+import {
+  AI_FORWARD_BELT_MIN_KM,
+  AI_MID_REAR_MIN_KM,
+  isFactionPlacementAllowed,
+  isPointInOccupiedTerritory,
+} from './utils/frontline2026';
 import {
   buildThreateningPvoCircles,
   computeAiEvadePvoRoute,
 } from './utils/aiRoutePlanner';
-import { getTerritoryAt } from './utils/geoBoundaries';
+import { getTerritoryAt, haversineDistanceKm } from './utils/geoBoundaries';
 import {
   APP_LANG_OPTIONS,
   formatSavedAtLabel,
@@ -164,6 +184,8 @@ import {
   saveAppLang,
   type AppLang,
 } from './utils/i18n';
+import { publishSimTimeMinutes } from './utils/simClockStore';
+import { LiveSimClock } from './components/LiveSimClock';
 import { soundFx } from './utils/soundFx';
 import {
   RUSSIA_TELEGRAM_CHANNELS,
@@ -188,6 +210,7 @@ import {
   fetchSessionLeaderboardProfile,
   formatPlayDuration,
   generateRandomNickname,
+  hasSavedAuthSession,
   isValidPasswordInput,
   loadCachedLeaderboard,
   loadEmptyPlayerProfile,
@@ -246,9 +269,8 @@ function formatEtaSec(sec: number, lang: AppLang): string {
 function detectMobileViewport(): boolean {
   if (typeof window === 'undefined') return false;
   const w = window.innerWidth;
-  const h = window.innerHeight;
   const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-  return w < 768 || (coarse && w < 960 && h < 1024);
+  return w < 1024 || (coarse && w < 1200);
 }
 const INITIAL_SIM_MINUTES = 120; // 23 ноя 2026 · 02:00 (Д.1)
 const SIM_MINUTES_PER_REAL_SEC = 10; // 10 минут игровых = 1 секунда в реальной жизни
@@ -297,12 +319,29 @@ export default function App() {
   }, []);
 
   const [gameScreen, setGameScreen] = useState<GameScreen>('menu');
+  const [bootLoading, setBootLoading] = useState<boolean>(true);
+  const [bootFadeOut, setBootFadeOut] = useState<boolean>(false);
+  const [bootProgress, setBootProgress] = useState<number>(8);
+  const [mapLoadingActive, setMapLoadingActive] = useState<boolean>(false);
+  const [mapLoadingFadeOut, setMapLoadingFadeOut] = useState<boolean>(false);
+  const [mapLoadingProgress, setMapLoadingProgress] = useState<number>(0);
+  const [mapLoadingMode, setMapLoadingMode] = useState<GameMode>('sandbox');
+  const mapAssetReadyRef = useRef<boolean>(false);
+  const mapTileReadyRef = useRef<boolean>(false);
+  const mapMinTimeReadyRef = useRef<boolean>(false);
+  const mapLoadingSessionRef = useRef<number>(0);
+  const mapLoadingTimersRef = useRef<number[]>([]);
   const [menuStep, setMenuStep] = useState<'title' | 'modes' | 'leaders'>('title');
+  const [santaWishMsg, setSantaWishMsg] = useState<string | null>(null);
+  const santaWishIdxRef = useRef<number>(0);
+  const santaWishTimerRef = useRef<number | null>(null);
   const [gameMode, setGameMode] = useState<GameMode>('sandbox');
   const [aiOutcome, setAiOutcome] = useState<'defeat' | 'victory'>('defeat');
   const [savedSandbox, setSavedSandbox] = useState<SandboxSaveData | null>(() => loadSandboxState());
   const [playerProfile, setPlayerProfile] = useState<LocalPlayerProfile>(() => loadLocalPlayerProfile());
-  const [leaderboardSessionActive, setLeaderboardSessionActive] = useState<boolean>(false);
+  const [leaderboardSessionActive, setLeaderboardSessionActive] = useState<boolean>(() =>
+    hasSavedAuthSession() && Boolean(loadLocalPlayerProfile().nickname),
+  );
   const [authMode, setAuthMode] = useState<'register' | 'login'>('register');
   const [creatingAnotherAccount, setCreatingAnotherAccount] = useState<boolean>(false);
   const [nicknameDraft, setNicknameDraft] = useState<string>('');
@@ -334,6 +373,11 @@ export default function App() {
   const geran5UnlockedRef = useRef<boolean>(geran5Unlocked);
   geran5UnlockedRef.current = geran5Unlocked;
   const [holidayTreeOpen, setHolidayTreeOpen] = useState<boolean>(false);
+  const [hudConfettiTick, setHudConfettiTick] = useState<number>(0);
+  const handleTriggerHudConfetti = useCallback(() => {
+    soundFx.playConfettiCelebration();
+    setHudConfettiTick((tck) => tck + 1);
+  }, []);
   const [pendingPlacement, setPendingPlacement] = useState<PendingPlacement | null>(null);
   const [launchers, setLaunchers] = useState<PlacedLauncher[]>([]);
   const [airfields, setAirfields] = useState<PlacedAirfield[]>([]);
@@ -400,6 +444,8 @@ export default function App() {
   const [routeRadiusKm, setRouteRadiusKm] = useState<number>(0);
   const [routeAltitudeMode, setRouteAltitudeMode] = useState<AltitudeMode>('normal');
   const [launchRouteSignal, setLaunchRouteSignal] = useState<number>(0);
+  const [launchAiHuntSignal, setLaunchAiHuntSignal] = useState<number>(0);
+  const [handOverFlightToAiSignal, setHandOverFlightToAiSignal] = useState<number>(0);
 
   // AI Mode Economy, Airbases & Autonomous Director State
   const [money, setMoney] = useState<number>(AI_STARTING_MONEY);
@@ -414,7 +460,6 @@ export default function App() {
 
   const [buildingScale, setBuildingScale] = useState<number>(1);
   const [timeScale, setTimeScale] = useState<number>(1);
-  const [mapStyle, setMapStyle] = useState<MapStyleId>('arcgis-sat');
   const [showLabels, setShowLabels] = useState<boolean>(true);
   const [showRaions, setShowRaions] = useState<boolean>(true);
   const [showFrontline, setShowFrontline] = useState<boolean>(true);
@@ -478,8 +523,20 @@ export default function App() {
   statsRef.current = stats;
   const timeScaleRef = useRef(timeScale);
   timeScaleRef.current = timeScale;
+  const lastActiveTimeScaleRef = useRef<number>(1);
+  if (timeScale > 0) {
+    lastActiveTimeScaleRef.current = timeScale;
+  }
+  const togglePause = useCallback(() => {
+    soundFx.playUiClick('tab');
+    setTimeScale((prev) => (prev <= 0 ? lastActiveTimeScaleRef.current || 1 : 0));
+  }, []);
   const simTimeMinutesRef = useRef(simTimeMinutes);
-  simTimeMinutesRef.current = simTimeMinutes;
+  const syncSimTimeMinutes = useCallback((nextMin: number) => {
+    simTimeMinutesRef.current = nextMin;
+    publishSimTimeMinutes(nextMin);
+    setSimTimeMinutes(nextMin);
+  }, []);
   const aiMoneyRef = useRef(AI_STARTING_MONEY);
   const aiDailyBuiltRef = useRef<{ day: number; count: number }>({ day: 1, count: 0 });
   const aiDirectorCooldownRef = useRef(1.8);
@@ -559,11 +616,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    soundFx.setMenuMusicPlaying(gameScreen === 'menu');
+    soundFx.setMenuMusicPlaying(gameScreen === 'menu' && !mapLoadingActive);
     return () => {
       soundFx.setMenuMusicPlaying(false);
     };
-  }, [gameScreen]);
+  }, [gameScreen, mapLoadingActive]);
 
   // Tick airfield production queues (aircraft 4.5s, missile batches 1.2s / single 0.5s concurrently)
   useEffect(() => {
@@ -626,15 +683,175 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [gameScreen]);
 
+  // Initial site boot warmup + brief loading screen before showing main menu
+  useEffect(() => {
+    let cancelled = false;
+    const minTimerReady = new Promise<void>((resolve) => {
+      window.setTimeout(resolve, 920);
+    });
+    const progressTick = window.setInterval(() => {
+      setBootProgress((prev) => (prev < 92 ? Math.min(92, prev + 7) : prev));
+    }, 85);
+
+    Promise.all([
+      prewarmBootAssets(
+        [menuHeroSkyImg, modeSandboxMapImg, modeAiDefenseImg],
+        (pct) => {
+          if (!cancelled) {
+            setBootProgress((prev) => Math.max(prev, Math.min(96, pct)));
+          }
+        },
+      ),
+      minTimerReady,
+    ]).then(() => {
+      if (cancelled) return;
+      window.clearInterval(progressTick);
+      setBootProgress(100);
+      window.setTimeout(() => {
+        if (cancelled) return;
+        setBootFadeOut(true);
+        window.setTimeout(() => {
+          if (!cancelled) setBootLoading(false);
+        }, 310);
+      }, 140);
+    });
+
+    const hardGuard = window.setTimeout(() => {
+      if (cancelled) return;
+      window.clearInterval(progressTick);
+      setBootProgress(100);
+      setBootFadeOut(true);
+      window.setTimeout(() => {
+        if (!cancelled) setBootLoading(false);
+      }, 310);
+    }, 2200);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(progressTick);
+      window.clearTimeout(hardGuard);
+    };
+  }, []);
+
+  const clearMapLoadingTimers = useCallback(() => {
+    for (const id of mapLoadingTimersRef.current) {
+      window.clearTimeout(id);
+      window.clearInterval(id);
+    }
+    mapLoadingTimersRef.current = [];
+  }, []);
+
+  const finishMapLoading = useCallback(
+    (sessionId: number, force = false) => {
+      if (sessionId !== mapLoadingSessionRef.current) return;
+      if (
+        !force &&
+        (!mapAssetReadyRef.current || !mapTileReadyRef.current || !mapMinTimeReadyRef.current)
+      ) {
+        return;
+      }
+      clearMapLoadingTimers();
+      setMapLoadingProgress(100);
+      const t1 = window.setTimeout(() => {
+        if (sessionId !== mapLoadingSessionRef.current) return;
+        setMapLoadingFadeOut(true);
+        const t2 = window.setTimeout(() => {
+          if (sessionId !== mapLoadingSessionRef.current) return;
+          setMapLoadingActive(false);
+        }, 310);
+        mapLoadingTimersRef.current.push(t2);
+      }, 120);
+      mapLoadingTimersRef.current.push(t1);
+    },
+    [clearMapLoadingTimers],
+  );
+
+  const beginMapLoading = useCallback(
+    (mode: GameMode, onReadyToMountMap?: () => void) => {
+      clearMapLoadingTimers();
+      const sessionId = ++mapLoadingSessionRef.current;
+      mapAssetReadyRef.current = false;
+      mapTileReadyRef.current = false;
+      mapMinTimeReadyRef.current = false;
+      setMapLoadingMode(mode);
+      setMapLoadingProgress(6);
+      setMapLoadingFadeOut(false);
+      setMapLoadingActive(true);
+
+      let mounted = false;
+      const mountPlaying = () => {
+        if (mounted || sessionId !== mapLoadingSessionRef.current) return;
+        mounted = true;
+        onReadyToMountMap?.();
+      };
+
+      const pulseId = window.setInterval(() => {
+        if (sessionId !== mapLoadingSessionRef.current) return;
+        setMapLoadingProgress((prev) => (prev < 92 ? Math.min(92, prev + 2) : prev));
+      }, 110);
+      mapLoadingTimersRef.current.push(pulseId);
+
+      const minTimerId = window.setTimeout(() => {
+        mapMinTimeReadyRef.current = true;
+        finishMapLoading(sessionId);
+      }, 1350);
+      mapLoadingTimersRef.current.push(minTimerId);
+
+      const guardTimerId = window.setTimeout(() => {
+        mountPlaying();
+        finishMapLoading(sessionId, true);
+      }, 5500);
+      mapLoadingTimersRef.current.push(guardTimerId);
+
+      // Yield 2 animation frames so TacticalLoadingOverlay paints IMMEDIATELY on click
+      // before running WebGL/3D sprite prewarm and mounting TacticalMap + Sidebar.
+      window.requestAnimationFrame(() => {
+        if (sessionId !== mapLoadingSessionRef.current) return;
+        window.requestAnimationFrame(() => {
+          if (sessionId !== mapLoadingSessionRef.current) return;
+          void prewarmMapAssets((pct) => {
+            if (sessionId !== mapLoadingSessionRef.current) return;
+            setMapLoadingProgress((prev) =>
+              Math.max(prev, Math.min(78, Math.round(8 + pct * 0.7))),
+            );
+          }).then(() => {
+            if (sessionId !== mapLoadingSessionRef.current) return;
+            mapAssetReadyRef.current = true;
+            setMapLoadingProgress((prev) => Math.max(prev, 80));
+            mountPlaying();
+            finishMapLoading(sessionId);
+          });
+        });
+      });
+    },
+    [clearMapLoadingTimers, finishMapLoading],
+  );
+
+  const handleTacticalMapReady = useCallback(() => {
+    mapTileReadyRef.current = true;
+    finishMapLoading(mapLoadingSessionRef.current);
+  }, [finishMapLoading]);
+
+  useEffect(() => clearMapLoadingTimers, [clearMapLoadingTimers]);
+
   // In-game clock: 10 in-game minutes = 1 real second (scaled by timeScale)
   useEffect(() => {
-    if (gameScreen !== 'playing') return;
+    if (gameScreen !== 'playing' || mapLoadingActive) return;
     const tickMs = 500;
     const id = window.setInterval(() => {
-      setSimTimeMinutes((prev) => prev + SIM_MINUTES_PER_REAL_SEC * (tickMs / 1000) * timeScaleRef.current);
+      if (timeScaleRef.current <= 0) return;
+      const prevMin = simTimeMinutesRef.current;
+      const nextMin = prevMin + SIM_MINUTES_PER_REAL_SEC * (tickMs / 1000) * timeScaleRef.current;
+      const prevDay = Math.floor(Math.max(0, prevMin) / 1440);
+      const nextDay = Math.floor(Math.max(0, nextMin) / 1440);
+      simTimeMinutesRef.current = nextMin;
+      publishSimTimeMinutes(nextMin);
+      if (nextDay !== prevDay) {
+        setSimTimeMinutes(nextMin);
+      }
     }, tickMs);
     return () => window.clearInterval(id);
-  }, [gameScreen]);
+  }, [gameScreen, mapLoadingActive]);
 
   const refreshLeaderboard = useCallback(async () => {
     setLeaderboardLoading(true);
@@ -893,8 +1110,22 @@ export default function App() {
       }
     }, 1000);
 
+    const handlePageFlush = () => {
+      if (
+        (typeof document === 'undefined' || document.visibilityState === 'hidden') &&
+        pendingPlaySyncSecRef.current > 0 &&
+        leaderboardSessionActiveRef.current
+      ) {
+        void flushPlaytimeSync();
+      }
+    };
+    window.addEventListener('pagehide', handlePageFlush);
+    document.addEventListener('visibilitychange', handlePageFlush);
+
     return () => {
       window.clearInterval(id);
+      window.removeEventListener('pagehide', handlePageFlush);
+      document.removeEventListener('visibilitychange', handlePageFlush);
       if (pendingPlaySyncSecRef.current > 0 && leaderboardSessionActiveRef.current) {
         void flushPlaytimeSync();
       }
@@ -903,9 +1134,10 @@ export default function App() {
 
   // AI Mode Economy (+$/sec per surviving building) & Autonomous AI Director (starts from zero)
   useEffect(() => {
-    if (gameScreen !== 'playing' || gameMode !== 'ai') return;
+    if (gameScreen !== 'playing' || gameMode !== 'ai' || mapLoadingActive) return;
     const tickMs = 500;
     const id = window.setInterval(() => {
+      if (timeScaleRef.current <= 0) return;
       const now = Date.now();
       const simDt = (tickMs / 1000) * timeScaleRef.current;
       const currentDay = Math.floor(Math.max(0, simTimeMinutesRef.current) / 1440) + 1;
@@ -955,10 +1187,49 @@ export default function App() {
         aiDirectorCooldownRef.current = 2.0 + Math.random() * 1.4;
         const aiPvo = airDefensesRef.current.filter((p) => Boolean(p.isAi) && p.hp > 0);
         const aiAfs = airfieldsRef.current.filter((a) => Boolean(a.isAi));
+        const hasActiveAiRadar = aiPvo.some((p) => AIR_DEFENSE_BY_ID[p.airDefenseId].isRadar);
         let builtSomething = false;
 
-        // 1. Expand economy with RU buildings up to daily limit
+        // 0. Critical priority: if AI has no active Radar, buy/rebuild 'ru-radar' FIRST before anything else
+        if (!hasActiveAiRadar && currentAiBuildings.length > 0) {
+          const rCand = pickAiRussianPvoCandidate(
+            currentAiBuildings,
+            aiPvo.map((p) => ({
+              airDefenseId: p.airDefenseId,
+              lat: p.lat,
+              lng: p.lng,
+              isRadar: Boolean(AIR_DEFENSE_BY_ID[p.airDefenseId].isRadar),
+            })),
+            aiAfs,
+            aiMoneyRef.current,
+          );
+          if (rCand) {
+            aiMoneyRef.current = Math.max(0, aiMoneyRef.current - rCand.cost);
+            const pSpec = AIR_DEFENSE_BY_ID[rCand.airDefenseId];
+            setAirDefenses((prev) => [
+              ...prev,
+              {
+                id: `ai_pvo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                airDefenseId: rCand.airDefenseId,
+                lat: rCand.lat,
+                lng: rCand.lng,
+                ammo: pSpec.maxAmmo,
+                maxAmmo: pSpec.maxAmmo,
+                hp: pSpec.maxHp,
+                maxHp: pSpec.maxHp,
+                headingDeg: 225,
+                isAi: true,
+                isRevealed: false,
+              },
+            ]);
+            builtSomething = true;
+          }
+        }
+
+        // 1. Expand economy with RU buildings up to daily limit (hold off if Radar is missing and funds are needed)
         if (
+          !builtSomething &&
+          (hasActiveAiRadar || currentAiBuildings.length === 0) &&
           aiDailyRemaining > 0 &&
           (currentAiBuildings.length < 2 ||
             (currentAiBuildings.length < 6 && Math.random() < 0.58) ||
@@ -992,7 +1263,7 @@ export default function App() {
         }
 
         // 1.5. AI can repair damaged RU buildings or upgrade existing RU buildings (up to Lv.3)
-        if (!builtSomething) {
+        if (!builtSomething && hasActiveAiRadar) {
           const damagedAiBldg = currentAiBuildings.find((b) => b.hp < b.maxHp * 0.72);
           if (damagedAiBldg) {
             const repCost = getBuildingRepairCost(
@@ -1010,7 +1281,7 @@ export default function App() {
             }
           }
         }
-        if (!builtSomething && currentAiBuildings.length >= 3 && Math.random() < 0.25) {
+        if (!builtSomething && hasActiveAiRadar && currentAiBuildings.length >= 3 && Math.random() < 0.25) {
           const upgradable = currentAiBuildings.find((b) => {
             const lvl = b.level ?? 1;
             const upCost = getBuildingUpgradeCost(b.buildingId, lvl);
@@ -1038,8 +1309,21 @@ export default function App() {
           }
         }
 
-        // 2. Place Russian-only PVO (unlimited, paid) to defend RU assets
-        if (!builtSomething && (aiPvo.length < currentAiBuildings.length + aiAfs.length || Math.random() < 0.35)) {
+        // 2. Place Russian-only PVO (unlimited, paid) to defend RU assets & ambush cleared corridors (only inside Radar coverage)
+        if (!builtSomething && (aiPvo.length < currentAiBuildings.length + aiAfs.length + 3 || Math.random() < 0.42)) {
+          const destroyedBreachSpots = airDefensesRef.current
+            .filter(
+              (p) =>
+                Boolean(p.isAi) &&
+                !p.isDecoy &&
+                p.hp <= 0 &&
+                !AIR_DEFENSE_BY_ID[p.airDefenseId].isRadar,
+            )
+            .map((p) => ({
+              lat: p.lat,
+              lng: p.lng,
+              reconConfirmed: Boolean(p.reconDestroyedConfirmed),
+            }));
           const pCand = pickAiRussianPvoCandidate(
             currentAiBuildings,
             aiPvo.map((p) => ({
@@ -1050,6 +1334,7 @@ export default function App() {
             })),
             aiAfs,
             aiMoneyRef.current,
+            destroyedBreachSpots,
           );
           if (pCand) {
             aiMoneyRef.current = Math.max(0, aiMoneyRef.current - pCand.cost);
@@ -1151,16 +1436,56 @@ export default function App() {
       aiRelocateCooldownRef.current -= simDt;
       if (aiRelocateCooldownRef.current <= 0) {
         aiRelocateCooldownRef.current = 20 + Math.random() * 10;
+        const activeAiRadars = airDefensesRef.current
+          .filter((r) => r.isAi && r.hp > 0 && AIR_DEFENSE_BY_ID[r.airDefenseId].isRadar)
+          .map((r) => ({
+            lat: r.lat,
+            lng: r.lng,
+            rangeKm: AIR_DEFENSE_BY_ID[r.airDefenseId].rangeKm,
+          }));
         const relocPvos = airDefensesRef.current.filter(
-          (p) => p.isAi && p.hp > 0 && !p.isDecoy,
+          (p) =>
+            p.isAi &&
+            p.hp > 0 &&
+            !p.isDecoy &&
+            !AIR_DEFENSE_BY_ID[p.airDefenseId].isRadar &&
+            (p.airDefenseId !== 'ru-mg-pickup' || Boolean(p.intelStale)),
         );
         if (relocPvos.length > 0) {
-          const pickPvo = relocPvos[Math.floor(Math.random() * relocPvos.length)];
-          const nextPos = pickRelocatedCoordsRu(pickPvo.lat, pickPvo.lng);
+          const staleOrRevealedPvos = relocPvos.filter((p) => Boolean(p.isRevealed));
+          const candidatePool =
+            staleOrRevealedPvos.length > 0 && Math.random() < 0.72
+              ? staleOrRevealedPvos
+              : relocPvos;
+          const pickPvo = candidatePool[Math.floor(Math.random() * candidatePool.length)];
+          const isForwardType =
+            pickPvo.airDefenseId === 'tunguska' || pickPvo.airDefenseId === 'ru-mg-pickup';
+          const nextPos = pickRelocatedCoordsRu(pickPvo.lat, pickPvo.lng, {
+            minFrontKm: isForwardType ? AI_FORWARD_BELT_MIN_KM : AI_MID_REAR_MIN_KM,
+            radarAnchors: activeAiRadars,
+            ...(pickPvo.isRevealed
+              ? {
+                  evadeAnchor: {
+                    lat: pickPvo.lastSeenLat ?? pickPvo.lat,
+                    lng: pickPvo.lastSeenLng ?? pickPvo.lng,
+                    evadeRadiusKm: Math.round(AIR_DEFENSE_BY_ID[pickPvo.airDefenseId].rangeKm * 1.35),
+                  },
+                }
+              : {}),
+          });
           if (nextPos) {
             setAirDefenses((prev) =>
               prev.map((p) =>
-                p.id === pickPvo.id ? { ...p, lat: nextPos.lat, lng: nextPos.lng } : p,
+                p.id === pickPvo.id
+                  ? {
+                      ...p,
+                      lat: nextPos.lat,
+                      lng: nextPos.lng,
+                      ...(p.isRevealed && p.lastSeenLat === undefined
+                        ? { lastSeenLat: p.lat, lastSeenLng: p.lng }
+                        : {}),
+                    }
+                  : p,
               ),
             );
           }
@@ -1170,7 +1495,9 @@ export default function App() {
         );
         if (relocLaunchers.length > 0) {
           const pickL = relocLaunchers[Math.floor(Math.random() * relocLaunchers.length)];
-          const nextPos = pickRelocatedCoordsRu(pickL.lat, pickL.lng);
+          const nextPos = pickRelocatedCoordsRu(pickL.lat, pickL.lng, {
+            minFrontKm: AI_MID_REAR_MIN_KM,
+          });
           if (nextPos) {
             setLaunchers((prev) =>
               prev.map((l) =>
@@ -1348,7 +1675,7 @@ export default function App() {
       }
     }, tickMs);
     return () => window.clearInterval(id);
-  }, [gameScreen, gameMode, showWarning]);
+  }, [gameScreen, gameMode, mapLoadingActive, showWarning]);
 
   // Track AI mode Defeat / Victory when all friendly or all enemy buildings are destroyed
   useEffect(() => {
@@ -1391,7 +1718,7 @@ export default function App() {
     setPendingPlacement(null);
     setSelectedLauncherIds([]);
     setIsMobileMultiSelect(false);
-    setAiEvadePvo(false);
+    setAiEvadePvo(mode === 'ai');
     setSelectedAirfieldId(null);
     setSelectedFlight(null);
     setMobileSteerDir(0);
@@ -1418,11 +1745,12 @@ export default function App() {
     setPendingAiWaveOrders([]);
     setPendingAiSorties([]);
     setStats(EMPTY_STATS);
-    setSimTimeMinutes(INITIAL_SIM_MINUTES);
+    syncSimTimeMinutes(INITIAL_SIM_MINUTES);
+    setTimeScale(1);
     setClearSignal((n) => n + 1);
 
     setGameMode(mode);
-    setGameScreen('playing');
+    beginMapLoading(mode, () => setGameScreen('playing'));
 
     if (mode === 'ai') {
       // Zero-start economy: both sides start with 0 objects, 0 airfields, 0 PVO, and AI_STARTING_MONEY ($850)
@@ -1457,6 +1785,10 @@ export default function App() {
   };
 
   const handleReturnToMenu = () => {
+    clearMapLoadingTimers();
+    mapLoadingSessionRef.current += 1;
+    setMapLoadingActive(false);
+    setMapLoadingFadeOut(false);
     aiHadPlayerBuildingsRef.current = false;
     aiHadEnemyBuildingsRef.current = false;
     setAiOutcome('defeat');
@@ -1503,7 +1835,8 @@ export default function App() {
     setTelegramPosts([]);
     setTelegramUnreadByOblast({});
     setStats(EMPTY_STATS);
-    setSimTimeMinutes(INITIAL_SIM_MINUTES);
+    syncSimTimeMinutes(INITIAL_SIM_MINUTES);
+    setTimeScale(1);
     setClearSignal((n) => n + 1);
     setMenuStep('title');
     setGameScreen('menu');
@@ -1538,9 +1871,9 @@ export default function App() {
     const payload: SandboxSaveData = {
       version: 1,
       savedAt: Date.now(),
-      simTimeMinutes,
+      simTimeMinutes: simTimeMinutesRef.current,
       buildingScale,
-      mapStyle,
+      mapStyle: 'arcgis-sat',
       showFrontline,
       showRaions,
       showLabels,
@@ -1658,8 +1991,7 @@ export default function App() {
     setAirDefenses(save.airDefenses);
     setBuildings(save.buildings);
     setBuildingScale(save.buildingScale);
-    setSimTimeMinutes(save.simTimeMinutes);
-    setMapStyle(save.mapStyle);
+    syncSimTimeMinutes(save.simTimeMinutes);
     setShowFrontline(save.showFrontline);
     setShowRaions(save.showRaions);
     setShowLabels(save.showLabels);
@@ -1698,7 +2030,7 @@ export default function App() {
 
     setCatalogFilter('all');
     setSidebarOpen(true);
-    setGameScreen('playing');
+    beginMapLoading('sandbox', () => setGameScreen('playing'));
     soundFx.playUiClick('confirm');
   };
 
@@ -1771,11 +2103,24 @@ export default function App() {
         !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
       ) {
         toggleMute();
+      } else if (
+        (e.code === 'Space' || e.key === ' ') &&
+        gameScreen === 'playing' &&
+        !(
+          e.target instanceof HTMLInputElement ||
+          e.target instanceof HTMLTextAreaElement ||
+          e.target instanceof HTMLSelectElement ||
+          e.target instanceof HTMLButtonElement
+        )
+      ) {
+        e.preventDefault();
+        togglePause();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    gameScreen,
     sandboxExitPromptOpen,
     pendingPlacement,
     airfieldModalTab,
@@ -1792,6 +2137,7 @@ export default function App() {
     selectedTelegramOblast,
     telegramOpen,
     toggleMute,
+    togglePause,
     handleCancelAirfieldSelection,
   ]);
 
@@ -1883,7 +2229,7 @@ export default function App() {
     const spec = BUILDING_BY_ID[id];
     const isAlreadyPending = pendingPlacement?.kind === 'infra' && pendingPlacement.id === id;
     if (!isAlreadyPending && gameMode === 'ai') {
-      const currentDay = Math.floor(Math.max(0, simTimeMinutes) / 1440) + 1;
+      const currentDay = Math.floor(Math.max(0, simTimeMinutesRef.current) / 1440) + 1;
       const usedToday = dailyBuilt.day === currentDay ? dailyBuilt.count : 0;
       if (usedToday >= MAX_DAILY_BUILDINGS) {
         soundFx.playBlocked();
@@ -1960,7 +2306,7 @@ export default function App() {
       ammo: 8,
       maxAmmo: 8,
       lastLaunchAt: 0,
-      headingDeg: 0,
+      headingDeg: 315,
       isNavalShip: true,
       isRevealedToAi: false,
     };
@@ -2558,6 +2904,12 @@ export default function App() {
   const handlePlaceAirDefense = useCallback(
     (airDefenseId: AirDefenseId, lat: number, lng: number) => {
       const spec = AIR_DEFENSE_BY_ID[airDefenseId];
+      const placeCheck = isFactionPlacementAllowed(spec.faction ?? 'UA', lat, lng);
+      if (!placeCheck.allowed) {
+        soundFx.playBlocked();
+        showWarning(placeCheck.reason ?? 'Недопустимая зона для размещения ПВО');
+        return;
+      }
       if (gameModeRef.current === 'ai') {
         if (spec.faction === 'RU') {
           soundFx.playBlocked();
@@ -2591,6 +2943,26 @@ export default function App() {
         isRevealedToAi: false,
       };
       setAirDefenses((prev) => [...prev, newPvo]);
+      if (!spec.isRadar) {
+        const hasCoveringRadar = airDefensesRef.current.some((r) => {
+          const rSpec = AIR_DEFENSE_BY_ID[r.airDefenseId];
+          if (!rSpec.isRadar || r.hp <= 0) return false;
+          const sameSide =
+            gameModeRef.current === 'ai'
+              ? !r.isAi
+              : (rSpec.faction ?? 'UA') === (spec.faction ?? 'UA');
+          return sameSide && haversineDistanceKm(lat, lng, r.lat, r.lng) <= rSpec.rangeKm;
+        });
+        if (!hasCoveringRadar) {
+          showWarning(
+            langRef.current === 'uk'
+              ? 'Немає звʼязку з РЛС — поставте поруч Радар для активації ППО'
+              : langRef.current === 'en'
+                ? 'No Radar Link — place an allied Radar nearby to activate air defense'
+                : 'Нет связи с РЛС — поставьте рядом Радар, чтобы ПВО активировалось',
+          );
+        }
+      }
       setPendingPlacement(null);
     },
     [showWarning],
@@ -2730,7 +3102,12 @@ export default function App() {
     setLaunchers((prev) =>
       prev.map((l) =>
         l.id === launcherId
-          ? { ...l, ammo: Math.max(0, l.ammo - 1), lastLaunchAt: now, headingDeg }
+          ? {
+              ...l,
+              ammo: Math.max(0, l.ammo - 1),
+              lastLaunchAt: now,
+              headingDeg: l.isNavalShip ? l.headingDeg : headingDeg,
+            }
           : l,
       ),
     );
@@ -3026,6 +3403,7 @@ export default function App() {
             ...(u
               ? {
                   isRevealed: u.isRevealed,
+                  reconRemainingSec: u.reconRemainingSec,
                   lastSeenLat: u.lastSeenLat,
                   lastSeenLng: u.lastSeenLng,
                   lastSeenAtSimMin: u.lastSeenAtSimMin,
@@ -3052,6 +3430,9 @@ export default function App() {
             ...(u
               ? {
                   isRevealed: u.isRevealed,
+                  intelStale: u.intelStale,
+                  reconDestroyedConfirmed: u.reconDestroyedConfirmed,
+                  reconRemainingSec: u.reconRemainingSec,
                   lastSeenLat: u.lastSeenLat,
                   lastSeenLng: u.lastSeenLng,
                   lastSeenAtSimMin: u.lastSeenAtSimMin,
@@ -3078,6 +3459,7 @@ export default function App() {
             ...(u
               ? {
                   isRevealed: u.isRevealed,
+                  reconRemainingSec: u.reconRemainingSec,
                   lastSeenLat: u.lastSeenLat,
                   lastSeenLng: u.lastSeenLng,
                   lastSeenAtSimMin: u.lastSeenAtSimMin,
@@ -3104,6 +3486,7 @@ export default function App() {
             ...(u
               ? {
                   isRevealed: u.isRevealed,
+                  reconRemainingSec: u.reconRemainingSec,
                   lastSeenLat: u.lastSeenLat,
                   lastSeenLng: u.lastSeenLng,
                   lastSeenAtSimMin: u.lastSeenAtSimMin,
@@ -3177,7 +3560,15 @@ export default function App() {
       targetCity: intel.targetCity,
       nearCity: intel.nearCity,
       transitOblast: intel.transitOblast,
+      targetBuildingId: intel.targetBuildingId,
       targetBuildingName: intel.targetBuildingName,
+      buildingDestroyed: intel.buildingDestroyed,
+      casualtiesKilled: intel.casualtiesKilled,
+      casualtiesWounded: intel.casualtiesWounded,
+      prevCasualtiesKilled: intel.prevCasualtiesKilled,
+      prevCasualtiesWounded: intel.prevCasualtiesWounded,
+      firefighterReportStage: intel.firefighterReportStage,
+      isNightStrike: intel.isNightStrike,
       altitudeMode: intel.altitudeMode,
       eventKind: intel.eventKind,
       alertSubtype: intel.alertSubtype,
@@ -3203,7 +3594,15 @@ export default function App() {
       nearCity: intel.nearCity,
       raionName: intel.raionName,
       transitOblast: intel.transitOblast,
+      targetBuildingId: intel.targetBuildingId,
       targetBuildingName: intel.targetBuildingName,
+      buildingDestroyed: intel.buildingDestroyed,
+      casualtiesKilled: intel.casualtiesKilled,
+      casualtiesWounded: intel.casualtiesWounded,
+      prevCasualtiesKilled: intel.prevCasualtiesKilled,
+      prevCasualtiesWounded: intel.prevCasualtiesWounded,
+      firefighterReportStage: intel.firefighterReportStage,
+      isNightStrike: intel.isNightStrike,
       bearingDeg: intel.bearingDeg,
       altitudeMode: intel.altitudeMode,
       eventKind: intel.eventKind,
@@ -3263,7 +3662,7 @@ export default function App() {
     setTelegramUnreadByOblast({});
     setSelectedTelegramOblast(null);
     setStats(EMPTY_STATS);
-    setSimTimeMinutes(INITIAL_SIM_MINUTES);
+    syncSimTimeMinutes(INITIAL_SIM_MINUTES);
     setClearSignal((n) => n + 1);
   };
 
@@ -3343,6 +3742,18 @@ export default function App() {
     () => selectedLaunchers.some((l) => MUNITION_BY_ID[l.munitionId].canFlyLow),
     [selectedLaunchers],
   );
+  const anySelectedCanAiHunt = useMemo(
+    () =>
+      selectedLaunchers.some((l) => {
+        if (l.ammo <= 0) return false;
+        const s = MUNITION_BY_ID[l.munitionId];
+        return (
+          !s.isRecon &&
+          (s.profile === 'prop-drone' || s.profile === 'jet-drone' || s.profile === 'cruise')
+        );
+      }),
+    [selectedLaunchers],
+  );
   const selectedAirfield = selectedAirfieldId
     ? airfields.find((a) => a.id === selectedAirfieldId) ?? null
     : null;
@@ -3393,7 +3804,9 @@ export default function App() {
   const playerAirDefenses = airDefenses.filter((p) => !p.isAi);
   const alivePlayerAirDefenses = playerAirDefenses.filter((p) => p.hp > 0);
   const aiEnemyPvo = airDefenses.filter(
-    (p) => Boolean(p.isAi) && (gameMode !== 'ai' || (Boolean(p.isRevealed) && !p.decoyPopped)),
+    (p) =>
+      Boolean(p.isAi) &&
+      (gameMode !== 'ai' || (Boolean(p.isRevealed) && !p.decoyPopped && !p.reconDestroyedConfirmed)),
   );
   const aliveAiEnemyPvo = aiEnemyPvo.filter((p) => p.hp > 0);
   const playerBuildings = buildings.filter((b) => !b.isAi);
@@ -3415,11 +3828,13 @@ export default function App() {
   const aiIncomePerSec =
     gameMode === 'ai'
       ? Math.round(
-          alivePlayerBuildings.reduce((sum, b) => {
+          (alivePlayerBuildings.reduce((sum, b) => {
             const baseInc = getBuildingLevelStats(b.buildingId, b.level ?? 1).incomePerSec;
             const pRatio = powerGrid.buildingPowerById[b.id] ?? 1;
             return sum + baseInc * pRatio;
-          }, 0) * 10,
+          }, 0) +
+            (alivePlayerBuildings.length === 0 ? 3 : 0)) *
+            10,
         ) / 10
       : 0;
 
@@ -3479,18 +3894,48 @@ export default function App() {
         ? leaderboardEntries.findIndex((entry) => entry.playerId === activePlayerId)
         : -1;
 
+    const handleTriggerSantaWish = () => {
+      const wishes = t.holidaySantaWishes;
+      const msg = wishes[santaWishIdxRef.current % wishes.length];
+      santaWishIdxRef.current += 1;
+      setSantaWishMsg(msg);
+      if (santaWishTimerRef.current !== null) {
+        window.clearTimeout(santaWishTimerRef.current);
+      }
+      santaWishTimerRef.current = window.setTimeout(() => {
+        setSantaWishMsg(null);
+        santaWishTimerRef.current = null;
+      }, 4600);
+    };
+
     return (
-      <div className="relative flex h-[100dvh] w-screen flex-col items-center overflow-y-auto overflow-x-hidden bg-[#090D12] text-[#F1F5F9] select-none px-4 pt-16 pb-8 lg:py-8 touch-pan-y">
-        {/* Atmospheric Night Winter Sky, Warm Upper-Right Glow & Video-Style Snowfall */}
+      <div className="relative flex h-[100dvh] w-screen flex-col items-center overflow-y-auto overflow-x-hidden bg-[#080D14] text-[#F1F5F9] select-none px-4 pt-16 pb-8 lg:py-8 touch-pan-y">
+        {/* Atmospheric Night Winter Sky, Northern Aurora, Warm Glow & Video-Style Snowfall */}
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0"
           style={{
             background:
-              'radial-gradient(circle at 92% 8%, rgba(244, 184, 118, 0.30) 0%, rgba(168, 120, 76, 0.10) 26%, rgba(15, 23, 36, 0) 56%), radial-gradient(ellipse at 48% 42%, rgba(32, 54, 82, 0.56) 0%, rgba(13, 22, 36, 0.90) 55%, rgba(7, 11, 18, 0.98) 100%)',
+              'radial-gradient(circle at 92% 8%, rgba(250, 204, 21, 0.24) 0%, rgba(168, 120, 76, 0.10) 26%, rgba(15, 23, 36, 0) 56%), radial-gradient(ellipse at 48% 42%, rgba(22, 58, 74, 0.52) 0%, rgba(11, 20, 34, 0.90) 55%, rgba(6, 10, 17, 0.98) 100%)',
           }}
         />
+        <ChristmasAuroraSky />
         <MainMenuSnowfall />
+        <SantaSleighFlyby ariaLabel={t.holidaySantaAria} onSantaClick={handleTriggerSantaWish} />
+        <TopMusicalGarland mode="twinkle" hintTitle={t.holidayGarlandHint} />
+
+        {santaWishMsg && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-30 max-w-[90vw] sm:max-w-md rounded-xl border border-[#FACC15]/45 bg-[#11241E]/95 px-4 py-2.5 text-center text-xs sm:text-sm font-medium text-[#FEF9C3] shadow-[0_14px_40px_rgba(0,0,0,0.65)] backdrop-blur-md"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[#FACC15] shrink-0" />
+              <span>{santaWishMsg}</span>
+            </span>
+          </div>
+        )}
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 flex items-center justify-center overflow-hidden opacity-25"
@@ -3568,13 +4013,13 @@ export default function App() {
             }}
             aria-label={muted ? t.mutedBtn : t.soundBtn}
             title={muted ? t.mutedBtn : t.soundBtn}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-[#121822]/96 text-[#94A3B8] hover:text-white hover:border-white/20 shadow-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EAB308]"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-300/25 bg-[#0D1622]/95 text-[#94A3B8] hover:text-white hover:border-[#FACC15]/50 shadow-lg backdrop-blur-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EAB308]"
           >
             {muted ? <VolumeX className="h-4 w-4 text-rose-400" /> : <Volume2 className="h-4 w-4 text-[#EAB308]" />}
           </button>
 
           <div
-            className="flex items-center rounded-xl border border-white/10 bg-[#121822]/96 p-1 shadow-lg"
+            className="flex items-center rounded-xl border border-emerald-300/25 bg-[#0D1622]/95 p-1 shadow-lg backdrop-blur-sm"
             role="group"
             aria-label={t.languageLabel}
           >
@@ -3612,10 +4057,12 @@ export default function App() {
               />
             </div>
 
-            {/* Desktop Right / Mobile & Tablet Top: Main Menu (Играть, Лидеры, Наш Telegram-канал) */}
-            <div className="order-1 lg:order-2 lg:col-span-7 rounded-2xl border border-white/12 bg-[#111722]/92 shadow-[0_30px_80px_rgba(0,0,0,0.75)] backdrop-blur-sm overflow-hidden">
-              {/* Hero Key-Art Banner with Contrast Scrim */}
-              <div className="relative h-[185px] sm:h-[225px] w-full overflow-hidden bg-gradient-to-br from-[#1C273B] via-[#131C2B] to-[#0B1019]">
+            {/* Desktop Right / Mobile & Tablet Top: Festive Christmas Main Menu */}
+            <div className="order-1 lg:order-2 lg:col-span-7 relative rounded-2xl border border-emerald-300/20 bg-[#0F1724]/92 shadow-[0_30px_90px_rgba(0,0,0,0.82)] backdrop-blur-md overflow-hidden">
+              <HeroCardChristmasGarland mode="twinkle" />
+
+              {/* Hero Key-Art Banner with Winter Frost Scrim */}
+              <div className="relative h-[195px] sm:h-[232px] w-full overflow-hidden bg-gradient-to-br from-[#19283E] via-[#111C2D] to-[#0A1019]">
                 <img
                   src={menuHeroSkyImg}
                   alt={t.appName}
@@ -3624,12 +4071,16 @@ export default function App() {
                 />
                 <div
                   aria-hidden="true"
-                  className="absolute inset-0 bg-gradient-to-t from-[#111722] via-[#111722]/55 to-black/15"
+                  className="absolute inset-0 bg-gradient-to-t from-[#0F1724] via-[#0F1724]/60 to-[#0B2219]/30"
                 />
 
-                <div className="absolute inset-x-0 bottom-0 px-6 pb-5 pt-10 flex flex-col justify-end">
+                <div className="absolute inset-x-0 bottom-0 px-6 pb-5 pt-12 flex flex-col justify-end">
+                  <div className="mb-1 flex items-center gap-2 text-[11px] font-mono-tabular font-bold uppercase tracking-[0.14em] text-[#FDE047] drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)]">
+                    <Sparkles className="h-3.5 w-3.5 text-[#FACC15] shrink-0" />
+                    <span className="truncate">{t.holidaySeasonBanner}</span>
+                  </div>
                   <h1
-                    className="font-display text-3xl sm:text-5xl font-bold uppercase tracking-wide text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.75)]"
+                    className="font-display text-3xl sm:text-5xl font-bold uppercase tracking-wide text-white drop-shadow-[0_2px_16px_rgba(0,0,0,0.8)]"
                     style={{ textWrap: 'balance' }}
                   >
                     {t.appName}
@@ -3647,78 +4098,100 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Three Clean Tactical Actions: Играть, Лидеры, Наш Telegram-канал */}
+              {/* Three Festive Christmas-Themed Menu Buttons */}
               <div className="p-5 sm:p-6">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {/* Primary Action 1: Играть */}
+                  {/* Primary Action 1: Играть (Golden Gift Ribbon & Holly Berry Style) */}
                   <button
                     type="button"
                     onClick={() => {
                       soundFx.playUiClick('confirm');
                       setMenuStep('modes');
                     }}
-                    className="group sm:col-span-2 flex items-center justify-between gap-4 rounded-xl bg-gradient-to-r from-[#FACC15] via-[#EAB308] to-[#D97706] hover:from-[#FDE047] hover:via-[#FACC15] hover:to-[#EAB308] px-5 py-4 text-left text-[#111410] shadow-[0_12px_30px_rgba(234,179,8,0.22)] transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    className="group relative overflow-hidden sm:col-span-2 flex items-center justify-between gap-4 rounded-xl border-t border-white/65 border-b-[3px] border-b-[#92400E] bg-gradient-to-r from-[#FEF08A] via-[#FACC15] to-[#D97706] hover:from-[#FEF9C3] hover:via-[#FDE047] hover:to-[#EAB308] px-5 py-4 text-left text-[#111410] shadow-[0_14px_34px_rgba(234,179,8,0.28)] transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
                   >
-                    <div className="flex items-center gap-4 min-w-0">
-                      <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-[#111410]/15 border border-[#111410]/15 shrink-0 transition-transform duration-200 group-hover:scale-105">
-                        <Play className="h-5 w-5 translate-x-[1px] text-[#111410] fill-[#111410]" />
+                    {/* Subtle snow-glaze top highlight & crimson ribbon edge */}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 top-0 h-2 bg-gradient-to-b from-white/40 to-transparent"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -right-5 -top-5 h-16 w-16 rotate-45 bg-[#DC2626]/20"
+                    />
+
+                    <div className="relative z-10 flex items-center gap-4 min-w-0">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-[#991B1B] border border-[#FEF08A]/55 shadow-inner shrink-0 transition-transform duration-200 group-hover:scale-105 group-hover:-rotate-3">
+                        <Play className="h-5 w-5 translate-x-[1px] text-[#FEF08A] fill-[#FEF08A]" />
                       </div>
                       <div className="min-w-0">
                         <span className="block font-display text-2xl sm:text-[26px] font-bold uppercase tracking-wide leading-none text-[#111410]">
                           {t.playBtn}
                         </span>
-                        <span className="mt-1 block text-xs font-medium text-[#1F241C]/85 truncate">
+                        <span className="mt-1 block text-xs font-semibold text-[#1F241C]/85 truncate">
                           {t.playSub}
                         </span>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2.5 shrink-0">
+                    <div className="relative z-10 flex items-center gap-2 shrink-0">
                       {savedSandbox && (
-                        <span className="hidden sm:inline text-[11px] font-mono-tabular font-semibold text-[#111410]/80 whitespace-nowrap">
+                        <span className="hidden sm:inline text-[11px] font-mono-tabular font-bold text-[#78350F] whitespace-nowrap">
                           {t.sandboxTitle}
                         </span>
                       )}
+                      <ButtonHollySprig variant="gold" />
                       <ChevronRight className="h-5 w-5 text-[#111410] transition-transform duration-200 group-hover:translate-x-1" />
                     </div>
                   </button>
 
-                  {/* Secondary Action 2: Лидеры */}
+                  {/* Secondary Action 2: Лидеры (Evergreen Spruce Pine & Brushed Gold) */}
                   <button
                     type="button"
                     onClick={() => {
                       soundFx.playUiClick('confirm');
                       setMenuStep('leaders');
                     }}
-                    className="group flex items-center justify-between gap-3.5 rounded-xl border border-white/10 bg-[#171F2C] hover:bg-[#1C2636] hover:border-[#EAB308]/45 px-4 py-4 text-left transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EAB308]"
+                    className="group relative overflow-hidden flex items-center justify-between gap-3 rounded-xl border border-emerald-400/25 border-b-[3px] border-b-[#052E16] bg-gradient-to-br from-[#112A21] via-[#133226] to-[#0C1E17] hover:from-[#15352A] hover:via-[#173D2E] hover:to-[#0F261D] hover:border-[#FACC15]/55 px-4 py-4 text-left shadow-[0_10px_26px_rgba(0,0,0,0.35)] transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EAB308]"
                   >
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-3 top-0 h-[2px] rounded-full bg-gradient-to-r from-transparent via-white/35 to-transparent"
+                    />
                     <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 bg-[#212B3B] shrink-0 transition-transform duration-200 group-hover:scale-105">
-                        <Trophy className="h-5 w-5 text-[#EAB308]" />
+                      <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-[#FACC15]/35 bg-[#7F1D1D]/70 shrink-0 transition-transform duration-200 group-hover:scale-105">
+                        <Trophy className="h-5 w-5 text-[#FDE047]" />
                       </div>
                       <div className="min-w-0">
                         <span className="block text-base font-bold tracking-tight text-white truncate">
                           {t.leadersTitle}
                         </span>
-                        <span className="mt-0.5 block text-xs text-[#94A3B8] truncate">
+                        <span className="mt-0.5 block text-xs text-emerald-100/70 truncate">
                           {t.leadersSub}
                         </span>
                       </div>
                     </div>
-                    <ChevronRight className="h-4 w-4 text-[#64748B] group-hover:text-[#EAB308] transition-all duration-200 group-hover:translate-x-0.5 shrink-0" />
+                    <div className="flex items-center gap-1 shrink-0">
+                      <ButtonHollySprig variant="pine" />
+                      <ChevronRight className="h-4 w-4 text-emerald-200/60 group-hover:text-[#FACC15] transition-all duration-200 group-hover:translate-x-0.5 shrink-0" />
+                    </div>
                   </button>
 
-                  {/* Secondary Action 3: Наш Telegram-канал */}
+                  {/* Secondary Action 3: Наш Telegram-канал (Frosted Winter Ice & Midnight Sapphire) */}
                   <a
                     href="https://t.me/dronelines"
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => soundFx.playUiClick('confirm')}
-                    className="group flex items-center justify-between gap-3.5 rounded-xl border border-white/10 bg-[#171F2C] hover:bg-[#1C2636] hover:border-sky-400/45 px-4 py-4 text-left transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                    className="group relative overflow-hidden flex items-center justify-between gap-3 rounded-xl border border-sky-300/25 border-b-[3px] border-b-[#082F49] bg-gradient-to-br from-[#10243C] via-[#132C4A] to-[#0B192B] hover:from-[#142D4B] hover:via-[#17365B] hover:to-[#0E2138] hover:border-sky-300/65 px-4 py-4 text-left shadow-[0_10px_26px_rgba(0,0,0,0.35)] transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                   >
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-3 top-0 h-[2px] rounded-full bg-gradient-to-r from-transparent via-sky-100/50 to-transparent"
+                    />
                     <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-sky-400/20 bg-[#16273B] shrink-0 transition-transform duration-200 group-hover:scale-105">
-                        <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#229ED9] text-white">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-sky-200/35 bg-[#123357] shrink-0 transition-transform duration-200 group-hover:scale-105">
+                        <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#229ED9] text-white shadow">
                           <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 -translate-x-[0.5px] fill-current" aria-hidden="true">
                             <path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z" />
                           </svg>
@@ -3728,19 +4201,23 @@ export default function App() {
                         <span className="block text-base font-bold tracking-tight text-white truncate">
                           {t.telegramChannelTitle}
                         </span>
-                        <span className="mt-0.5 block text-xs text-[#94A3B8] truncate">
+                        <span className="mt-0.5 block text-xs text-sky-100/70 truncate">
                           {t.telegramChannelSub}
                         </span>
                       </div>
                     </div>
-                    <ArrowUpRight className="h-4 w-4 text-[#64748B] group-hover:text-sky-400 transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0" />
+                    <div className="flex items-center gap-1 shrink-0">
+                      <ButtonHollySprig variant="frost" />
+                      <ArrowUpRight className="h-4 w-4 text-sky-200/60 group-hover:text-sky-300 transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0" />
+                    </div>
                   </a>
                 </div>
               </div>
             </div>
           </div>
         ) : menuStep === 'leaders' ? (
-          <div className="relative z-10 w-full max-w-2xl rounded-2xl border border-white/12 bg-[#111722]/95 shadow-[0_28px_72px_rgba(0,0,0,0.72)] overflow-hidden">
+          <div className="relative z-10 w-full max-w-2xl rounded-2xl border border-emerald-300/20 bg-[#111722]/95 shadow-[0_28px_72px_rgba(0,0,0,0.72)] overflow-hidden">
+            <SubmenuChristmasTrim />
             {/* Top Navigation Row */}
             <div className="flex items-center justify-between gap-4 border-b border-white/10 bg-[#0E131D] px-6 py-4">
               <div className="flex items-center gap-3 min-w-0">
@@ -4156,7 +4633,8 @@ export default function App() {
             </div>
           </div>
         ) : (
-          <div className="relative z-10 w-full max-w-4xl rounded-2xl border border-white/12 bg-[#111722]/95 shadow-[0_30px_80px_rgba(0,0,0,0.75)] overflow-hidden">
+          <div className="relative z-10 w-full max-w-4xl rounded-2xl border border-emerald-300/20 bg-[#111722]/95 shadow-[0_30px_80px_rgba(0,0,0,0.75)] overflow-hidden">
+            <SubmenuChristmasTrim />
             {/* Header Bar */}
             <div className="flex items-center gap-3.5 border-b border-white/10 bg-[#0D131D] px-5 sm:px-6 py-4">
               <button
@@ -4351,6 +4829,23 @@ export default function App() {
           onUnlockGeran5={() => setGeran5UnlockedState(true)}
           onClose={() => setHolidayTreeOpen(false)}
         />
+        {mapLoadingActive && (
+          <TacticalLoadingOverlay
+            variant="map"
+            mode={mapLoadingMode}
+            lang={lang}
+            progress={mapLoadingProgress}
+            visible={!mapLoadingFadeOut}
+          />
+        )}
+        {bootLoading && (
+          <TacticalLoadingOverlay
+            variant="boot"
+            lang={lang}
+            progress={bootProgress}
+            visible={!bootFadeOut}
+          />
+        )}
       </div>
     );
   }
@@ -4498,13 +4993,14 @@ export default function App() {
             flightAltitudeCommand={flightAltitudeCommand}
             exitFollowCamSignal={exitFollowCamSignal}
             detonateFlightSignal={detonateFlightSignal}
+            launchAiHuntSignal={launchAiHuntSignal}
+            handOverFlightToAiSignal={handOverFlightToAiSignal}
             aiWaveSignal={aiWaveSignal}
             pendingAiWaveOrders={pendingAiWaveOrders}
             pendingAiSorties={pendingAiSorties}
             buildingScale={buildingScale}
             timeScale={timeScale}
             simTimeMinutes={simTimeMinutes}
-            mapStyle={mapStyle}
             showLabels={showLabels}
             showRaions={showRaions}
             showFrontline={showFrontline}
@@ -4514,7 +5010,6 @@ export default function App() {
             clearSignal={clearSignal}
             restoreStatsTrigger={restoreStatsTrigger}
             focusCoords={focusCoords}
-            onChangeMapStyle={setMapStyle}
             onPlaceStrikeLauncher={handlePlaceStrikeLauncher}
             onPlaceNavalShip={handlePlaceNavalShip}
             onPlaceAirfield={handlePlaceAirfield}
@@ -4554,6 +5049,7 @@ export default function App() {
             onStatsChange={setStats}
             onAiIntelSync={handleAiIntelSync}
             onDecoyPopped={handleDecoyPopped}
+            onMapReady={handleTacticalMapReady}
           />
           {airfieldModalNode}
           <MobileHud
@@ -4585,8 +5081,6 @@ export default function App() {
             onToggleLabels={() => setShowLabels((v) => !v)}
             nightEnabled={nightEnabled}
             onToggleNight={toggleNightEnabled}
-            mapStyle={mapStyle}
-            onChangeMapStyle={setMapStyle}
             onReturnToMenu={handleRequestReturnToMenu}
             onSaveSandbox={() => handleSaveCurrentSandbox()}
             onClearAll={handleClearAll}
@@ -4615,6 +5109,8 @@ export default function App() {
             maxSelectedLauncherAmmo={maxSelectedLauncherAmmo}
             totalSelectedLauncherAmmo={totalSelectedLauncherAmmo}
             anySelectedCanFlyLow={anySelectedCanFlyLow}
+            anySelectedCanAiHunt={anySelectedCanAiHunt}
+            onLaunchAiHunt={() => setLaunchAiHuntSignal((n) => n + 1)}
             isMobileMultiSelect={isMobileMultiSelect}
             onToggleMobileMultiSelect={() => {
               soundFx.playUiClick('toggle');
@@ -4663,6 +5159,7 @@ export default function App() {
             followCamActive={followCamActive}
             onExitFollowCam={() => setExitFollowCamSignal((n) => n + 1)}
             onDetonateFlight={() => setDetonateFlightSignal((n) => n + 1)}
+            onHandOverFlightToAi={() => setHandOverFlightToAiSignal((n) => n + 1)}
             onDeselectFlight={() => {
               if (followCamActive) {
                 setExitFollowCamSignal((n) => n + 1);
@@ -4736,8 +5233,10 @@ export default function App() {
             warning={warning}
             geran5Unlocked={geran5Unlocked}
             onOpenHolidayTree={() => setHolidayTreeOpen(true)}
+            onTriggerConfetti={handleTriggerHudConfetti}
           />
           {sandboxExitModal}
+          <MenuHolidayConfettiCanvas burstTick={hudConfettiTick} />
           <ChristmasTreeModal
             open={holidayTreeOpen}
             lang={lang}
@@ -4745,6 +5244,23 @@ export default function App() {
             onUnlockGeran5={() => setGeran5UnlockedState(true)}
             onClose={() => setHolidayTreeOpen(false)}
           />
+          {mapLoadingActive && (
+            <TacticalLoadingOverlay
+              variant="map"
+              mode={mapLoadingMode}
+              lang={lang}
+              progress={mapLoadingProgress}
+              visible={!mapLoadingFadeOut}
+            />
+          )}
+          {bootLoading && (
+            <TacticalLoadingOverlay
+              variant="boot"
+              lang={lang}
+              progress={bootProgress}
+              visible={!bootFadeOut}
+            />
+          )}
         </main>
       </div>
     );
@@ -4752,8 +5268,9 @@ export default function App() {
 
   return (
     <div className="flex h-screen w-screen flex-col bg-[#090D12] text-slate-100 select-none overflow-hidden">
-      {/* Top Command Bar */}
-      <header className="flex h-12 items-center justify-between gap-2 border-b border-white/10 bg-[#0F151E] px-2.5 lg:px-3 shrink-0 z-30 overflow-hidden">
+      {/* Top Command Bar (Laptop / Desktop) */}
+      <header className="relative flex h-13 items-center justify-between gap-2 border-b border-emerald-400/20 bg-gradient-to-r from-[#0C1726] via-[#112236] to-[#0C1D26] px-2.5 lg:px-3.5 pt-[2.5px] shrink-0 z-30 overflow-hidden shadow-[0_6px_26px_rgba(0,0,0,0.48)]">
+        <HudWinterGarlandBar />
         <div className="flex flex-1 items-center gap-2 min-w-0 overflow-hidden">
           <button
             type="button"
@@ -4762,7 +5279,11 @@ export default function App() {
               setSidebarOpen((v) => !v);
             }}
             aria-label={t.tabTech}
-            className="flex h-8 w-8 items-center justify-center rounded border border-white/10 bg-[#161F2C] text-slate-300 hover:border-white/20 hover:text-white transition-colors shrink-0 cursor-pointer"
+            className={`flex h-9 w-9 items-center justify-center rounded-lg border transition-all shrink-0 cursor-pointer active:scale-95 ${
+              sidebarOpen
+                ? 'border-sky-400/55 bg-sky-500/20 text-sky-100 shadow-[0_0_14px_rgba(56,189,248,0.2)]'
+                : 'border-white/15 bg-[#152235] text-slate-200 hover:border-sky-400/45 hover:text-white'
+            }`}
           >
             {sidebarOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
@@ -4773,28 +5294,42 @@ export default function App() {
               soundFx.playUiClick('back');
               handleRequestReturnToMenu();
             }}
-            className="flex h-8 items-center gap-1.5 rounded border border-white/10 bg-[#161F2C] hover:border-white/20 hover:text-white px-2.5 text-xs font-medium text-slate-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-[#152235] hover:border-amber-300/45 hover:bg-[#1B2B42] hover:text-white px-2.5 text-xs font-semibold text-slate-200 transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95"
           >
+            <ArrowLeft className="h-3.5 w-3.5 text-amber-300 shrink-0" />
             <span>{t.menuBtn}</span>
           </button>
 
-          <h1 className="hidden xl:block font-display text-base font-bold tracking-tight text-slate-50 truncate min-w-0 max-w-[165px] 2xl:max-w-none ml-0.5">
-            {gameMode === 'ai' ? t.headerTitleAi : t.headerTitleSandbox}
-          </h1>
+          <div className="hidden 2xl:flex flex-col min-w-0 max-w-[165px] ml-0.5 leading-none">
+            <span className="text-[9.5px] font-mono-tabular font-bold uppercase tracking-[0.14em] text-emerald-300/90 truncate">
+              {t.hudWinterTag}
+            </span>
+            <h1 className="font-display text-[15px] font-bold tracking-wide text-white truncate mt-0.5">
+              {gameMode === 'ai' ? t.headerTitleAi : t.headerTitleSandbox}
+            </h1>
+          </div>
 
           {/* In-Game Clock */}
           <div
-            title={formatSimClock(simTimeMinutes, lang)}
-            className="hidden 2xl:flex items-center gap-1.5 border-l border-slate-800 pl-2.5 ml-1 text-xs font-mono-tabular text-slate-300 whitespace-nowrap shrink-0"
+            className={`hidden md:flex items-center gap-1.5 border-l border-white/12 pl-2.5 ml-0.5 text-xs font-mono-tabular whitespace-nowrap shrink-0 ${
+              timeScale <= 0 ? 'text-amber-300' : 'text-sky-200'
+            }`}
           >
-            <Clock className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-            <span className="font-semibold text-slate-100">{formatSimClock(simTimeMinutes, lang)}</span>
+            <Clock className={`h-3.5 w-3.5 shrink-0 ${timeScale <= 0 ? 'text-amber-400' : 'text-sky-400'}`} />
+            <span className={`font-semibold ${timeScale <= 0 ? 'text-amber-200' : 'text-slate-100'}`}>
+              <span className="2xl:hidden">
+                <LiveSimClock mode="dateTime" lang={lang} fallbackMinutes={simTimeMinutes} />
+              </span>
+              <span className="hidden 2xl:inline">
+                <LiveSimClock mode="full" lang={lang} fallbackMinutes={simTimeMinutes} />
+              </span>
+            </span>
           </div>
 
           {gameMode === 'ai' ? (
-            <div className="flex items-center gap-2.5 border-l border-slate-800 pl-2.5 text-xs font-mono-tabular whitespace-nowrap shrink-0">
+            <div className="flex items-center gap-2.5 border-l border-white/12 pl-2.5 text-xs font-mono-tabular whitespace-nowrap shrink-0">
               <span className="flex items-center gap-1 font-bold text-amber-300">
-                <Coins className="h-3.5 w-3.5 shrink-0" />
+                <Coins className="h-3.5 w-3.5 shrink-0 text-amber-400" />
                 ${Math.floor(money)}
                 <span className="text-[11px] font-semibold text-emerald-400">
                   +{aiIncomePerSec}{t.perSecShort}
@@ -4811,16 +5346,16 @@ export default function App() {
               </span>
               <span className="hidden lg:inline text-slate-400">
                 {t.waveAbbr} <strong className="text-sky-300">#{aiWaveNumber}</strong>{' '}
-                <span className="text-slate-500">({Math.ceil(aiWaveCountdownSec)}{t.secShort})</span>
+                <span className="text-slate-400">({Math.ceil(aiWaveCountdownSec)}{t.secShort})</span>
               </span>
               <span className="hidden 2xl:inline text-slate-400">
                 {t.interceptedShort} <strong className="text-emerald-400">{stats.intercepts}</strong>
               </span>
             </div>
           ) : (
-            <div className="hidden lg:flex items-center gap-2 border-l border-slate-800 pl-2.5 text-xs font-mono-tabular text-slate-400 whitespace-nowrap shrink-0">
+            <div className="hidden lg:flex items-center gap-2 border-l border-white/12 pl-2.5 text-xs font-mono-tabular text-slate-400 whitespace-nowrap shrink-0">
               <span>
-                {t.launchersShort} <strong className="text-slate-100">{launchers.length}</strong>
+                {t.launchersShort} <strong className="text-amber-300">{launchers.length}</strong>
               </span>
               <span aria-hidden="true">·</span>
               <span>
@@ -4836,7 +5371,7 @@ export default function App() {
               </span>
               <span className="hidden 2xl:inline" aria-hidden="true">·</span>
               <span className="hidden 2xl:inline">
-                {t.explosionsShort} <strong className="text-amber-300">{stats.explosions}</strong>
+                {t.explosionsShort} <strong className="text-rose-300">{stats.explosions}</strong>
               </span>
             </div>
           )}
@@ -4844,10 +5379,27 @@ export default function App() {
 
         <div className="flex items-center gap-1 lg:gap-1.5 shrink-0">
           <div
-            className="hidden sm:flex items-center rounded border border-white/10 bg-[#090D12] p-0.5"
+            className="hidden sm:flex items-center rounded-lg border border-white/15 bg-[#08101A]/90 p-0.5 gap-0.5"
             role="group"
             aria-label={t.tempoWord}
           >
+            <button
+              type="button"
+              onClick={togglePause}
+              title={timeScale <= 0 ? `${t.resumeBtn} (Space)` : `${t.pauseBtn} (Space)`}
+              aria-label={timeScale <= 0 ? t.resumeBtn : t.pauseBtn}
+              className={`flex h-7 w-7 items-center justify-center rounded-md transition-all shrink-0 cursor-pointer ${
+                timeScale <= 0
+                  ? 'bg-amber-400 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
+                  : 'text-slate-300 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              {timeScale <= 0 ? (
+                <Play className="h-3.5 w-3.5 fill-current" />
+              ) : (
+                <Pause className="h-3.5 w-3.5" />
+              )}
+            </button>
             {[0.5, 1, 2, 4].map((mult) => (
               <button
                 key={mult}
@@ -4856,10 +5408,10 @@ export default function App() {
                   soundFx.playUiClick('tab');
                   setTimeScale(mult);
                 }}
-                className={`px-2 py-0.5 text-[11px] font-mono-tabular font-semibold rounded-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-1.5 lg:px-2 py-1 text-[11px] font-mono-tabular font-bold rounded-md transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   timeScale === mult
-                    ? 'bg-slate-700 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-gradient-to-r from-sky-400 to-cyan-400 text-slate-950 shadow'
+                    : 'text-slate-300 hover:text-white hover:bg-white/5'
                 }`}
               >
                 {mult}×
@@ -4874,14 +5426,14 @@ export default function App() {
               setShowFrontline((v) => !v);
             }}
             title={t.frontTitle}
-            className={`flex h-8 items-center gap-1.5 rounded border px-2 xl:px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
               showFrontline
-                ? 'border-red-500/60 bg-red-500/12 text-rose-200'
-                : 'border-white/10 bg-[#161F2C] text-slate-300 hover:border-white/25'
+                ? 'border-rose-400/65 bg-rose-500/20 text-rose-100 shadow-[0_0_14px_rgba(244,63,94,0.2)]'
+                : 'border-white/12 bg-[#152235] text-slate-300 hover:border-white/25 hover:text-white'
             }`}
           >
-            <Swords className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden 2xl:inline">{t.frontBtn}</span>
+            <Swords className="h-3.5 w-3.5 shrink-0 text-rose-300" />
+            <span className="hidden xl:inline">{t.frontBtn}</span>
           </button>
 
           <button
@@ -4891,14 +5443,14 @@ export default function App() {
               setShowRaions((v) => !v);
             }}
             title={t.regionsTitle}
-            className={`flex h-8 items-center gap-1.5 rounded border px-2 xl:px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
               showRaions
-                ? 'border-amber-500/55 bg-amber-500/10 text-amber-200'
-                : 'border-white/10 bg-[#161F2C] text-slate-300 hover:border-white/25'
+                ? 'border-amber-400/60 bg-amber-500/18 text-amber-100 shadow-[0_0_14px_rgba(245,158,11,0.18)]'
+                : 'border-white/12 bg-[#152235] text-slate-300 hover:border-white/25 hover:text-white'
             }`}
           >
-            <MapIcon className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden 2xl:inline">{t.regionsBtn}</span>
+            <MapIcon className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <span className="hidden xl:inline">{t.regionsBtn}</span>
           </button>
 
           <button
@@ -4908,13 +5460,13 @@ export default function App() {
               setShowLabels((v) => !v);
             }}
             title={t.labelsBtn}
-            className={`flex h-8 items-center gap-1.5 rounded border px-2 xl:px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
               showLabels
-                ? 'border-sky-500/55 bg-sky-500/10 text-sky-200'
-                : 'border-white/10 bg-[#161F2C] text-slate-300 hover:border-white/25'
+                ? 'border-sky-400/60 bg-sky-500/18 text-sky-100 shadow-[0_0_14px_rgba(56,189,248,0.18)]'
+                : 'border-white/12 bg-[#152235] text-slate-300 hover:border-white/25 hover:text-white'
             }`}
           >
-            <Layers className="h-3.5 w-3.5 shrink-0" />
+            <Layers className="h-3.5 w-3.5 shrink-0 text-sky-300" />
             <span className="hidden 2xl:inline">{t.labelsBtn}</span>
           </button>
 
@@ -4926,10 +5478,10 @@ export default function App() {
             }}
             title={t.nightTitle}
             aria-label={t.nightTitle}
-            className={`flex h-8 items-center gap-1.5 rounded border px-2 xl:px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
               nightEnabled
-                ? 'border-indigo-400/55 bg-indigo-500/15 text-indigo-200'
-                : 'border-amber-400/45 bg-amber-500/10 text-amber-200 hover:border-amber-400/70'
+                ? 'border-indigo-400/65 bg-indigo-500/22 text-indigo-100 shadow-[0_0_14px_rgba(129,140,248,0.2)]'
+                : 'border-amber-400/55 bg-amber-500/16 text-amber-100 hover:border-amber-300/75'
             }`}
           >
             {nightEnabled ? (
@@ -4948,13 +5500,13 @@ export default function App() {
               setCatalogFilter((prev) => (prev === 'settings' ? (gameMode === 'ai' ? 'pvo' : 'all') : 'settings'));
             }}
             title={t.alertTitle}
-            className={`flex h-8 items-center gap-1.5 rounded border px-2 xl:px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
               catalogFilter === 'settings' && sidebarOpen
-                ? 'border-rose-500/55 bg-rose-500/12 text-rose-200'
-                : 'border-white/10 bg-[#161F2C] text-slate-300 hover:border-white/25'
+                ? 'border-rose-400/65 bg-rose-500/20 text-rose-100'
+                : 'border-white/12 bg-[#152235] text-slate-300 hover:border-white/25 hover:text-white'
             }`}
           >
-            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-amber-300" />
             <span className="hidden 2xl:inline">{t.alertBtn}</span>
           </button>
 
@@ -4966,7 +5518,7 @@ export default function App() {
               handleChangeLang(nextOpt.id);
             }}
             title={t.languageLabel}
-            className="flex h-8 items-center rounded border border-white/10 bg-[#161F2C] hover:border-sky-500/55 px-2 font-mono-tabular text-[11px] font-bold text-sky-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex h-9 items-center rounded-lg border border-white/12 bg-[#152235] hover:border-sky-400/60 px-2.5 font-mono-tabular text-[11px] font-bold text-sky-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {APP_LANG_OPTIONS.find((o) => o.id === lang)?.short ?? 'RU'}
           </button>
@@ -4979,9 +5531,13 @@ export default function App() {
             }}
             title={muted ? t.mutedBtn : t.soundBtn}
             aria-label={muted ? t.mutedBtn : t.soundBtn}
-            className="flex h-8 items-center gap-1.5 rounded border border-white/10 bg-[#161F2C] hover:border-white/25 px-2 xl:px-2.5 text-xs font-medium text-slate-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
+              muted
+                ? 'border-rose-400/50 bg-rose-500/15 text-rose-200'
+                : 'border-white/12 bg-[#152235] text-slate-200 hover:border-white/25'
+            }`}
           >
-            {muted ? <VolumeX className="h-3.5 w-3.5 text-red-400 shrink-0" /> : <Volume2 className="h-3.5 w-3.5 shrink-0" />}
+            {muted ? <VolumeX className="h-3.5 w-3.5 text-rose-400 shrink-0" /> : <Volume2 className="h-3.5 w-3.5 text-emerald-300 shrink-0" />}
             <span className="hidden 2xl:inline">{muted ? t.mutedBtn : t.soundBtn}</span>
           </button>
 
@@ -4991,14 +5547,14 @@ export default function App() {
               onClick={() => handleSaveCurrentSandbox()}
               disabled={playerUnitsCount === 0}
               title={t.saveTitle}
-              className={`flex h-8 items-center gap-1.5 rounded border px-2 xl:px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                 playerUnitsCount === 0
-                  ? 'border-slate-800/60 bg-[#0A111C] text-slate-600 cursor-not-allowed'
-                  : 'border-emerald-600/45 bg-emerald-950/25 hover:border-emerald-400 text-emerald-200 cursor-pointer'
+                  ? 'border-white/8 bg-[#0A111C] text-slate-600 cursor-not-allowed'
+                  : 'border-emerald-400/55 bg-emerald-500/18 hover:border-emerald-300 hover:bg-emerald-500/28 text-emerald-100 cursor-pointer active:scale-95'
               }`}
             >
               <Save className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden xl:inline">{t.saveBtn}</span>
+              <span className="hidden 2xl:inline">{t.saveBtn}</span>
             </button>
           )}
 
@@ -5009,9 +5565,9 @@ export default function App() {
               handleClearAll();
             }}
             title={gameMode === 'ai' ? t.restartTitle : t.clearTitle}
-            className="flex h-8 items-center gap-1.5 rounded border border-white/10 bg-[#161F2C] hover:border-red-700 hover:text-red-200 px-2 xl:px-2.5 text-xs font-medium text-slate-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex h-9 items-center gap-1.5 rounded-lg border border-white/12 bg-[#152235] hover:border-rose-400/60 hover:bg-rose-500/15 hover:text-rose-100 px-2.5 text-xs font-semibold text-slate-200 transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95"
           >
-            <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+            <RotateCcw className="h-3.5 w-3.5 shrink-0 text-rose-300" />
             <span className="hidden xl:inline">{gameMode === 'ai' ? t.restartBtn : t.clearBtn}</span>
           </button>
 
@@ -5029,15 +5585,15 @@ export default function App() {
               });
             }}
             title={t.phoneTitle}
-            className={`flex h-8 items-center gap-1.5 rounded border px-2 xl:px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
               telegramOpen
-                ? 'border-sky-500/65 bg-sky-500/15 text-sky-200'
+                ? 'border-[#38BDF8] bg-[#24A1DE]/25 text-sky-100 shadow-[0_0_16px_rgba(56,189,248,0.22)]'
                 : totalTelegramUnread > 0
-                  ? 'border-amber-500/55 bg-amber-500/10 text-amber-200 hover:border-amber-400'
-                  : 'border-white/10 bg-[#161F2C] text-slate-300 hover:border-white/25'
+                  ? 'border-amber-400/65 bg-amber-500/18 text-amber-100 hover:border-amber-300'
+                  : 'border-white/12 bg-[#152235] text-slate-200 hover:border-sky-400/50'
             }`}
           >
-            <Smartphone className="h-3.5 w-3.5 shrink-0" />
+            <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
             <span className="hidden xl:inline">{t.phoneBtn}</span>
             {totalTelegramUnread > 0 && (
               <span className="font-mono-tabular text-[11px] font-bold text-amber-300">
@@ -5057,16 +5613,16 @@ export default function App() {
               });
             }}
             title={t.statsTitle}
-            className={`flex h-8 items-center gap-1.5 rounded border px-2 xl:px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
               eventDrawerOpen
-                ? 'border-sky-500/65 bg-sky-500/15 text-sky-200'
-                : 'border-white/10 bg-[#161F2C] text-slate-300 hover:border-white/25'
+                ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.2)]'
+                : 'border-white/12 bg-[#152235] text-slate-200 hover:border-emerald-400/50'
             }`}
           >
-            <BarChart3 className="h-3.5 w-3.5 shrink-0" />
+            <BarChart3 className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
             <span className="hidden xl:inline">{t.statsBtn}</span>
             {eventLog.length > 0 && (
-              <span className="font-mono-tabular text-[11px] text-sky-300">
+              <span className="font-mono-tabular text-[11px] font-semibold text-sky-300">
                 {eventLog.length}
               </span>
             )}
@@ -5078,32 +5634,32 @@ export default function App() {
       <div className="relative flex flex-1 min-h-0 overflow-hidden">
         <aside
           className={`${
-            sidebarOpen ? 'translate-x-0 w-76 sm:w-80' : '-translate-x-full w-0 border-r-0'
-          } absolute md:relative inset-y-0 left-0 z-30 flex flex-col border-r border-white/10 bg-[#0F151E] transition-all duration-200 overflow-hidden shrink-0`}
+            sidebarOpen ? 'translate-x-0 w-80 xl:w-[344px]' : '-translate-x-full w-0 border-r-0'
+          } absolute md:relative inset-y-0 left-0 z-30 flex flex-col border-r border-emerald-300/15 bg-gradient-to-b from-[#0D1726]/98 via-[#0B131E]/98 to-[#091018]/98 backdrop-blur-md transition-all duration-200 overflow-hidden shrink-0 shadow-[12px_0_32px_rgba(0,0,0,0.45)]`}
         >
-          {/* Category Filter Tabs (Flat operational command strip) */}
-          <div className="border-b border-white/10 bg-[#090D12] shrink-0">
+          {/* Category Filter Tabs (Vibrant Color-Coded Strip) */}
+          <div className="border-b border-white/10 bg-[#08101A]/95 shrink-0">
             <div
-              className={`grid divide-x divide-white/10 ${
+              className={`grid divide-x divide-white/8 ${
                 gameMode === 'ai' ? 'grid-cols-5' : 'grid-cols-6'
               }`}
             >
               {(
                 gameMode === 'ai'
                   ? ([
-                      { id: 'strike', label: t.tabStrike },
-                      { id: 'pvo', label: t.tabPvo },
-                      { id: 'infra', label: t.tabObjects },
-                      { id: 'units', label: `${t.tabMap} (${playerUnitsCount})` },
-                      { id: 'settings', label: t.tabAlert },
+                      { id: 'strike', label: t.tabStrike, activeClass: 'bg-amber-500/16 text-amber-100 border-b-2 border-amber-400' },
+                      { id: 'pvo', label: t.tabPvo, activeClass: 'bg-emerald-500/16 text-emerald-100 border-b-2 border-emerald-400' },
+                      { id: 'infra', label: t.tabObjects, activeClass: 'bg-cyan-500/16 text-cyan-100 border-b-2 border-cyan-400' },
+                      { id: 'units', label: `${t.tabMap} (${playerUnitsCount})`, activeClass: 'bg-violet-500/16 text-violet-100 border-b-2 border-violet-400' },
+                      { id: 'settings', label: t.tabAlert, activeClass: 'bg-rose-500/16 text-rose-100 border-b-2 border-rose-400' },
                     ] as const)
                   : ([
-                      { id: 'all', label: t.tabAll },
-                      { id: 'strike', label: t.tabStrike },
-                      { id: 'pvo', label: t.tabPvo },
-                      { id: 'infra', label: t.tabInfra },
-                      { id: 'units', label: `${t.tabMap} (${playerUnitsCount})` },
-                      { id: 'settings', label: t.tabAlert },
+                      { id: 'all', label: t.tabAll, activeClass: 'bg-sky-500/16 text-sky-100 border-b-2 border-sky-400' },
+                      { id: 'strike', label: t.tabStrike, activeClass: 'bg-amber-500/16 text-amber-100 border-b-2 border-amber-400' },
+                      { id: 'pvo', label: t.tabPvo, activeClass: 'bg-emerald-500/16 text-emerald-100 border-b-2 border-emerald-400' },
+                      { id: 'infra', label: t.tabInfra, activeClass: 'bg-cyan-500/16 text-cyan-100 border-b-2 border-cyan-400' },
+                      { id: 'units', label: `${t.tabMap} (${playerUnitsCount})`, activeClass: 'bg-violet-500/16 text-violet-100 border-b-2 border-violet-400' },
+                      { id: 'settings', label: t.tabAlert, activeClass: 'bg-rose-500/16 text-rose-100 border-b-2 border-rose-400' },
                     ] as const)
               ).map((tab) => (
                 <button
@@ -5113,10 +5669,10 @@ export default function App() {
                     soundFx.playUiClick('tab');
                     setCatalogFilter(tab.id);
                   }}
-                  className={`py-2.5 px-1 text-[10.5px] font-semibold tracking-tight transition-colors whitespace-nowrap truncate cursor-pointer ${
+                  className={`py-2.5 px-1 text-[11px] font-bold tracking-tight transition-colors whitespace-nowrap truncate cursor-pointer ${
                     catalogFilter === tab.id
-                      ? 'bg-[#161F2C] text-white border-b-2 border-[#38BDF8]'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-[#121924]'
+                      ? tab.activeClass
+                      : 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.04]'
                   }`}
                 >
                   {tab.label}
@@ -5150,10 +5706,43 @@ export default function App() {
                   </span>
                 </div>
 
+                {/* Seasonal Winter HQ Quick Card */}
+                <div className="rounded-xl border border-emerald-400/25 bg-gradient-to-br from-[#0F2326]/95 via-[#0E1928]/95 to-[#1F1522]/90 p-3 space-y-2.5 shadow-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <TreePine className="h-4 w-4 text-emerald-300 shrink-0" />
+                      <span className="text-xs font-bold text-emerald-100 truncate">
+                        {t.hudWinterTag}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playUiClick('tap');
+                        setHolidayTreeOpen(true);
+                      }}
+                      className="flex items-center justify-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/18 hover:bg-emerald-500/30 py-2 px-2 text-[11px] font-bold text-emerald-100 transition-colors cursor-pointer"
+                    >
+                      <TreePine className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+                      <span className="truncate">{t.hudTreeBtn}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleTriggerHudConfetti}
+                      className="flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/18 hover:bg-amber-500/30 py-2 px-2 text-[11px] font-bold text-amber-100 transition-colors cursor-pointer"
+                    >
+                      <PartyPopper className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+                      <span className="truncate">{t.hudPopperTooltip}</span>
+                    </button>
+                  </div>
+                </div>
+
                 {/* Language Switcher */}
-                <div className="border border-slate-800 rounded bg-[#080D16] p-3 space-y-2">
+                <div className="border border-white/12 rounded-xl bg-[#0D1827]/95 p-3 space-y-2 shadow-sm">
                   <div className="text-xs font-semibold text-slate-100">{t.languageLabel}</div>
-                  <div className="grid grid-cols-3 border border-slate-800 rounded overflow-hidden divide-x divide-slate-800">
+                  <div className="grid grid-cols-3 border border-white/12 rounded-lg overflow-hidden divide-x divide-white/12">
                     {APP_LANG_OPTIONS.map((opt) => (
                       <button
                         key={opt.id}
@@ -5161,8 +5750,8 @@ export default function App() {
                         onClick={() => handleChangeLang(opt.id)}
                         className={`py-1.5 px-1 text-[11px] font-semibold transition-colors truncate cursor-pointer ${
                           lang === opt.id
-                            ? 'bg-sky-500/20 text-sky-200'
-                            : 'bg-[#0A111C] text-slate-400 hover:text-slate-200'
+                            ? 'bg-sky-500/25 text-sky-100'
+                            : 'bg-[#0B1422] text-slate-400 hover:text-slate-100'
                         }`}
                       >
                         {opt.label}
@@ -5172,23 +5761,23 @@ export default function App() {
                 </div>
 
                 {/* Live Alert Summary */}
-                <div className="border border-slate-800 rounded bg-[#080D16] divide-y divide-slate-800/80">
+                <div className="border border-white/12 rounded-xl bg-[#0D1827]/95 divide-y divide-white/10 shadow-sm overflow-hidden">
                   <div className="flex items-center justify-between px-3 py-2 text-xs">
-                    <span className="text-slate-400">{t.yellowAlert}</span>
+                    <span className="text-slate-300">{t.yellowAlert}</span>
                     <strong className="font-mono-tabular text-yellow-300">
                       {stats.droneAlertRaions} {t.raionUnit}
                     </strong>
                   </div>
                   <div className="flex items-center justify-between px-3 py-2 text-xs">
-                    <span className="text-slate-400">{t.redAlert}</span>
-                    <strong className="font-mono-tabular text-red-400">
+                    <span className="text-slate-300">{t.redAlert}</span>
+                    <strong className="font-mono-tabular text-rose-400">
                       {stats.missileAlertRaions} {t.raionUnit}
                     </strong>
                   </div>
                 </div>
 
                 {/* Night Mode Toggle */}
-                <div className="border border-slate-800 rounded bg-[#080D16] p-3 flex items-center justify-between gap-3">
+                <div className="border border-white/12 rounded-xl bg-[#0D1827]/95 p-3 flex items-center justify-between gap-3 shadow-sm">
                   <div>
                     <div className="text-xs font-semibold text-slate-100">
                       {t.nightModeLabel}
@@ -5205,7 +5794,7 @@ export default function App() {
                       soundFx.playUiClick('toggle');
                       toggleNightEnabled();
                     }}
-                    className={`relative inline-flex h-5 w-10 shrink-0 items-center rounded border transition-colors cursor-pointer ${
+                    className={`relative inline-flex h-5 w-10 shrink-0 items-center rounded-md border transition-colors cursor-pointer ${
                       nightEnabled
                         ? 'border-indigo-400/70 bg-indigo-500/80'
                         : 'border-slate-700 bg-slate-800'
@@ -5219,8 +5808,8 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Auto Siren Switch & Volume (without test buttons) */}
-                <div className="border border-slate-800 rounded bg-[#080D16] p-3 space-y-3">
+                {/* Auto Siren Switch & Volume */}
+                <div className="border border-white/12 rounded-xl bg-[#0D1827]/95 p-3 space-y-3 shadow-sm">
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <div className="text-xs font-semibold text-slate-100">
@@ -5238,7 +5827,7 @@ export default function App() {
                         soundFx.playUiClick('toggle');
                         setSirenEnabled((v) => !v);
                       }}
-                      className={`relative inline-flex h-5 w-10 shrink-0 items-center rounded border transition-colors cursor-pointer ${
+                      className={`relative inline-flex h-5 w-10 shrink-0 items-center rounded-md border transition-colors cursor-pointer ${
                         sirenEnabled
                           ? 'border-emerald-400/70 bg-emerald-500/80'
                           : 'border-slate-700 bg-slate-800'
@@ -5252,9 +5841,9 @@ export default function App() {
                     </button>
                   </div>
 
-                  <div className="space-y-1 pt-1 border-t border-slate-800/80">
+                  <div className="space-y-1 pt-1 border-t border-white/10">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-400">{t.sirenVolume}</span>
+                      <span className="text-slate-300">{t.sirenVolume}</span>
                       <span className="font-mono-tabular font-semibold text-amber-300">
                         {Math.round(sirenVolume * 100)}%
                       </span>
@@ -5273,12 +5862,12 @@ export default function App() {
                 </div>
 
                 {/* Acoustic Channels */}
-                <div className="border border-white/10 rounded bg-[#0F151E] p-3 space-y-3">
+                <div className="border border-white/12 rounded-xl bg-[#0D1827]/95 p-3 space-y-3 shadow-sm">
                   <div className="text-xs font-semibold text-slate-100">{t.targetAndPvoVolume}</div>
 
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-400">{t.droneVolume}</span>
+                      <span className="text-slate-300">{t.droneVolume}</span>
                       <span className="font-mono-tabular font-semibold text-amber-300">
                         {Math.round(droneVolume * 100)}%
                       </span>
@@ -5295,9 +5884,9 @@ export default function App() {
                     />
                   </div>
 
-                  <div className="space-y-1 pt-2 border-t border-slate-800/80">
+                  <div className="space-y-1 pt-2 border-t border-white/10">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-400">{t.missileAndInterceptVolume}</span>
+                      <span className="text-slate-300">{t.missileAndInterceptVolume}</span>
                       <span className="font-mono-tabular font-semibold text-sky-300">
                         {Math.round(missileVolume * 100)}%
                       </span>
@@ -5316,7 +5905,7 @@ export default function App() {
                 </div>
 
                 {/* Alert Holdover Delay */}
-                <div className="border border-white/10 rounded bg-[#0F151E] p-3 space-y-2">
+                <div className="border border-white/12 rounded-xl bg-[#0D1827]/95 p-3 space-y-2 shadow-sm">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-slate-100">
                       {t.alertHoldover}
@@ -5335,7 +5924,7 @@ export default function App() {
                     style={{ '--slider-accent': '#F59E0B' } as CSSProperties}
                     className="tac-slider"
                   />
-                  <div className="grid grid-cols-4 border border-slate-800 rounded overflow-hidden divide-x divide-slate-800">
+                  <div className="grid grid-cols-4 border border-white/12 rounded-lg overflow-hidden divide-x divide-white/12">
                     {[0, 5, 15, 30].map((sec) => (
                       <button
                         key={sec}
@@ -5343,8 +5932,8 @@ export default function App() {
                         onClick={() => setAlertHoldoverSec(sec)}
                         className={`py-1 text-[11px] font-mono-tabular font-medium transition-colors cursor-pointer ${
                           alertHoldoverSec === sec
-                            ? 'bg-amber-500/20 text-amber-200'
-                            : 'bg-[#0F151E] text-slate-400 hover:text-slate-200'
+                            ? 'bg-amber-500/25 text-amber-100'
+                            : 'bg-[#0B1422] text-slate-400 hover:text-slate-100'
                         }`}
                       >
                         {sec}{t.secShort}
@@ -5357,7 +5946,7 @@ export default function App() {
                 </div>
 
                 {/* Alert Trigger Radius */}
-                <div className="border border-white/10 rounded bg-[#0F151E] p-3 space-y-2">
+                <div className="border border-white/12 rounded-xl bg-[#0D1827]/95 p-3 space-y-2 shadow-sm">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-slate-100">
                       {t.alertRadius}
@@ -5376,7 +5965,7 @@ export default function App() {
                     style={{ '--slider-accent': '#38BDF8' } as CSSProperties}
                     className="tac-slider"
                   />
-                  <div className="grid grid-cols-4 border border-slate-800 rounded overflow-hidden divide-x divide-slate-800">
+                  <div className="grid grid-cols-4 border border-white/12 rounded-lg overflow-hidden divide-x divide-white/12">
                     {[0, 30, 60, 120].map((km) => (
                       <button
                         key={km}
@@ -5384,8 +5973,8 @@ export default function App() {
                         onClick={() => setAlertRadiusKm(km)}
                         className={`py-1 text-[11px] font-mono-tabular font-medium transition-colors cursor-pointer ${
                           alertRadiusKm === km
-                            ? 'bg-sky-500/20 text-sky-200'
-                            : 'bg-[#0F151E] text-slate-400 hover:text-slate-200'
+                            ? 'bg-sky-500/25 text-sky-100'
+                            : 'bg-[#0B1422] text-slate-400 hover:text-slate-100'
                         }`}
                       >
                         {km} {t.kmShort}
@@ -5414,7 +6003,7 @@ export default function App() {
                         <span className="text-[10.5px] font-mono-tabular text-amber-300">{t.krKabBadge}</span>
                       </div>
 
-                      <div className="border border-white/10 rounded bg-[#161F2C] divide-y divide-white/10 overflow-hidden">
+                      <div className="border border-amber-400/20 rounded-xl bg-[#111D2D]/90 divide-y divide-white/10 overflow-hidden shadow-sm">
                         <button
                           type="button"
                           onClick={() => {
@@ -5521,7 +6110,7 @@ export default function App() {
                         <span className="text-[10.5px] font-mono-tabular text-rose-300">{t.groundLaunchersTag}</span>
                       </div>
 
-                      <div className="border border-white/10 rounded bg-[#161F2C] divide-y divide-white/10 overflow-hidden">
+                      <div className="border border-rose-400/20 rounded-xl bg-[#111D2D]/90 divide-y divide-white/10 overflow-hidden shadow-sm">
                         {MUNITIONS.filter(
                           (m) =>
                             m.faction !== 'UA' &&
@@ -5622,7 +6211,7 @@ export default function App() {
                     </span>
                   </div>
 
-                  <div className="border border-white/10 rounded bg-[#161F2C] divide-y divide-white/10 overflow-hidden">
+                  <div className="border border-sky-400/25 rounded-xl bg-[#111D2D]/90 divide-y divide-white/10 overflow-hidden shadow-sm">
                     <button
                       type="button"
                       onClick={() => {
@@ -5818,14 +6407,14 @@ export default function App() {
                         {group.title}
                       </div>
                     )}
-                    <div className="border border-white/10 rounded bg-[#161F2C] divide-y divide-white/10 overflow-hidden">
+                    <div className="border border-emerald-400/20 rounded-xl bg-[#111D2D]/90 divide-y divide-white/10 overflow-hidden shadow-sm">
                       {group.items.map((rawPvo) => {
                         const pvo = getPvoLocalized(rawPvo.id, lang);
                         const isPending =
                           pendingPlacement?.kind === 'pvo' && pendingPlacement.id === pvo.id;
                         const cantAfford = gameMode === 'ai' && money < pvo.cost;
                         const unitWord =
-                          pvo.id === 'mg-pickup'
+                          pvo.id === 'mg-pickup' || pvo.id === 'ru-mg-pickup'
                             ? t.roundsShort
                             : pvo.isGun
                               ? t.burstsShort
@@ -5895,10 +6484,10 @@ export default function App() {
                 </div>
 
                 {/* Building Size Control */}
-                <div className="border border-slate-800/90 rounded bg-[#070B12] p-2.5 space-y-2">
+                <div className="border border-cyan-400/20 rounded-xl bg-[#0D1827]/95 p-3 space-y-2 shadow-sm">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-slate-300 font-medium">{t.buildingScaleLabel}</span>
-                    <span className="font-mono-tabular font-bold text-sky-300">
+                    <span className="text-slate-200 font-medium">{t.buildingScaleLabel}</span>
+                    <span className="font-mono-tabular font-bold text-cyan-300">
                       {Math.round(buildingScale * 100)}%
                     </span>
                   </div>
@@ -5912,7 +6501,7 @@ export default function App() {
                     style={{ '--slider-accent': '#38BDF8' } as CSSProperties}
                     className="tac-slider"
                   />
-                  <div className="grid grid-cols-3 border border-slate-800 rounded overflow-hidden divide-x divide-slate-800">
+                  <div className="grid grid-cols-3 border border-white/12 rounded-lg overflow-hidden divide-x divide-white/12">
                     {[0.75, 1, 1.5].map((preset) => (
                       <button
                         key={preset}
@@ -5920,8 +6509,8 @@ export default function App() {
                         onClick={() => setBuildingScale(preset)}
                         className={`py-1 text-[10.5px] font-mono-tabular font-medium transition-colors cursor-pointer ${
                           Math.abs(buildingScale - preset) < 0.02
-                            ? 'bg-sky-500/20 text-sky-200'
-                            : 'bg-[#0F151E] text-slate-400 hover:text-slate-200'
+                            ? 'bg-cyan-500/25 text-cyan-100'
+                            : 'bg-[#0B1422] text-slate-400 hover:text-slate-100'
                         }`}
                       >
                         {Math.round(preset * 100)}%
@@ -5933,14 +6522,14 @@ export default function App() {
                 {gameMode === 'ai' && (
                   <div className="space-y-2.5">
                     {/* Daily Building Limit & Paid Infrastructure Catalog */}
-                    <div className="flex items-center justify-between rounded border border-slate-800 bg-[#070B12] px-2.5 py-1.5 text-[11px] font-mono-tabular">
+                    <div className="flex items-center justify-between rounded-xl border border-white/12 bg-[#0D1827]/95 px-3 py-2 text-[11px] font-mono-tabular">
                       <span className={dailyBuildingsUsed >= MAX_DAILY_BUILDINGS ? 'text-rose-300 font-semibold' : 'text-sky-300 font-semibold'}>
                         {t.dailyLimitLabel(dailyBuildingsUsed, MAX_DAILY_BUILDINGS)}
                       </span>
                       <span className="text-slate-400">{BUILDINGS.length}</span>
                     </div>
 
-                    <div className="border border-white/10 rounded bg-[#161F2C] divide-y divide-white/10 overflow-hidden">
+                    <div className="border border-cyan-400/20 rounded-xl bg-[#111D2D]/90 divide-y divide-white/10 overflow-hidden shadow-sm">
                       {BUILDINGS.map((rawBldg) => {
                         const bldg = getBuildingLocalized(rawBldg.id, lang);
                         const isPending =
@@ -5991,7 +6580,7 @@ export default function App() {
 
                     {/* Friendly Defended Objects */}
                     {playerBuildings.length > 0 && (
-                      <div className="border border-white/10 rounded bg-[#161F2C] divide-y divide-white/10 overflow-hidden">
+                      <div className="border border-emerald-400/20 rounded-xl bg-[#111D2D]/90 divide-y divide-white/10 overflow-hidden shadow-sm">
                         {playerBuildings.map((b, idx) => {
                           const spec = getBuildingLocalized(b.buildingId, lang);
                           const isDead = b.hp <= 0;
@@ -6146,16 +6735,16 @@ export default function App() {
                 )}
 
                 {gameMode === 'sandbox' && (
-                  <div className="space-y-2">
+                    <div className="space-y-2">
                     <button
                       type="button"
                       onClick={handleDeployUkrainePowerGrid}
-                      className="w-full flex items-center justify-center gap-1.5 rounded border border-sky-500/45 bg-sky-500/12 hover:bg-sky-500/22 px-2.5 py-2 text-[11px] font-semibold text-sky-200 transition-colors cursor-pointer"
+                      className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-sky-400/45 bg-gradient-to-r from-sky-500/18 to-cyan-500/15 hover:from-sky-500/28 hover:to-cyan-500/25 px-3 py-2.5 text-[11.5px] font-bold text-sky-100 transition-colors cursor-pointer"
                     >
                       <Zap className="h-3.5 w-3.5 text-sky-300 shrink-0" />
                       <span>Развернуть энергосистему Украины</span>
                     </button>
-                    <div className="border border-white/10 rounded bg-[#161F2C] divide-y divide-white/10 overflow-hidden">
+                    <div className="border border-cyan-400/20 rounded-xl bg-[#111D2D]/90 divide-y divide-white/10 overflow-hidden shadow-sm">
                       {BUILDINGS.map((rawBldg) => {
                         const bldg = getBuildingLocalized(rawBldg.id, lang);
                         const isPending =
@@ -6217,7 +6806,7 @@ export default function App() {
                     {t.emptyMapHint}
                   </p>
                 ) : (
-                  <div className="border border-white/10 rounded divide-y divide-white/10 overflow-hidden bg-[#161F2C]">
+                  <div className="border border-white/12 rounded-xl divide-y divide-white/10 overflow-hidden bg-[#111D2D]/90 shadow-sm">
                     {playerAirfields.map((af) => {
                       const acSpec = getAircraftLocalized(af.selectedAircraftId, lang);
                       const isSelected = selectedAirfieldId === af.id;
@@ -6410,6 +6999,21 @@ export default function App() {
                     {playerAirDefenses.map((p, idx) => {
                       const spec = getPvoLocalized(p.airDefenseId, lang);
                       const isDead = p.hp <= 0;
+                      const hasRadarLink =
+                        isDead ||
+                        Boolean(spec.isRadar) ||
+                        airDefenses.some((r) => {
+                          const rSpec = AIR_DEFENSE_BY_ID[r.airDefenseId];
+                          if (!rSpec.isRadar || r.hp <= 0) return false;
+                          const sameSide =
+                            gameMode === 'ai'
+                              ? !r.isAi
+                              : (rSpec.faction ?? 'UA') === (spec.faction ?? 'UA');
+                          return (
+                            sameSide &&
+                            haversineDistanceKm(p.lat, p.lng, r.lat, r.lng) <= rSpec.rangeKm
+                          );
+                        });
                       const territory = getTerritoryAt(p.lat, p.lng);
                       const hpRatio = Math.max(0, Math.min(1, p.hp / Math.max(1, p.maxHp)));
                       const hpColor =
@@ -6426,7 +7030,7 @@ export default function App() {
                             >
                               <Shield
                                 className="h-3.5 w-3.5 shrink-0"
-                                style={{ color: isDead ? '#475569' : spec.accentColor }}
+                                style={{ color: isDead ? '#475569' : hasRadarLink ? spec.accentColor : '#F59E0B' }}
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center justify-between gap-2">
@@ -6444,7 +7048,11 @@ export default function App() {
                                   ) : (
                                     <span
                                       className={`font-mono-tabular text-[11px] font-semibold shrink-0 ${
-                                        p.ammo > 0 ? 'text-emerald-300' : 'text-red-400'
+                                        !hasRadarLink
+                                          ? 'text-amber-300'
+                                          : p.ammo > 0
+                                            ? 'text-emerald-300'
+                                            : 'text-red-400'
                                       }`}
                                     >
                                       {p.ammo}/{p.maxAmmo} · {Math.ceil(p.hp)} HP
@@ -6460,11 +7068,18 @@ export default function App() {
                                     }}
                                   />
                                 </div>
-                                <div className="mt-1 font-mono-tabular text-[10px] text-slate-400 truncate">
-                                  {territory === 'UA' ? t.territoryUa : t.territoryRu} ·{' '}
-                                  {spec.isRadar
-                                    ? `${t.overviewWord} ${spec.rangeKm} ${t.kmShort} (+45% ${t.pvoShort})`
-                                    : `${t.rangeWord} ${spec.rangeKm} ${t.kmShort}`}
+                                <div className="mt-1 flex items-center justify-between gap-1 font-mono-tabular text-[10px] text-slate-400 truncate">
+                                  <span className="truncate">
+                                    {territory === 'UA' ? t.territoryUa : t.territoryRu} ·{' '}
+                                    {spec.isRadar
+                                      ? `${t.overviewWord} ${spec.rangeKm} ${t.kmShort} (+45% ${t.pvoShort})`
+                                      : `${t.rangeWord} ${spec.rangeKm} ${t.kmShort}`}
+                                  </span>
+                                  {!isDead && !spec.isRadar && !hasRadarLink && (
+                                    <span className="text-amber-300 font-semibold shrink-0">
+                                      ⚠ Нет связи с РЛС
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </button>
@@ -6661,7 +7276,7 @@ export default function App() {
                       </span>
                     </div>
 
-                    <div className="border border-rose-500/30 rounded divide-y divide-slate-800/80 overflow-hidden bg-[#070B12]">
+                    <div className="border border-rose-400/30 rounded-xl divide-y divide-white/10 overflow-hidden bg-[#161018]/90 shadow-sm">
                       {visibleAiAirfields.map((af) => {
                           const acSpec = getAircraftLocalized(af.selectedAircraftId, lang);
                           const mSpec = getMunitionLocalized(acSpec.missileId, lang);
@@ -6684,8 +7299,13 @@ export default function App() {
                                       : `${acSpec.shortName} · ${af.salvoCount}× ${mSpec.shortName}`}
                                   </span>
                                 </div>
-                                <div className="mt-0.5 font-mono-tabular text-[10px] text-slate-400 truncate">
-                                  {t.airfieldBasePrefixRu} · {af.lat.toFixed(2)}, {af.lng.toFixed(2)}
+                                <div className="mt-0.5 flex items-center justify-between gap-1 font-mono-tabular text-[10px] text-slate-400 truncate">
+                                  <span>{t.airfieldBasePrefixRu} · {af.lat.toFixed(2)}, {af.lng.toFixed(2)}</span>
+                                  {af.reconRemainingSec !== undefined && af.reconRemainingSec > 0 && (
+                                    <span className="text-amber-300 font-semibold shrink-0">
+                                      Засвет {Math.ceil(af.reconRemainingSec)}с
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </button>
@@ -6711,8 +7331,13 @@ export default function App() {
                                     {l.ammo}/{l.maxAmmo}
                                   </span>
                                 </div>
-                                <div className="mt-0.5 font-mono-tabular text-[10px] text-slate-400 truncate">
-                                  {l.isNavalShip ? t.territorySea : t.territoryRu} · {l.lat.toFixed(2)}, {l.lng.toFixed(2)}
+                                <div className="mt-0.5 flex items-center justify-between gap-1 font-mono-tabular text-[10px] text-slate-400 truncate">
+                                  <span>{l.isNavalShip ? t.territorySea : t.territoryRu} · {l.lat.toFixed(2)}, {l.lng.toFixed(2)}</span>
+                                  {l.reconRemainingSec !== undefined && l.reconRemainingSec > 0 && (
+                                    <span className="text-amber-300 font-semibold shrink-0">
+                                      Засвет {Math.ceil(l.reconRemainingSec)}с
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </button>
@@ -6721,29 +7346,51 @@ export default function App() {
 
                       {aiEnemyPvo.map((p, idx) => {
                         const spec = getPvoLocalized(p.airDefenseId, lang);
-                        const isDead = p.hp <= 0;
-                        const territory = getTerritoryAt(p.lat, p.lng);
+                        const dispLat = gameMode === 'ai' ? (p.lastSeenLat ?? p.lat) : p.lat;
+                        const dispLng = gameMode === 'ai' ? (p.lastSeenLng ?? p.lng) : p.lng;
+                        const isDead =
+                          gameMode === 'ai' ? Boolean(p.reconDestroyedConfirmed) : p.hp <= 0;
+                        const isStale = gameMode === 'ai' && Boolean(p.intelStale);
+                        const territory = getTerritoryAt(dispLat, dispLng);
                         return (
                           <button
                             key={p.id}
                             type="button"
-                            onClick={() => setFocusCoords({ lat: p.lat, lng: p.lng })}
+                            onClick={() => setFocusCoords({ lat: dispLat, lng: dispLng })}
                             className={`w-full flex items-center gap-2 px-2.5 py-2 text-left cursor-pointer ${
                               isDead ? 'opacity-60 bg-[#05080D]' : 'hover:bg-[#0D1624]'
                             }`}
                           >
-                            <Shield className={`h-3.5 w-3.5 shrink-0 ${isDead ? 'text-slate-500' : 'text-rose-400'}`} />
+                            <Shield className={`h-3.5 w-3.5 shrink-0 ${isDead ? 'text-slate-500' : isStale ? 'text-amber-400' : 'text-rose-400'}`} />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-2">
                                 <span className={`text-xs font-semibold truncate ${isDead ? 'text-slate-400 line-through' : 'text-slate-100'}`}>
                                   {t.pvoShort} #{idx + 1} · {spec.shortName}
                                 </span>
-                                <span className={`font-mono-tabular text-[10.5px] font-semibold shrink-0 ${isDead ? 'text-slate-500' : 'text-rose-300'}`}>
-                                  {isDead ? `0/${p.maxHp} HP` : spec.isRadar ? t.radarLabel : `${p.ammo}/${p.maxAmmo} · ${Math.ceil(p.hp)} HP`}
+                                <span className={`font-mono-tabular text-[10.5px] font-semibold shrink-0 ${isDead ? 'text-slate-500' : isStale ? 'text-amber-300' : 'text-rose-300'}`}>
+                                  {isDead
+                                    ? `0/${p.maxHp} HP`
+                                    : spec.isRadar
+                                      ? t.radarLabel
+                                      : isStale
+                                        ? `${spec.rangeKm} ${t.kmShort}?`
+                                        : `${p.ammo}/${p.maxAmmo} · ${Math.ceil(p.hp)} HP`}
                                 </span>
                               </div>
-                              <div className="mt-0.5 font-mono-tabular text-[10px] text-slate-400 truncate">
-                                {territory === 'UA' ? t.territoryOccupied : t.territoryRu} · {spec.rangeKm} {t.kmShort}
+                              <div className="mt-0.5 flex items-center justify-between gap-1 font-mono-tabular text-[10px] text-slate-400 truncate">
+                                <span>{territory === 'UA' ? t.territoryOccupied : t.territoryRu} · {spec.rangeKm} {t.kmShort}</span>
+                                {isStale ? (
+                                  <span className="text-amber-300 font-semibold shrink-0">
+                                    Давно не провер.
+                                  </span>
+                                ) : (
+                                  p.reconRemainingSec !== undefined &&
+                                  p.reconRemainingSec > 0 && (
+                                    <span className="text-amber-300 font-semibold shrink-0">
+                                      Засвет {Math.ceil(p.reconRemainingSec)}с
+                                    </span>
+                                  )
+                                )}
                               </div>
                             </div>
                           </button>
@@ -6758,7 +7405,7 @@ export default function App() {
         </aside>
 
         {/* Satellite Map Viewport */}
-        <main className="relative flex-1 min-w-0 h-full">
+        <main className="relative flex-1 min-w-0 h-full overflow-hidden">
           <TacticalMap
             mobileSteerDir={mobileSteerDir}
             gameMode={gameMode}
@@ -6790,13 +7437,14 @@ export default function App() {
             flightAltitudeCommand={flightAltitudeCommand}
             exitFollowCamSignal={exitFollowCamSignal}
             detonateFlightSignal={detonateFlightSignal}
+            launchAiHuntSignal={launchAiHuntSignal}
+            handOverFlightToAiSignal={handOverFlightToAiSignal}
             aiWaveSignal={aiWaveSignal}
             pendingAiWaveOrders={pendingAiWaveOrders}
             pendingAiSorties={pendingAiSorties}
             buildingScale={buildingScale}
             timeScale={timeScale}
             simTimeMinutes={simTimeMinutes}
-            mapStyle={mapStyle}
             showLabels={showLabels}
             showRaions={showRaions}
             showFrontline={showFrontline}
@@ -6806,7 +7454,6 @@ export default function App() {
             clearSignal={clearSignal}
             restoreStatsTrigger={restoreStatsTrigger}
             focusCoords={focusCoords}
-            onChangeMapStyle={setMapStyle}
             onPlaceStrikeLauncher={handlePlaceStrikeLauncher}
             onPlaceNavalShip={handlePlaceNavalShip}
             onPlaceAirfield={handlePlaceAirfield}
@@ -6846,12 +7493,13 @@ export default function App() {
             onStatsChange={setStats}
             onAiIntelSync={handleAiIntelSync}
             onDecoyPopped={handleDecoyPopped}
+            onMapReady={handleTacticalMapReady}
           />
 
           {/* Floating Command Bar (hidden on Desktop while tracking an airborne target) */}
           {(pendingPlacement || !selectedFlight) && (
             <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex justify-center">
-              <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-lg border border-white/15 bg-[#0F151E]/95 shadow-2xl px-3 py-1.5 text-xs text-slate-200 max-w-4xl">
+              <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-emerald-300/20 bg-[#0D1726]/92 backdrop-blur-md shadow-[0_14px_38px_rgba(0,0,0,0.62)] px-3.5 py-2 text-xs text-slate-100 max-w-4xl">
                 {pendingShip ? (
                 <>
                   <span className="font-medium">
@@ -7446,6 +8094,25 @@ export default function App() {
                       </button>
                     )}
 
+                    {anySelectedCanAiHunt && totalSelectedLauncherAmmo > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFx.playUiClick('confirm');
+                          setLaunchAiHuntSignal((n) => n + 1);
+                        }}
+                        title={t.aiHuntTitle}
+                        className="flex items-center gap-1.5 rounded border border-emerald-400/65 bg-emerald-500/20 hover:bg-emerald-500/32 px-2.5 py-1 text-[11px] font-bold text-emerald-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Crosshair className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {effectiveRouteLaunchCount > 1
+                            ? `${t.aiHuntBtn} (×${effectiveRouteLaunchCount})`
+                            : t.aiHuntBtn}
+                        </span>
+                      </button>
+                    )}
+
                     {totalSelectedLauncherAmmo > 0 && (
                       <button
                         type="button"
@@ -7661,6 +8328,19 @@ export default function App() {
               !selectedFlight.carrierAircraftId &&
               fltSpec.profile !== 'airstrike';
             const canDetonate = isSteerable && !fltSpec.isRecon;
+            const canAiHunt =
+              isSteerable &&
+              !fltSpec.isRecon &&
+              (fltSpec.profile === 'prop-drone' ||
+                fltSpec.profile === 'jet-drone' ||
+                fltSpec.profile === 'cruise');
+            const aiHuntBadge = selectedFlight.aiAutonomousHunt
+              ? selectedFlight.aiHuntState === 'attack'
+                ? t.aiHuntAttackBadge
+                : selectedFlight.aiHuntState === 'fallback_strike'
+                  ? t.aiHuntFallbackBadge
+                  : t.aiHuntPatrolBadge
+              : null;
             const canAdjustAlt = Boolean(
               !isAiReadOnly && !selectedFlight.carrierAircraftId && fltSpec.canFlyLow,
             );
@@ -7699,7 +8379,7 @@ export default function App() {
               <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-30 flex justify-center">
                 <div className="pointer-events-auto flex flex-col items-center gap-2 max-w-[96vw]">
                   {!isAiReadOnly && desktopJoystickOpen && !isPlottingFlightRoute && (
-                    <div className="rounded-xl border border-white/15 bg-[#0B111A]/96 px-3.5 py-2.5 shadow-2xl space-y-2.5 min-w-[300px]">
+                    <div className="rounded-2xl border border-emerald-300/20 bg-[#0B1624]/95 backdrop-blur-md px-3.5 py-2.5 shadow-2xl space-y-2.5 min-w-[300px]">
                       {canAdjustAlt && (
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] font-medium text-slate-400">
@@ -7789,26 +8469,49 @@ export default function App() {
                         </div>
                       )}
 
-                      <div className="flex items-center justify-between gap-2 pt-0.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundFx.playUiClick('tap');
-                            setDesktopJoystickOpen(false);
-                            setIsPlottingFlightRoute(true);
-                            setFlightRouteWaypoints([]);
-                          }}
-                          className="flex items-center gap-1.5 rounded-lg border border-amber-400/55 bg-amber-500/15 hover:bg-amber-500/25 px-3 py-1.5 text-[11px] font-semibold text-amber-200 whitespace-nowrap cursor-pointer"
-                        >
-                          <Route className="h-3.5 w-3.5" />
-                          <span>
-                            {lang === 'uk'
-                              ? 'Маршрут по точках'
-                              : lang === 'en'
-                                ? 'Waypoint Route'
-                                : 'Маршрут по точкам'}
-                          </span>
-                        </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundFx.playUiClick('tap');
+                              setDesktopJoystickOpen(false);
+                              setIsPlottingFlightRoute(true);
+                              setFlightRouteWaypoints([]);
+                            }}
+                            className="flex items-center gap-1.5 rounded-lg border border-amber-400/55 bg-amber-500/15 hover:bg-amber-500/25 px-3 py-1.5 text-[11px] font-semibold text-amber-200 whitespace-nowrap cursor-pointer"
+                          >
+                            <Route className="h-3.5 w-3.5" />
+                            <span>
+                              {lang === 'uk'
+                                ? 'Маршрут по точках'
+                                : lang === 'en'
+                                  ? 'Waypoint Route'
+                                  : 'Маршрут по точкам'}
+                            </span>
+                          </button>
+                          {canAiHunt && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundFx.playUiClick('confirm');
+                                setHandOverFlightToAiSignal((n) => n + 1);
+                              }}
+                              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                                selectedFlight.aiAutonomousHunt
+                                  ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                                  : 'border-emerald-400/55 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200'
+                              }`}
+                            >
+                              <Crosshair className="h-3.5 w-3.5" />
+                              <span>
+                                {selectedFlight.aiAutonomousHunt
+                                  ? t.aiHuntManualBtn
+                                  : t.handOverToAiBtn}
+                              </span>
+                            </button>
+                          )}
+                        </div>
                         <span className="text-[10.5px] font-mono-tabular text-slate-400 whitespace-nowrap">
                           {isSteerable
                             ? canDetonate
@@ -7824,7 +8527,7 @@ export default function App() {
                     </div>
                   )}
 
-                  <div className="flex items-center gap-3 rounded-xl border border-white/15 bg-[#0B111A]/96 px-3.5 py-2 shadow-2xl text-xs text-slate-200">
+                  <div className="flex items-center gap-3 rounded-2xl border border-emerald-300/20 bg-[#0B1624]/95 backdrop-blur-md px-3.5 py-2 shadow-[0_16px_44px_rgba(0,0,0,0.65)] text-xs text-slate-200">
                     <div className="flex h-10 w-13 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#070B12] p-1">
                       {selectedFlight.carrierAircraftId ? (
                         <RussianAircraftIcon
@@ -7840,8 +8543,15 @@ export default function App() {
                     </div>
 
                     <div className="min-w-0">
-                      <div className="font-bold text-xs truncate leading-tight" style={{ color: fltAccent }}>
-                        {fltName}
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-bold text-xs truncate leading-tight" style={{ color: fltAccent }}>
+                          {fltName}
+                        </span>
+                        {aiHuntBadge && (
+                          <span className="rounded bg-emerald-500/20 border border-emerald-400/45 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-200 whitespace-nowrap leading-none">
+                            {aiHuntBadge}
+                          </span>
+                        )}
                       </div>
                       <div className="font-mono-tabular text-[11.5px] font-semibold text-slate-200 whitespace-nowrap mt-0.5">
                         {speedDisplay} {t.kmhShort}
@@ -7916,6 +8626,28 @@ export default function App() {
                       </div>
                     ) : (
                       <div className="flex items-center gap-1.5 pl-1 border-l border-white/10 shrink-0">
+                        {canAiHunt && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundFx.playUiClick('confirm');
+                              setHandOverFlightToAiSignal((n) => n + 1);
+                            }}
+                            title={t.aiHuntTitle}
+                            className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                              selectedFlight.aiAutonomousHunt
+                                ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                                : 'border-emerald-400/50 bg-[#161F2C] hover:border-emerald-400 text-emerald-200'
+                            }`}
+                          >
+                            <Crosshair className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              {selectedFlight.aiAutonomousHunt
+                                ? t.aiHuntManualBtn
+                                : t.handOverToAiBtn}
+                            </span>
+                          </button>
+                        )}
                         {!isAiReadOnly && (
                           <button
                             type="button"
@@ -7967,12 +8699,13 @@ export default function App() {
             ).length;
 
             return (
-              <div className="absolute top-13 right-3 bottom-3 w-84 sm:w-92 max-w-[calc(100vw-1.5rem)] z-30 flex flex-col rounded-lg border border-white/15 bg-[#090D12] shadow-2xl overflow-hidden">
-                <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5 bg-[#0F151E] shrink-0">
+              <div className="absolute top-13 right-3 bottom-3 w-84 sm:w-96 max-w-[calc(100vw-1.5rem)] z-30 flex flex-col rounded-2xl border border-emerald-300/20 bg-[#0B1420]/96 backdrop-blur-md shadow-2xl overflow-hidden">
+                <SubmenuChristmasTrim />
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5 bg-[#0F1C2C] shrink-0">
                   <div className="flex items-center gap-2 min-w-0">
-                    <BarChart3 className="h-4 w-4 text-sky-400 shrink-0" />
+                    <BarChart3 className="h-4 w-4 text-emerald-300 shrink-0" />
                     <div className="min-w-0">
-                      <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-100 truncate">
+                      <h2 className="text-xs font-bold uppercase tracking-wider text-slate-100 truncate">
                         {t.statsDrawerTitle}
                       </h2>
                     </div>
@@ -7985,7 +8718,7 @@ export default function App() {
                       setEventDrawerOpen(false);
                     }}
                     aria-label={t.cancelBtn}
-                    className="flex h-7 w-7 items-center justify-center rounded border border-white/10 bg-[#161F2C] hover:border-white/25 text-slate-300 cursor-pointer shrink-0"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/15 bg-[#162436] hover:border-white/30 text-slate-200 cursor-pointer shrink-0"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -8031,10 +8764,12 @@ export default function App() {
                     <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80 text-xs">
                       <div className="flex items-center gap-1.5 text-slate-400">
                         <Clock className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-                        <span>{formatSimClock(simTimeMinutes, lang)}</span>
+                        <span>
+                          <LiveSimClock mode="full" lang={lang} fallbackMinutes={simTimeMinutes} />
+                        </span>
                       </div>
-                      <span className="font-mono-tabular text-[11px] text-slate-400">
-                        {t.tempoWord} {timeScale}×
+                      <span className={`font-mono-tabular text-[11px] ${timeScale <= 0 ? 'text-amber-300 font-bold' : 'text-slate-400'}`}>
+                        {timeScale <= 0 ? t.pausedBadge : `${t.tempoWord} ${timeScale}×`}
                       </span>
                     </div>
 
@@ -8312,11 +9047,18 @@ export default function App() {
           })()}
 
           {/* Right-Side Smartphone + Telegram Messenger App */}
-          {telegramOpen && (
-            <div className="absolute top-13 right-3 w-[328px] h-[530px] max-h-[calc(100%-8.5rem)] max-w-[calc(100vw-1.5rem)] z-30 flex flex-col rounded-[22px] border-[3px] border-slate-700 bg-[#0B1018] overflow-hidden">
+          <div
+            aria-hidden={!telegramOpen}
+            className={`telegram-phone-drawer ${
+              telegramOpen ? 'is-open' : ''
+            } absolute top-13 right-3 w-[328px] h-[530px] max-h-[calc(100%-8.5rem)] max-w-[calc(100vw-1.5rem)] z-30 flex flex-col rounded-[22px] border-[3px] border-emerald-300/25 bg-[#0B1018] shadow-[0_24px_64px_rgba(0,0,0,0.72)] overflow-hidden`}
+          >
+              <SubmenuChristmasTrim />
               {/* Smartphone Top Notch / Status Bar */}
               <div className="flex items-center justify-between bg-[#0E1621] px-4 py-1.5 text-[10px] font-mono-tabular text-slate-200 shrink-0 border-b border-slate-800/80">
-                <span className="font-semibold text-white">{formatSimTimeShort(simTimeMinutes)}</span>
+                <span className="font-semibold text-white">
+                  <LiveSimClock mode="time" lang={lang} fallbackMinutes={simTimeMinutes} />
+                </span>
                 <div className="h-2.5 w-14 rounded-sm bg-[#090D12] border border-white/10" />
                 <div className="flex items-center gap-1.5 text-slate-300">
                   <span>5G</span>
@@ -8347,10 +9089,10 @@ export default function App() {
                 >
                   <div className="mt-3 text-center">
                     <div className="font-display text-4xl font-bold tracking-tight text-white">
-                      {formatSimTimeShort(simTimeMinutes)}
+                      <LiveSimClock mode="time" lang={lang} fallbackMinutes={simTimeMinutes} />
                     </div>
                     <div className="mt-1 text-[11px] font-mono-tabular text-sky-300/90">
-                      {formatSimDateShort(simTimeMinutes, lang)}
+                      <LiveSimClock mode="date" lang={lang} fallbackMinutes={simTimeMinutes} />
                     </div>
                     <div className="mt-0.5 text-xs text-slate-400">
                       {stats.missileAlertRaions > 0
@@ -8567,8 +9309,24 @@ export default function App() {
                                     : `${t.tgAirTakeoff}: ${post.airfieldName ?? post.oblast}`}
                                 </span>
                               ) : post.eventKind === 'explosion' ? (
-                                <span className="truncate font-semibold text-orange-300">
-                                  {t.tgExplosion}: {post.nearCity ?? post.raionName ?? post.oblast}
+                                <span
+                                  className={`truncate font-semibold ${
+                                    post.firefighterReportStage === 'extinguished'
+                                      ? 'text-emerald-300'
+                                      : post.firefighterReportStage === 'arrived' ||
+                                          post.firefighterReportStage === 'update'
+                                        ? 'text-amber-300'
+                                        : 'text-orange-300'
+                                  }`}
+                                >
+                                  {post.targetBuildingName
+                                    ? post.firefighterReportStage === 'extinguished'
+                                      ? `Потушено (${post.targetBuildingName})`
+                                      : post.firefighterReportStage === 'arrived' ||
+                                          post.firefighterReportStage === 'update'
+                                        ? `Спасатели (${post.targetBuildingName})`
+                                        : `Прилёт (${post.targetBuildingName})`
+                                    : t.tgExplosion}: {post.nearCity ?? post.raionName ?? post.oblast}
                                 </span>
                               ) : post.targetCity ? (
                                 <span className="truncate font-semibold text-rose-300">
@@ -8771,8 +9529,7 @@ export default function App() {
                   className="h-1 w-20 rounded-full bg-slate-500 hover:bg-slate-300 transition-colors cursor-pointer"
                 />
               </div>
-            </div>
-          )}
+          </div>
 
           {/* Warning Toast */}
           {warning && (
@@ -8785,18 +9542,19 @@ export default function App() {
 
           {/* Game Over / Victory Modal (AI Mode) */}
           {gameScreen === 'gameover' && (
-            <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/75 p-4">
+            <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4">
               <div
-                className={`w-full max-w-md rounded-lg border bg-[#0F151E] shadow-2xl overflow-hidden ${
-                  aiOutcome === 'victory' ? 'border-emerald-500/55' : 'border-red-500/50'
+                className={`w-full max-w-md rounded-2xl border bg-[#0E1826]/98 shadow-2xl overflow-hidden ${
+                  aiOutcome === 'victory' ? 'border-emerald-400/55' : 'border-rose-500/50'
                 }`}
               >
-                <div className="flex items-center gap-3 border-b border-white/10 px-5 py-4 bg-[#090D12]">
+                <SubmenuChristmasTrim />
+                <div className="flex items-center gap-3 border-b border-white/10 px-5 py-4 bg-[#0B131F]">
                   <div
-                    className={`flex h-10 w-10 items-center justify-center rounded border shrink-0 ${
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl border shrink-0 ${
                       aiOutcome === 'victory'
-                        ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
-                        : 'border-red-500/45 bg-red-500/15 text-red-300'
+                        ? 'border-emerald-400/45 bg-emerald-500/18 text-emerald-300'
+                        : 'border-rose-500/45 bg-rose-500/18 text-rose-300'
                     }`}
                   >
                     {aiOutcome === 'victory' ? (
@@ -8808,7 +9566,7 @@ export default function App() {
                   <div>
                     <div
                       className={`text-[11px] font-semibold uppercase tracking-wider ${
-                        aiOutcome === 'victory' ? 'text-emerald-400' : 'text-red-400'
+                        aiOutcome === 'victory' ? 'text-emerald-300' : 'text-rose-400'
                       }`}
                     >
                       {aiOutcome === 'victory' ? t.victorySubtitle : t.defeatSubtitle}
@@ -8820,7 +9578,7 @@ export default function App() {
                 </div>
 
                 <div className="p-5 space-y-4">
-                  <div className="grid grid-cols-2 border border-slate-800 rounded overflow-hidden bg-[#080D16] divide-x divide-y divide-slate-800 text-center">
+                  <div className="grid grid-cols-2 border border-white/12 rounded-xl overflow-hidden bg-[#0A1320] divide-x divide-y divide-white/10 text-center">
                     <div className="p-3">
                       <div className="text-[11px] text-slate-400">{t.wavesRepelled}</div>
                       <div className="mt-0.5 font-mono-tabular text-lg font-bold text-sky-300">
@@ -8842,7 +9600,7 @@ export default function App() {
                     <div className="p-3">
                       <div className="text-[11px] text-slate-400">{t.simTimeLabel}</div>
                       <div className="mt-0.5 font-mono-tabular text-sm font-bold text-amber-300">
-                        {formatSimClock(simTimeMinutes, lang)}
+                        {formatSimClock(simTimeMinutesRef.current, lang)}
                       </div>
                     </div>
                   </div>
@@ -8855,7 +9613,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => handleStartGame('ai')}
-                      className="flex items-center justify-center gap-2 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm py-2.5 transition-colors cursor-pointer"
+                      className="flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm py-2.5 transition-colors cursor-pointer"
                     >
                       <RotateCcw className="h-4 w-4" />
                       <span>{t.playAgainBtn}</span>
@@ -8863,7 +9621,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleRequestReturnToMenu}
-                      className="flex items-center justify-center gap-2 rounded border border-slate-700 bg-[#0E1726] hover:border-slate-600 text-slate-200 font-semibold text-sm py-2.5 transition-colors cursor-pointer"
+                      className="flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#162233] hover:border-white/30 text-slate-100 font-semibold text-sm py-2.5 transition-colors cursor-pointer"
                     >
                       <span>{t.toMenuBtn}</span>
                     </button>
@@ -8873,6 +9631,7 @@ export default function App() {
             </div>
           )}
           {sandboxExitModal}
+          <MenuHolidayConfettiCanvas burstTick={hudConfettiTick} />
           <ChristmasTreeModal
             open={holidayTreeOpen}
             lang={lang}
@@ -8880,6 +9639,23 @@ export default function App() {
             onUnlockGeran5={() => setGeran5UnlockedState(true)}
             onClose={() => setHolidayTreeOpen(false)}
           />
+          {mapLoadingActive && (
+            <TacticalLoadingOverlay
+              variant="map"
+              mode={mapLoadingMode}
+              lang={lang}
+              progress={mapLoadingProgress}
+              visible={!mapLoadingFadeOut}
+            />
+          )}
+          {bootLoading && (
+            <TacticalLoadingOverlay
+              variant="boot"
+              lang={lang}
+              progress={bootProgress}
+              visible={!bootFadeOut}
+            />
+          )}
         </main>
       </div>
     </div>

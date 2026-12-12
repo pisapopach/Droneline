@@ -6,6 +6,7 @@ import { setGeran5Unlocked } from '../utils/holidayUnlock';
 import { getMunitionSpriteDataUrl } from '../utils/realisticSprites';
 import { bakeMunitionMenu3DCanvas } from '../utils/threeModelBaker';
 import { soundFx } from '../utils/soundFx';
+import { WinterPostcardModal, WinterPostcardTheme } from './WinterPostcardModal';
 
 interface ChristmasTreeStageProps {
   lang: AppLang;
@@ -44,8 +45,20 @@ const CONFETTI_COLORS = [
   '#A78BFA',
 ];
 
-const SecretConfettiBurst: React.FC = () => {
+const WINTER_CONFETTI_COLORS = [
+  '#FFFFFF',
+  '#E0F2FE',
+  '#BAE6FD',
+  '#FACC15',
+  '#FDE68A',
+  '#DC2626',
+  '#34D399',
+  '#F8FAFC',
+];
+
+const SecretConfettiBurst: React.FC<{ variant?: 'gold' | 'winter' }> = ({ variant = 'gold' }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const palette = variant === 'winter' ? WINTER_CONFETTI_COLORS : CONFETTI_COLORS;
 
   useEffect(() => {
     const prefersReducedMotion =
@@ -89,7 +102,7 @@ const SecretConfettiBurst: React.FC = () => {
           vy: Math.sin(angle) * speed,
           w: shape === 'ribbon' ? 5 + Math.random() * 4 : 7 + Math.random() * 6,
           h: shape === 'ribbon' ? 12 + Math.random() * 8 : 5 + Math.random() * 4,
-          color: CONFETTI_COLORS[Math.floor(Math.random() * CONFETTI_COLORS.length)],
+          color: palette[Math.floor(Math.random() * palette.length)],
           rotation: Math.random() * Math.PI * 2,
           rotSpeed: (Math.random() - 0.5) * 11,
           flipPhase: Math.random() * Math.PI * 2,
@@ -171,7 +184,7 @@ const SecretConfettiBurst: React.FC = () => {
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', resize);
     };
-  }, []);
+  }, [palette]);
 
   return (
     <canvas
@@ -327,6 +340,12 @@ const GARLAND_BULBS: Array<{ cx: number; cy: number; color: string; glow: string
   { cx: 292, cy: 276, color: '#FDE047', glow: '#FACC15', cls: 'tree-bulb-a' },
 ];
 
+const POSTCARD_THEMES: WinterPostcardTheme[] = [
+  'st_nicholas',
+  'new_year',
+  'winter_christmas',
+];
+
 export const ChristmasTreeStage: React.FC<ChristmasTreeStageProps> = ({
   lang,
   unlocked,
@@ -342,10 +361,24 @@ export const ChristmasTreeStage: React.FC<ChristmasTreeStageProps> = ({
   const [openedBoxes, setOpenedBoxes] = useState<number[]>([]);
   const [justWon, setJustWon] = useState(false);
   const [secretPopupOpen, setSecretPopupOpen] = useState(false);
+  const [activePostcard, setActivePostcard] = useState<{
+    boxId: number;
+    theme: WinterPostcardTheme;
+  } | null>(null);
+  const [confettiBurstKey, setConfettiBurstKey] = useState(0);
   const [lastDecoyPicked, setLastDecoyPicked] = useState<number | null>(null);
   const [nudgedOrnaments, setNudgedOrnaments] = useState<Record<string, number>>({});
 
   const isRevealed = unlocked || justWon;
+
+  const postcardThemeByBox = useMemo(() => {
+    const decoyIds = GIFT_CRATES.map((c) => c.id).filter((id) => id !== winningBox);
+    const map: Record<number, WinterPostcardTheme> = {};
+    decoyIds.forEach((id, idx) => {
+      map[id] = POSTCARD_THEMES[idx % POSTCARD_THEMES.length];
+    });
+    return map;
+  }, [winningBox]);
 
   // Bake crisp 3D 3/4 Geran-5 render for the Secret Gift Popup
   const geran5ShowcaseUrl = useMemo(() => {
@@ -368,32 +401,34 @@ export const ChristmasTreeStage: React.FC<ChristmasTreeStageProps> = ({
   }, []);
 
   const handleGiftClick = (idx: number) => {
-    if (isRevealed) {
-      if (idx === winningBox) {
-        soundFx.playConfettiCelebration();
-        setSecretPopupOpen(true);
-      }
-      return;
-    }
-
-    if (openedBoxes.includes(idx)) {
-      soundFx.playUiClick('tap');
-      return;
-    }
-
-    setOpenedBoxes((prev) => [...prev, idx]);
-
     if (idx === winningBox) {
-      setGeran5Unlocked(true);
-      setJustWon(true);
-      setLastDecoyPicked(null);
+      if (!openedBoxes.includes(idx)) {
+        setOpenedBoxes((prev) => [...prev, idx]);
+      }
+      if (!isRevealed) {
+        setGeran5Unlocked(true);
+        setJustWon(true);
+        setLastDecoyPicked(null);
+        onUnlockGeran5();
+      }
+      setActivePostcard(null);
+      setConfettiBurstKey((k) => k + 1);
       setSecretPopupOpen(true);
       soundFx.playConfettiCelebration();
-      onUnlockGeran5();
-    } else {
-      setLastDecoyPicked(idx);
-      soundFx.playUiClick('toggle');
+      return;
     }
+
+    if (!openedBoxes.includes(idx)) {
+      setOpenedBoxes((prev) => [...prev, idx]);
+    }
+    const theme = postcardThemeByBox[idx] ?? 'new_year';
+    setLastDecoyPicked(idx);
+    setConfettiBurstKey((k) => k + 1);
+    setActivePostcard({
+      boxId: idx,
+      theme,
+    });
+    soundFx.playWinterPostcardSound(theme);
   };
 
   const handleOrnamentTap = (key: string) => {
@@ -816,6 +851,14 @@ export const ChristmasTreeStage: React.FC<ChristmasTreeStageProps> = ({
         </div>
       </div>
 
+      {/* Shared Festive Confetti Cannon Overlay for Both Geran-5 & Winter Postcards */}
+      {(secretPopupOpen || Boolean(activePostcard)) && confettiBurstKey > 0 && (
+        <SecretConfettiBurst
+          key={confettiBurstKey}
+          variant={activePostcard ? 'winter' : 'gold'}
+        />
+      )}
+
       {/* Secret Gift Popup Card ("Ты нашёл секретный подарок!") */}
       {secretPopupOpen && (
         <div
@@ -825,7 +868,6 @@ export const ChristmasTreeStage: React.FC<ChristmasTreeStageProps> = ({
           aria-label={t.holidaySecretPopupTitle}
           onClick={handleCloseSecretPopup}
         >
-          <SecretConfettiBurst />
           <div
             className="secret-popup-card relative w-full max-w-md rounded-2xl border border-amber-400/45 bg-gradient-to-b from-[#0E1B2E] via-[#0B1626] to-[#08101C] p-6 shadow-[0_32px_90px_rgba(0,0,0,0.88),0_0_48px_rgba(250,204,21,0.18)] text-center overflow-hidden"
             onClick={(e) => e.stopPropagation()}
@@ -907,6 +949,14 @@ export const ChristmasTreeStage: React.FC<ChristmasTreeStageProps> = ({
           </div>
         </div>
       )}
+      <WinterPostcardModal
+        open={Boolean(activePostcard)}
+        lang={lang}
+        theme={activePostcard?.theme ?? 'new_year'}
+        boxId={activePostcard?.boxId ?? 0}
+        geran5Found={isRevealed}
+        onClose={() => setActivePostcard(null)}
+      />
     </>
   );
 };

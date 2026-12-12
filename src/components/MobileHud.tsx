@@ -21,6 +21,8 @@ import {
   Minus,
   Moon,
   Navigation,
+  PartyPopper,
+  Pause,
   Plane,
   Play,
   Plus,
@@ -37,12 +39,14 @@ import {
   Sun,
   Swords,
   Trash2,
+  TreePine,
   Undo2,
   Volume2,
   VolumeX,
   Wrench,
   X,
 } from 'lucide-react';
+import { HudWinterGarlandBar, SubmenuChristmasTrim } from './FestiveMenuDecor';
 import {
   AirDefenseIcon,
   AirfieldIcon,
@@ -54,7 +58,6 @@ import {
 } from './MunitionIcon';
 import type {
   MapStats,
-  MapStyleId,
   PendingPlacement,
   PlacedAirDefense,
   PlacedAirfield,
@@ -90,7 +93,7 @@ import {
   type MunitionId,
 } from '../data/munitions';
 import { isPointInOccupiedTerritory } from '../utils/frontline2026';
-import { getTerritoryAt } from '../utils/geoBoundaries';
+import { getTerritoryAt, haversineDistanceKm } from '../utils/geoBoundaries';
 import {
   APP_LANG_OPTIONS,
   getAircraftLocalized,
@@ -109,6 +112,7 @@ import {
   getTelegramChannelByOblast,
   type TelegramPost,
 } from '../utils/telegramIntel';
+import { LiveSimClock } from './LiveSimClock';
 
 export interface MobileTacticalEventEntry extends TacticalEventPayload {
   id: string;
@@ -148,8 +152,6 @@ interface MobileHudProps {
   onToggleLabels: () => void;
   nightEnabled: boolean;
   onToggleNight: () => void;
-  mapStyle: MapStyleId;
-  onChangeMapStyle: (style: MapStyleId) => void;
   onReturnToMenu: () => void;
   onSaveSandbox?: () => void;
   onClearAll: () => void;
@@ -169,6 +171,7 @@ interface MobileHudProps {
   pendingPlacement: PendingPlacement | null;
   geran5Unlocked: boolean;
   onOpenHolidayTree: () => void;
+  onTriggerConfetti?: () => void;
   onCancelPending: () => void;
   onSelectStrikeCatalog: (id: MunitionId) => void;
   onSelectPvoCatalog: (id: AirDefenseId) => void;
@@ -184,12 +187,14 @@ interface MobileHudProps {
   maxSelectedLauncherAmmo: number;
   totalSelectedLauncherAmmo: number;
   anySelectedCanFlyLow: boolean;
+  anySelectedCanAiHunt?: boolean;
   isMobileMultiSelect: boolean;
   onToggleMobileMultiSelect: () => void;
   onSelectLaunchers: (ids: string[]) => void;
   onToggleSelectLauncher: (id: string) => void;
   aiEvadePvo: boolean;
   onAiEvadePvoClick: () => void;
+  onLaunchAiHunt?: () => void;
   selectedSpec: (typeof MUNITIONS)[number] | null;
   onSelectLauncher: (id: string | null) => void;
   onRemoveLauncher: (id: string) => void;
@@ -227,6 +232,7 @@ interface MobileHudProps {
   followCamActive: boolean;
   onExitFollowCam: () => void;
   onDetonateFlight: () => void;
+  onHandOverFlightToAi?: () => void;
   onDeselectFlight: () => void;
   isPlottingFlightRoute: boolean;
   onSetIsPlottingFlightRoute: (v: boolean) => void;
@@ -282,28 +288,6 @@ interface MobileHudProps {
   warning: string | null;
 }
 
-function getMapStyleOptions(lang: AppLang): Array<{ id: MapStyleId; label: string }> {
-  if (lang === 'uk') {
-    return [
-      { id: 'arcgis-sat', label: 'Супутник' },
-      { id: 'google-sat', label: 'Супутник 2' },
-      { id: 'arcgis-topo', label: 'Рельєф' },
-    ];
-  }
-  if (lang === 'en') {
-    return [
-      { id: 'arcgis-sat', label: 'Satellite' },
-      { id: 'google-sat', label: 'Satellite 2' },
-      { id: 'arcgis-topo', label: 'Terrain' },
-    ];
-  }
-  return [
-    { id: 'arcgis-sat', label: 'Спутник' },
-    { id: 'google-sat', label: 'Спутник 2' },
-    { id: 'arcgis-topo', label: 'Рельеф' },
-  ];
-}
-
 function findLastPost(posts: TelegramPost[], oblast: string): TelegramPost | undefined {
   for (let i = posts.length - 1; i >= 0; i -= 1) {
     if (posts[i].oblast === oblast) return posts[i];
@@ -351,8 +335,6 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
     onToggleLabels,
     nightEnabled,
     onToggleNight,
-    mapStyle,
-    onChangeMapStyle,
     onReturnToMenu,
     onSaveSandbox,
     onClearAll,
@@ -369,6 +351,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
     pendingPlacement,
     geran5Unlocked,
     onOpenHolidayTree,
+    onTriggerConfetti,
     onCancelPending,
     onSelectStrikeCatalog,
     onSelectPvoCatalog,
@@ -383,12 +366,14 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
     maxSelectedLauncherAmmo,
     totalSelectedLauncherAmmo,
     anySelectedCanFlyLow,
+    anySelectedCanAiHunt,
     isMobileMultiSelect,
     onToggleMobileMultiSelect,
     onSelectLaunchers,
     onToggleSelectLauncher,
     aiEvadePvo,
     onAiEvadePvoClick,
+    onLaunchAiHunt,
     selectedSpec,
     onSelectLauncher,
     onRemoveLauncher,
@@ -423,6 +408,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
     followCamActive,
     onExitFollowCam,
     onDetonateFlight,
+    onHandOverFlightToAi,
     onDeselectFlight,
     isPlottingFlightRoute,
     onSetIsPlottingFlightRoute,
@@ -487,7 +473,6 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const t = getUiText(lang);
-  const mapStyleOptions = getMapStyleOptions(lang);
   const powerGrid = useMemo(() => computePowerGridState(buildings), [buildings]);
 
   useEffect(() => {
@@ -516,11 +501,21 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
     }
   }, [selectedFlight, onMobileSteerChange]);
 
+  const lastActiveTimeScaleRef = useRef<number>(1);
+  if (timeScale > 0) {
+    lastActiveTimeScaleRef.current = timeScale;
+  }
+
+  const togglePause = () => {
+    soundFx.playUiClick('tab');
+    onChangeTimeScale(timeScale <= 0 ? lastActiveTimeScaleRef.current || 1 : 0);
+  };
+
   const cycleTimeScale = () => {
     soundFx.playUiClick('tab');
     const order = [0.5, 1, 2, 4];
     const idx = order.indexOf(timeScale);
-    onChangeTimeScale(order[(idx + 1) % order.length]);
+    onChangeTimeScale(idx < 0 ? lastActiveTimeScaleRef.current || 1 : order[(idx + 1) % order.length]);
   };
 
   const openSheet = (sheet: MobileSheet) => {
@@ -747,9 +742,10 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
 
   return (
     <>
-      {/* 1. Compact Mobile Top Bar (44px) */}
-      <header className="fixed top-0 left-0 right-0 z-30 flex h-11 items-center justify-between gap-1.5 border-b border-white/10 bg-[#0F151E]/98 px-2">
-        <div className="flex items-center gap-1.5 min-w-0">
+      {/* 1. Compact Mobile & Tablet Top Bar */}
+      <header className="fixed top-0 left-0 right-0 z-30 flex h-11 md:h-12 items-center justify-between gap-1.5 border-b border-emerald-400/20 bg-gradient-to-r from-[#0C1726]/96 via-[#122439]/96 to-[#0D1E26]/96 backdrop-blur-md px-2 md:px-4 pt-[2.5px] shadow-[0_6px_22px_rgba(0,0,0,0.45)] overflow-hidden">
+        <HudWinterGarlandBar />
+        <div className="flex items-center gap-1.5 md:gap-2.5 min-w-0">
           <button
             type="button"
             onClick={() => {
@@ -757,23 +753,24 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               onReturnToMenu();
             }}
             aria-label={t.toMenuBtn}
-            className="flex h-9 min-w-[38px] items-center justify-center rounded-lg border border-white/10 bg-[#161F2C] px-2 text-slate-200 active:bg-slate-800 cursor-pointer shrink-0"
+            className="flex h-8.5 md:h-9 min-w-[36px] md:px-2.5 items-center justify-center gap-1 rounded-xl border border-white/15 bg-[#152335] hover:border-amber-400/50 text-slate-100 active:scale-95 transition-all cursor-pointer shrink-0"
           >
             <ArrowLeft className="h-4 w-4" />
+            <span className="hidden md:inline text-xs font-semibold">{t.toMenuBtn}</span>
           </button>
 
           {gameMode === 'ai' ? (
-            <div className="flex items-center gap-2 min-w-0 font-mono-tabular text-xs">
+            <div className="flex items-center gap-1.5 md:gap-2.5 min-w-0 font-mono-tabular text-xs md:text-[13px]">
               <span className="flex items-center gap-1 font-bold text-amber-300 whitespace-nowrap">
-                <Coins className="h-3.5 w-3.5 shrink-0" />${Math.floor(money)}
-                <span className="text-[10px] font-semibold text-emerald-400">
+                <Coins className="h-3.5 w-3.5 shrink-0 text-amber-400" />${Math.floor(money)}
+                <span className="text-[10px] font-semibold text-emerald-300">
                   +{aiIncomePerSec}
                 </span>
               </span>
-              <span className="text-slate-600" aria-hidden="true">
+              <span className="text-slate-500" aria-hidden="true">
                 ·
               </span>
-              <span className="text-slate-300 truncate">
+              <span className="text-slate-200 truncate">
                 {t.waveAbbr}#{aiWaveNumber} ·{' '}
                 <strong className="text-sky-300">
                   {Math.ceil(aiWaveCountdownSec)}
@@ -782,23 +779,45 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               </span>
             </div>
           ) : (
-            <div className="flex items-center gap-1.5 min-w-0 font-mono-tabular text-[11px]">
-              <Clock className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+            <div className="flex items-center gap-1.5 min-w-0 font-mono-tabular text-[11px] md:text-xs">
+              <Clock className="h-3.5 w-3.5 text-sky-300 shrink-0" />
               <span className="font-semibold text-slate-100 truncate">
-                {formatSimDateShort(simTimeMinutes)} · {formatSimTimeShort(simTimeMinutes)}
+                <LiveSimClock mode="dateTime" lang={lang} fallbackMinutes={simTimeMinutes} />
               </span>
             </div>
           )}
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1 md:gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={togglePause}
+            aria-label={timeScale <= 0 ? t.resumeBtn : t.pauseBtn}
+            title={timeScale <= 0 ? t.resumeBtn : t.pauseBtn}
+            className={`flex h-8.5 md:h-9 w-8.5 md:w-9 items-center justify-center rounded-xl border active:scale-95 transition-all cursor-pointer ${
+              timeScale <= 0
+                ? 'border-amber-300 bg-amber-400 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
+                : 'border-white/15 bg-[#152335] text-slate-200'
+            }`}
+          >
+            {timeScale <= 0 ? (
+              <Play className="h-4 w-4 fill-current" />
+            ) : (
+              <Pause className="h-4 w-4" />
+            )}
+          </button>
+
           <button
             type="button"
             onClick={cycleTimeScale}
             aria-label={t.tempoWord}
-            className="flex h-9 min-w-[40px] items-center justify-center rounded-lg border border-white/10 bg-[#161F2C] px-2 font-mono-tabular text-xs font-bold text-sky-300 active:bg-slate-800 cursor-pointer"
+            className={`flex h-8.5 md:h-9 min-w-[38px] md:px-2.5 items-center justify-center rounded-xl border px-1.5 font-mono-tabular text-xs font-bold active:scale-95 transition-all cursor-pointer ${
+              timeScale <= 0
+                ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                : 'border-sky-400/35 bg-sky-500/18 text-sky-200'
+            }`}
           >
-            {timeScale}×
+            {timeScale <= 0 ? t.pausedBadge : `${timeScale}×`}
           </button>
 
           <button
@@ -808,9 +827,13 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               onToggleMute();
             }}
             aria-label={muted ? t.soundBtn : t.mutedBtn}
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-[#161F2C] text-slate-200 active:bg-slate-800 cursor-pointer"
+            className={`flex h-8.5 md:h-9 w-8.5 md:w-9 items-center justify-center rounded-xl border active:scale-95 transition-all cursor-pointer ${
+              muted
+                ? 'border-rose-400/45 bg-rose-500/20 text-rose-200'
+                : 'border-white/15 bg-[#152335] text-slate-200'
+            }`}
           >
-            {muted ? <VolumeX className="h-4 w-4 text-red-400" /> : <Volume2 className="h-4 w-4" />}
+            {muted ? <VolumeX className="h-4 w-4 text-rose-300" /> : <Volume2 className="h-4 w-4 text-emerald-300" />}
           </button>
 
           <button
@@ -820,15 +843,105 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               onClearAll();
             }}
             aria-label={gameMode === 'ai' ? t.restartTitle : t.clearTitle}
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-[#161F2C] text-slate-200 active:bg-red-950/60 cursor-pointer"
+            className="flex h-8.5 md:h-9 w-8.5 md:w-9 items-center justify-center rounded-xl border border-white/15 bg-[#152335] text-slate-200 active:bg-rose-950/60 active:scale-95 transition-all cursor-pointer"
           >
             <RotateCcw className="h-4 w-4" />
           </button>
         </div>
       </header>
 
-      {/* 2. Top-Left Map Layers Button & Quick Popover (unobtrusive over map) */}
-      <div className="fixed top-14 left-2.5 z-20 flex flex-col items-start gap-2">
+      {/* 1b. Mobile & Tablet Primary Navigation Strip (under top bar — clears browser toolbars & bottom badges) */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="fixed top-11 md:top-12 left-0 right-0 z-30 h-11 md:h-12 border-b border-emerald-300/20 bg-[#0A1422]/96 backdrop-blur-md shadow-[0_8px_22px_rgba(0,0,0,0.42)]"
+      >
+        <div className="grid h-full grid-cols-4 md:mx-auto md:max-w-2xl">
+          <button
+            type="button"
+            onClick={() => openSheet('none')}
+            className={`relative flex items-center justify-center gap-1 md:gap-1.5 px-1 min-h-[44px] transition-all active:scale-95 cursor-pointer ${
+              activeSheet === 'none'
+                ? 'text-sky-200 bg-sky-500/14'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {activeSheet === 'none' && (
+              <span className="absolute bottom-0 inset-x-2.5 h-0.5 rounded-t bg-sky-400" />
+            )}
+            <MapIcon className="h-3.5 w-3.5 md:h-4 md:w-4 shrink-0" />
+            <span className="text-[10.5px] sm:text-[11px] md:text-xs font-semibold truncate">
+              {t.mobileMapTab}
+            </span>
+            {totalAlerts > 0 && (
+              <span className="font-mono-tabular text-[9.5px] font-bold text-amber-300 shrink-0">
+                {totalAlerts}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openSheet('catalog')}
+            className={`relative flex items-center justify-center gap-1 md:gap-1.5 px-1 min-h-[44px] transition-all active:scale-95 cursor-pointer ${
+              activeSheet === 'catalog'
+                ? 'text-amber-200 bg-amber-500/14'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {activeSheet === 'catalog' && (
+              <span className="absolute bottom-0 inset-x-2.5 h-0.5 rounded-t bg-amber-400" />
+            )}
+            <SlidersHorizontal className="h-3.5 w-3.5 md:h-4 md:w-4 shrink-0" />
+            <span className="text-[10.5px] sm:text-[11px] md:text-xs font-semibold truncate">
+              {t.mobileTechTab}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openSheet('telegram')}
+            className={`relative flex items-center justify-center gap-1 md:gap-1.5 px-1 min-h-[44px] transition-all active:scale-95 cursor-pointer ${
+              activeSheet === 'telegram'
+                ? 'text-[#7DD3FC] bg-[#2AABEE]/16'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {activeSheet === 'telegram' && (
+              <span className="absolute bottom-0 inset-x-2.5 h-0.5 rounded-t bg-[#2AABEE]" />
+            )}
+            <BellRing className="h-3.5 w-3.5 md:h-4 md:w-4 shrink-0" />
+            <span className="text-[10.5px] sm:text-[11px] md:text-xs font-semibold truncate">
+              {t.mobileTelegramTab}
+            </span>
+            {totalTelegramUnread > 0 && (
+              <span className="flex h-4 min-w-4 items-center justify-center rounded-md bg-[#2AABEE] px-1 font-mono-tabular text-[9px] font-bold text-slate-950 shrink-0">
+                {totalTelegramUnread > 99 ? '99+' : totalTelegramUnread}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openSheet('stats')}
+            className={`relative flex items-center justify-center gap-1 md:gap-1.5 px-1 min-h-[44px] transition-all active:scale-95 cursor-pointer ${
+              activeSheet === 'stats'
+                ? 'text-emerald-200 bg-emerald-500/14'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {activeSheet === 'stats' && (
+              <span className="absolute bottom-0 inset-x-2.5 h-0.5 rounded-t bg-emerald-400" />
+            )}
+            <BarChart3 className="h-3.5 w-3.5 md:h-4 md:w-4 shrink-0" />
+            <span className="text-[10.5px] sm:text-[11px] md:text-xs font-semibold truncate">
+              {t.mobileSummaryTab}
+            </span>
+          </button>
+        </div>
+      </nav>
+
+      {/* 2. Top-Left Map Layers Button & Quick Popover (below 2-row header) */}
+      <div className="fixed top-[98px] md:top-[108px] left-2.5 md:left-4 z-25 flex flex-col items-start gap-2">
         <button
           type="button"
           onClick={() => {
@@ -836,109 +949,92 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
             setLayersPopoverOpen((v) => !v);
           }}
           aria-label={mt.layersAndTime}
-          className={`flex h-11 w-11 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+          className={`flex h-11 w-11 items-center justify-center rounded-xl border backdrop-blur-md shadow-lg transition-all active:scale-95 cursor-pointer ${
             layersPopoverOpen
-              ? 'border-sky-400 bg-sky-500/25 text-sky-100'
-              : 'border-white/15 bg-[#0F151E]/95 text-slate-200'
+              ? 'border-sky-400 bg-sky-500/30 text-sky-100'
+              : 'border-emerald-300/25 bg-[#0C1826]/92 text-slate-100'
           }`}
         >
-          <Layers className="h-5 w-5" />
+          <Layers className="h-5 w-5 text-sky-300" />
         </button>
 
         {layersPopoverOpen && (
-          <div className="w-64 rounded-xl border border-white/15 bg-[#0F151E]/98 p-3 space-y-2.5 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/10 pb-2">
-              <span className="text-xs font-semibold text-slate-100">{mt.layersAndTime}</span>
-              <span className="font-mono-tabular text-[11px] text-sky-300">
-                {formatSimClock(simTimeMinutes)}
-              </span>
-            </div>
+          <div className="w-68 rounded-2xl border border-emerald-300/25 bg-[#0D1928]/96 backdrop-blur-md shadow-2xl overflow-hidden">
+            <SubmenuChristmasTrim />
+            <div className="p-3 space-y-2.5">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="text-xs font-bold text-slate-100">{mt.layersAndTime}</span>
+                <span className="font-mono-tabular text-[11px] text-sky-300">
+                  <LiveSimClock mode="full" lang={lang} fallbackMinutes={simTimeMinutes} />
+                </span>
+              </div>
 
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  soundFx.playUiClick('toggle');
-                  onToggleFrontline();
-                }}
-                className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium cursor-pointer ${
-                  showFrontline
-                    ? 'border-red-500/60 bg-red-500/15 text-rose-200'
-                    : 'border-white/10 bg-[#161F2C] text-slate-300'
-                }`}
-              >
-                <Swords className="h-3.5 w-3.5 shrink-0" />
-                <span>{t.frontBtn}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  soundFx.playUiClick('toggle');
-                  onToggleRaions();
-                }}
-                className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium cursor-pointer ${
-                  showRaions
-                    ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
-                    : 'border-white/10 bg-[#161F2C] text-slate-300'
-                }`}
-              >
-                <MapIcon className="h-3.5 w-3.5 shrink-0" />
-                <span>{t.regionsBtn}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  soundFx.playUiClick('toggle');
-                  onToggleLabels();
-                }}
-                className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium cursor-pointer ${
-                  showLabels
-                    ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
-                    : 'border-white/10 bg-[#161F2C] text-slate-300'
-                }`}
-              >
-                <Layers className="h-3.5 w-3.5 shrink-0" />
-                <span>{t.labelsBtn}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  soundFx.playUiClick('toggle');
-                  onToggleNight();
-                }}
-                className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium cursor-pointer ${
-                  nightEnabled
-                    ? 'border-indigo-400/60 bg-indigo-500/20 text-indigo-100'
-                    : 'border-amber-500/50 bg-amber-500/10 text-amber-200'
-                }`}
-              >
-                {nightEnabled ? (
-                  <Moon className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
-                ) : (
-                  <Sun className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                )}
-                <span>{t.nightBtn}</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-white/10">
-              {mapStyleOptions.map((st) => (
+              <div className="grid grid-cols-2 gap-1.5">
                 <button
-                  key={st.id}
                   type="button"
                   onClick={() => {
-                    soundFx.playUiClick('tab');
-                    onChangeMapStyle(st.id);
+                    soundFx.playUiClick('toggle');
+                    onToggleFrontline();
                   }}
-                  className={`min-h-[38px] rounded-lg border text-xs font-medium cursor-pointer ${
-                    mapStyle === st.id
-                      ? 'border-sky-500/60 bg-sky-500/20 text-sky-100'
-                      : 'border-white/10 bg-[#161F2C] text-slate-300'
+                  className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-semibold cursor-pointer transition-colors ${
+                    showFrontline
+                      ? 'border-rose-400/65 bg-rose-500/20 text-rose-100'
+                      : 'border-white/12 bg-[#142234] text-slate-300'
                   }`}
                 >
-                  {st.label}
+                  <Swords className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t.frontBtn}</span>
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playUiClick('toggle');
+                    onToggleRaions();
+                  }}
+                  className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-semibold cursor-pointer transition-colors ${
+                    showRaions
+                      ? 'border-amber-400/65 bg-amber-500/20 text-amber-100'
+                      : 'border-white/12 bg-[#142234] text-slate-300'
+                  }`}
+                >
+                  <MapIcon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t.regionsBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playUiClick('toggle');
+                    onToggleLabels();
+                  }}
+                  className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-semibold cursor-pointer transition-colors ${
+                    showLabels
+                      ? 'border-sky-400/65 bg-sky-500/20 text-sky-100'
+                      : 'border-white/12 bg-[#142234] text-slate-300'
+                  }`}
+                >
+                  <Layers className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t.labelsBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playUiClick('toggle');
+                    onToggleNight();
+                  }}
+                  className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-semibold cursor-pointer transition-colors ${
+                    nightEnabled
+                      ? 'border-indigo-400/65 bg-indigo-500/22 text-indigo-100'
+                      : 'border-amber-400/55 bg-amber-500/15 text-amber-100'
+                  }`}
+                >
+                  {nightEnabled ? (
+                    <Moon className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                  ) : (
+                    <Sun className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  )}
+                  <span>{t.nightBtn}</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -950,14 +1046,14 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
         !selectedAirfield &&
         !pendingPlacement &&
         playerLaunchers.length > 0 && (
-          <div className="fixed top-14 right-2.5 z-20 flex flex-col items-end gap-1.5">
+          <div className="fixed top-[98px] md:top-[108px] right-2.5 md:right-4 z-20 flex flex-col items-end gap-1.5">
             <button
               type="button"
               onClick={onToggleMobileMultiSelect}
-              className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`flex h-11 items-center gap-1.5 rounded-xl border backdrop-blur-md px-3 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 isMobileMultiSelect
-                  ? 'border-amber-400 bg-amber-500/25 text-amber-100 shadow-lg'
-                  : 'border-white/15 bg-[#0F151E]/95 text-slate-200'
+                  ? 'border-amber-400 bg-amber-500/28 text-amber-100 shadow-lg'
+                  : 'border-emerald-300/25 bg-[#0C1826]/92 text-slate-100 shadow-lg'
               }`}
             >
               <Layers2 className="h-4 w-4 shrink-0 text-amber-300" />
@@ -969,25 +1065,25 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               )}
             </button>
             {isMobileMultiSelect && (
-              <div className="max-w-[230px] rounded-lg border border-amber-400/35 bg-[#0F151E]/96 px-2.5 py-1.5 text-right text-[11px] text-amber-100 shadow-lg">
+              <div className="max-w-[230px] rounded-xl border border-amber-400/40 bg-[#0D1928]/96 backdrop-blur-md px-2.5 py-1.5 text-right text-[11px] text-amber-100 shadow-lg">
                 {t.mobileMultiSelectHint}
               </div>
             )}
           </div>
         )}
 
-      {/* 3. Mobile Warning Toast */}
+      {/* 3. Mobile & Tablet Warning Toast */}
       {warning && (
-        <div className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-sm">
-          <div className="rounded-xl border border-red-500/75 bg-red-950/95 px-3.5 py-2 text-center text-xs font-medium text-red-100 shadow-lg">
+        <div className="pointer-events-none fixed top-[98px] md:top-[108px] left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-sm">
+          <div className="rounded-xl border border-rose-400/75 bg-rose-950/95 backdrop-blur-md px-3.5 py-2 text-center text-xs font-semibold text-rose-100 shadow-xl">
             {warning}
           </div>
         </div>
       )}
 
-      {/* 4. Mobile Thumb-Zone Contextual Action Deck (docked right above the 56px bottom nav) */}
+      {/* 4. Mobile & Tablet Contextual Action Deck (safely raised above bottom-right overlay badges) */}
       {hasContextualDeck && (
-        <div className="fixed bottom-14 left-0 right-0 z-25 border-t border-white/15 bg-[#0B111A]/98 px-3 py-2.5 shadow-2xl">
+        <div className="fixed bottom-[64px] left-2.5 right-2.5 z-25 rounded-2xl border border-emerald-300/25 bg-[#0B1624]/96 backdrop-blur-md px-3 py-2.5 shadow-2xl md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-[min(92vw,700px)] md:px-4 md:py-3">
           {pendingPlacement ? (
             <div className="flex items-center justify-between gap-2.5">
               <div className="min-w-0 flex-1 text-xs leading-snug text-slate-200">
@@ -1045,6 +1141,20 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               const canAdjustAlt = Boolean(
                 !isAiReadOnly && !selectedFlight.carrierAircraftId && fltSpec.canFlyLow,
               );
+              const canAiHuntFlight =
+                !isAiReadOnly &&
+                !selectedFlight.carrierAircraftId &&
+                !fltSpec.isRecon &&
+                (fltSpec.profile === 'prop-drone' ||
+                  fltSpec.profile === 'jet-drone' ||
+                  fltSpec.profile === 'cruise');
+              const aiHuntBadge = selectedFlight.aiAutonomousHunt
+                ? selectedFlight.aiHuntState === 'attack'
+                  ? t.aiHuntAttackBadge
+                  : selectedFlight.aiHuntState === 'fallback_strike'
+                    ? t.aiHuntFallbackBadge
+                    : t.aiHuntPatrolBadge
+                : null;
               const curAlt: AltitudeMode =
                 selectedFlight.altitudeMode ?? (selectedFlight.lowAltitude ? 'low' : 'normal');
               const altTierLabel =
@@ -1203,19 +1313,42 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                         </div>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFx.playUiClick('tap');
-                          setFlightJoystickOpen(false);
-                          onSetIsPlottingFlightRoute(true);
-                          onClearFlightRouteWaypoints();
-                        }}
-                        className="w-full min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/55 bg-amber-500/15 active:bg-amber-500/25 text-xs font-semibold text-amber-200 cursor-pointer"
-                      >
-                        <Route className="h-4 w-4" />
-                        <span>{mt.pointsBtn}</span>
-                      </button>
+                      <div className={`grid gap-2 ${canAiHuntFlight ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFx.playUiClick('tap');
+                            setFlightJoystickOpen(false);
+                            onSetIsPlottingFlightRoute(true);
+                            onClearFlightRouteWaypoints();
+                          }}
+                          className="w-full min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/55 bg-amber-500/15 active:bg-amber-500/25 text-xs font-semibold text-amber-200 cursor-pointer"
+                        >
+                          <Route className="h-4 w-4" />
+                          <span>{mt.pointsBtn}</span>
+                        </button>
+                        {canAiHuntFlight && onHandOverFlightToAi && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundFx.playUiClick('confirm');
+                              onHandOverFlightToAi();
+                            }}
+                            className={`w-full min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                              selectedFlight.aiAutonomousHunt
+                                ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                                : 'border-emerald-400/55 bg-emerald-500/15 active:bg-emerald-500/25 text-emerald-200'
+                            }`}
+                          >
+                            <Crosshair className="h-4 w-4" />
+                            <span>
+                              {selectedFlight.aiAutonomousHunt
+                                ? t.aiHuntManualBtn
+                                : t.handOverToAiBtn}
+                            </span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -1238,11 +1371,18 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
 
                       <div className="flex items-center gap-3 min-w-0 overflow-hidden">
                         <div className="min-w-0">
-                          <div
-                            className="text-[11px] font-bold truncate leading-tight"
-                            style={{ color: fltAccent }}
-                          >
-                            {fltName}
+                          <div className="flex items-center gap-1 min-w-0">
+                            <span
+                              className="text-[11px] font-bold truncate leading-tight"
+                              style={{ color: fltAccent }}
+                            >
+                              {fltName}
+                            </span>
+                            {aiHuntBadge && (
+                              <span className="rounded bg-emerald-500/20 border border-emerald-400/45 px-1 py-0.5 text-[9px] font-bold text-emerald-200 whitespace-nowrap leading-none">
+                                {aiHuntBadge}
+                              </span>
+                            )}
                           </div>
                           <div className="font-mono-tabular text-[11px] font-semibold text-slate-200 whitespace-nowrap leading-tight mt-0.5">
                             {speedDisplay} {t.kmhShort}
@@ -1661,6 +1801,24 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                       <span>{aiEvadePvo ? t.aiEvadePvoAutoOn : t.aiEvadePvoBtn}</span>
                     </button>
                   )}
+                  {anySelectedCanAiHunt && onLaunchAiHunt && totalSelectedLauncherAmmo > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playUiClick('confirm');
+                        onLaunchAiHunt();
+                      }}
+                      title={t.aiHuntTitle}
+                      className="flex-1 min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border border-emerald-400/65 bg-emerald-500/20 active:bg-emerald-500/35 px-3 text-xs font-bold text-emerald-100 whitespace-nowrap cursor-pointer"
+                    >
+                      <Crosshair className="h-4 w-4 shrink-0" />
+                      <span>
+                        {effectiveRouteLaunchCount > 1
+                          ? `${t.aiHuntBtn} ×${effectiveRouteLaunchCount}`
+                          : t.aiHuntBtn}
+                      </span>
+                    </button>
+                  )}
                   {totalSelectedLauncherAmmo > 0 && (
                     <button
                       type="button"
@@ -1804,29 +1962,28 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
         </div>
       )}
 
-      {/* 5. Slide-Up Bottom Sheets (Catalog / Telegram / Stats) */}
+      {/* 5. Slide-Up Bottom & Tablet Framed Sheets (Catalog / Telegram / Stats) */}
       {activeSheet !== 'none' && (
         <div
           onClick={() => openSheet('none')}
-          className="fixed inset-0 top-11 bottom-14 z-35 flex flex-col justify-end bg-slate-950/75"
+          className="fixed inset-x-0 top-[88px] md:top-[96px] bottom-0 z-35 flex flex-col justify-start bg-slate-950/75 backdrop-blur-[2px] md:pt-3 md:px-4 overflow-hidden"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[82vh] min-h-[55vh] w-full flex-col rounded-t-2xl border-t border-white/15 bg-[#090D12] overflow-hidden shadow-2xl"
+            className={`flex max-h-[calc(100dvh-152px)] md:max-h-[calc(100dvh-168px)] min-h-[50vh] w-full flex-col rounded-b-2xl border-b border-emerald-300/25 bg-[#0B1422]/98 overflow-hidden shadow-2xl md:mx-auto md:max-w-3xl md:rounded-2xl md:border md:border-emerald-300/25 ${
+              activeSheet === 'telegram' ? 'mobile-telegram-drop-in' : ''
+            }`}
           >
-            {/* Drag Handle */}
-            <div className="flex justify-center pt-2 pb-1 shrink-0 bg-[#0F151E]">
-              <span className="h-1 w-10 rounded-sm bg-slate-600" />
-            </div>
+            <SubmenuChristmasTrim />
 
             {activeSheet === 'catalog' && (
               <>
-                <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#0F151E] px-4 py-2 shrink-0">
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#0E1929] px-4 py-2.5 shrink-0">
                   <div className="min-w-0">
                     <h2 className="text-sm font-bold text-slate-100 truncate">
                       {mt.catalogTitle}
                     </h2>
-                    <p className="text-[10.5px] font-mono-tabular text-slate-400">
+                    <p className="text-[10.5px] font-mono-tabular text-sky-300/85">
                       {gameMode === 'ai'
                         ? `${mt.budgetWord} $${Math.floor(money)} · ${mt.inOrderWord} ${playerUnitsCount} ${t.unitsShort}`
                         : `${mt.deployedWord} ${playerUnitsCount} ${t.unitsShort}`}
@@ -1841,10 +1998,10 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                           onSaveSandbox();
                         }}
                         disabled={playerUnitsCount === 0}
-                        className={`flex h-10 items-center gap-1.5 rounded border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        className={`flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
                           playerUnitsCount === 0
-                            ? 'border-white/10 bg-[#090D12] text-slate-600 cursor-not-allowed'
-                            : 'border-emerald-600/50 bg-emerald-950/35 text-emerald-200 active:bg-emerald-900/50 cursor-pointer'
+                            ? 'border-white/10 bg-[#0A1320] text-slate-600 cursor-not-allowed'
+                            : 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100 active:bg-emerald-500/35 cursor-pointer'
                         }`}
                       >
                         <Save className="h-3.5 w-3.5" />
@@ -1855,7 +2012,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                       type="button"
                       onClick={() => openSheet('none')}
                       aria-label={t.cancelBtn}
-                      className="flex h-10 w-10 items-center justify-center rounded border border-white/10 bg-[#161F2C] text-slate-300 cursor-pointer shrink-0"
+                      className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-[#152335] text-slate-200 cursor-pointer shrink-0"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -1863,22 +2020,62 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 </div>
 
                 {/* Sheet Category Sub-Tabs */}
-                <div className="grid grid-cols-5 border-b border-white/10 bg-[#0F151E] divide-x divide-white/10 shrink-0">
+                <div className="grid grid-cols-5 border-b border-white/10 bg-[#0D1827] divide-x divide-white/10 shrink-0">
                   {(
                     gameMode === 'ai'
                       ? ([
-                          { id: 'strike', label: t.tabStrike },
-                          { id: 'pvo', label: t.tabPvo },
-                          { id: 'infra', label: t.tabObjects },
-                          { id: 'units', label: `${t.tabMap} (${playerUnitsCount})` },
-                          { id: 'settings', label: t.tabAlert },
+                          {
+                            id: 'strike',
+                            label: t.tabStrike,
+                            activeClass: 'bg-sky-500/20 text-sky-100 border-b-2 border-sky-400',
+                          },
+                          {
+                            id: 'pvo',
+                            label: t.tabPvo,
+                            activeClass: 'bg-emerald-500/20 text-emerald-100 border-b-2 border-emerald-400',
+                          },
+                          {
+                            id: 'infra',
+                            label: t.tabObjects,
+                            activeClass: 'bg-cyan-500/20 text-cyan-100 border-b-2 border-cyan-400',
+                          },
+                          {
+                            id: 'units',
+                            label: `${t.tabMap} (${playerUnitsCount})`,
+                            activeClass: 'bg-violet-500/20 text-violet-100 border-b-2 border-violet-400',
+                          },
+                          {
+                            id: 'settings',
+                            label: t.tabAlert,
+                            activeClass: 'bg-rose-500/20 text-rose-100 border-b-2 border-rose-400',
+                          },
                         ] as const)
                       : ([
-                          { id: 'strike', label: t.tabStrike },
-                          { id: 'pvo', label: t.tabPvo },
-                          { id: 'infra', label: t.tabInfra },
-                          { id: 'units', label: `${t.tabMap} (${playerUnitsCount})` },
-                          { id: 'settings', label: t.tabAlert },
+                          {
+                            id: 'strike',
+                            label: t.tabStrike,
+                            activeClass: 'bg-amber-500/20 text-amber-100 border-b-2 border-amber-400',
+                          },
+                          {
+                            id: 'pvo',
+                            label: t.tabPvo,
+                            activeClass: 'bg-emerald-500/20 text-emerald-100 border-b-2 border-emerald-400',
+                          },
+                          {
+                            id: 'infra',
+                            label: t.tabInfra,
+                            activeClass: 'bg-cyan-500/20 text-cyan-100 border-b-2 border-cyan-400',
+                          },
+                          {
+                            id: 'units',
+                            label: `${t.tabMap} (${playerUnitsCount})`,
+                            activeClass: 'bg-violet-500/20 text-violet-100 border-b-2 border-violet-400',
+                          },
+                          {
+                            id: 'settings',
+                            label: t.tabAlert,
+                            activeClass: 'bg-rose-500/20 text-rose-100 border-b-2 border-rose-400',
+                          },
                         ] as const)
                   ).map((tab) => (
                     <button
@@ -1888,10 +2085,8 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                         soundFx.playUiClick('tab');
                         setCatalogTab(tab.id);
                       }}
-                      className={`min-h-[44px] px-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                        catalogTab === tab.id
-                          ? 'bg-[#161F2C] text-white border-b-2 border-[#38BDF8]'
-                          : 'text-slate-400'
+                      className={`min-h-[44px] px-1 text-[11px] md:text-xs font-bold transition-colors whitespace-nowrap truncate cursor-pointer ${
+                        catalogTab === tab.id ? tab.activeClass : 'text-slate-400 hover:text-slate-100'
                       }`}
                     >
                       {tab.label}
@@ -1899,51 +2094,51 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                   ))}
                 </div>
 
-                <div className="tac-scroll flex-1 overflow-y-auto p-3.5 space-y-4">
+                <div className="tac-scroll flex-1 overflow-y-auto p-3.5 md:p-4 space-y-4">
                   {catalogTab === 'strike' && (
                     <>
                       {gameMode === 'sandbox' && (
                         <>
                       {/* RU Carriers: Airfields & Naval Ship */}
-                      <div className="space-y-1.5">
+                      <div className="space-y-2">
                         <div className="flex items-baseline justify-between">
-                          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                            Носители РФ · Авиация и флот
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                            {t.ruCarriersTitle}
                           </span>
-                          <span className="font-mono-tabular text-[10.5px] text-amber-300">
-                            КР / КАБ
+                          <span className="font-mono-tabular text-[10.5px] text-amber-200/80">
+                            {t.krKabBadge}
                           </span>
                         </div>
 
-                        <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
+                        <div className="border border-amber-400/25 rounded-xl bg-[#111E2E]/95 divide-y divide-white/10 overflow-hidden shadow-sm">
                           <button
                             type="button"
                             onClick={() => {
                               soundFx.playUiClick('toggle');
                               setAirfieldPresetsExpanded((v) => !v);
                             }}
-                            className="w-full min-h-[56px] flex items-center gap-3 px-3 py-2.5 text-left active:bg-[#0D1522] cursor-pointer"
+                            className="w-full min-h-[56px] flex items-center gap-3 px-3 py-2.5 text-left active:bg-[#17263A] cursor-pointer"
                           >
                             <AirfieldIcon className="w-12 h-8 shrink-0" />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-xs font-semibold text-amber-100 truncate">
-                                  Аэродромы ВКС РФ
+                                  {t.ruAirfieldsTitle}
                                 </span>
                                 <span className="font-mono-tabular text-[11px] font-semibold text-amber-300 whitespace-nowrap shrink-0">
                                   {airfieldPresetsExpanded
-                                    ? 'Скрыть'
-                                    : `${RUSSIAN_AIRBASE_PRESETS.length} баз`}
+                                    ? t.hideWord
+                                    : t.basesCount(RUSSIAN_AIRBASE_PRESETS.length)}
                                 </span>
                               </div>
                             </div>
                           </button>
 
                           {airfieldPresetsExpanded && (
-                            <div className="bg-[#06090F] divide-y divide-slate-800/70">
+                            <div className="bg-white/10 grid grid-cols-1 md:grid-cols-2 gap-px">
                               {RUSSIAN_AIRBASE_PRESETS.map((preset) => {
                                 const isPlaced = airfields.some((a) => a.presetId === preset.id);
-                                const aircraft = RUSSIAN_AIRCRAFT_BY_ID[preset.defaultAircraftId];
+                                const aircraft = getAircraftLocalized(preset.defaultAircraftId, lang);
                                 return (
                                   <button
                                     key={preset.id}
@@ -1953,7 +2148,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                       setActiveSheet('none');
                                     }}
                                     className={`w-full min-h-[48px] flex items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer ${
-                                      isPlaced ? 'bg-amber-500/12' : 'active:bg-[#0D1522]'
+                                      isPlaced ? 'bg-amber-500/18' : 'bg-[#0B1422] active:bg-[#132033]'
                                     }`}
                                   >
                                     <div className="min-w-0 flex-1 flex items-center gap-1.5">
@@ -1964,7 +2159,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                       <span className="text-xs font-semibold text-slate-100 truncate">
                                         {preset.name}
                                       </span>
-                                      <span className="text-[10.5px] text-slate-500 truncate">
+                                      <span className="text-[10.5px] text-slate-400 truncate">
                                         {preset.region}
                                       </span>
                                     </div>
@@ -1973,7 +2168,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                         isPlaced ? 'text-amber-300' : 'text-sky-300'
                                       }`}
                                     >
-                                      {isPlaced ? 'Перейти' : 'На карту'}
+                                      {isPlaced ? t.goToWord : t.showOnMap}
                                     </span>
                                   </button>
                                 );
@@ -1985,9 +2180,9 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                   onStartManualAirfieldPlacement();
                                   setActiveSheet('none');
                                 }}
-                                className="w-full min-h-[44px] px-3 py-2 text-left text-xs font-semibold text-slate-200 active:bg-[#0D1522] cursor-pointer"
+                                className="md:col-span-2 w-full min-h-[44px] bg-[#0B1422] px-3 py-2 text-left text-xs font-semibold text-amber-200 active:bg-[#132033] cursor-pointer"
                               >
-                                + Разместить произвольный аэродром РФ
+                                {t.placeCustomRuAirfield}
                               </button>
                             </div>
                           )}
@@ -1999,21 +2194,21 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                               setActiveSheet('none');
                             }}
                             className={`w-full min-h-[56px] flex items-center gap-3 px-3 py-2.5 text-left cursor-pointer ${
-                              pendingShip ? 'bg-sky-500/16' : 'active:bg-[#0D1522]'
+                              pendingShip ? 'bg-sky-500/20' : 'active:bg-[#17263A]'
                             }`}
                           >
                             <ShipIcon className="w-12 h-8 shrink-0" />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-xs font-semibold text-sky-100 truncate">
-                                  Корабль ВМФ РФ
+                                  {t.ruNavalShip}
                                 </span>
                                 <span className="font-mono-tabular text-[11px] font-semibold text-amber-300 whitespace-nowrap shrink-0">
-                                  {pendingShip ? 'В море…' : '8× Калибр'}
+                                  {pendingShip ? t.inSeaWord : `8× ${getMunitionLocalized('kalibr', lang).shortName}`}
                                 </span>
                               </div>
                               <div className="mt-0.5 text-[11px] text-slate-400 truncate">
-                                Чёрное и Азовское море · Морской ракетоносец
+                                {t.ruNavalShipSub}
                               </div>
                             </div>
                           </button>
@@ -2021,16 +2216,16 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                       </div>
 
                       {/* RU Strike */}
-                      <div className="space-y-1.5">
+                      <div className="space-y-2">
                         <div className="flex items-baseline justify-between">
-                          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                            РФ и оккуп. · БПЛА и ракеты
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-rose-300">
+                            {t.ruGroundTitle}
                           </span>
-                          <span className="font-mono-tabular text-[10.5px] text-rose-300">
-                            Наземные ПУ
+                          <span className="font-mono-tabular text-[10.5px] text-rose-200/80">
+                            {t.groundLaunchersTag}
                           </span>
                         </div>
-                        <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                           {MUNITIONS.filter(
                             (m) =>
                               m.faction !== 'UA' &&
@@ -2058,12 +2253,12 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                   onSelectStrikeCatalog(item.id);
                                   setActiveSheet('none');
                                 }}
-                                className={`w-full min-h-[58px] flex items-center gap-3 px-3 py-2.5 text-left cursor-pointer ${
+                                className={`w-full min-h-[58px] flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
                                   isLockedGift
-                                    ? 'opacity-75 active:bg-[#0D1522]'
+                                    ? 'border-amber-400/35 bg-gradient-to-r from-[#131C2B] to-[#231926] opacity-90 active:bg-[#192538]'
                                     : isPending
-                                      ? 'bg-amber-500/14'
-                                      : 'active:bg-[#0D1522]'
+                                      ? 'border-amber-400/70 bg-amber-500/18'
+                                      : 'border-white/10 bg-[#101D2E]/95 active:bg-[#17263A]'
                                 }`}
                               >
                                 <div className="relative w-12 h-8 shrink-0">
@@ -2109,7 +2304,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                         {item.maxRangeKm
                                           ? ` · ≤${item.maxRangeKm} ${t.kmShort}`
                                           : item.kabMaxRangeKm
-                                            ? ` · КАБ ≤${item.kabMaxRangeKm} ${t.kmShort}`
+                                            ? ` · ≤${item.kabMaxRangeKm} ${t.kmShort}`
                                             : ''}
                                       </>
                                     )}
@@ -2124,9 +2319,9 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                       )}
 
                       {/* UA Strike + UA Airfields (Sandbox & AI mode) */}
-                      <div className="space-y-1.5">
+                      <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
                             {t.uaSectionTitle}
                           </span>
                           <span className="font-mono-tabular text-[10.5px] text-sky-400 whitespace-nowrap">
@@ -2134,14 +2329,14 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                           </span>
                         </div>
 
-                        <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
+                        <div className="border border-sky-400/25 rounded-xl bg-[#111E2E]/95 divide-y divide-white/10 overflow-hidden shadow-sm">
                           <button
                             type="button"
                             onClick={() => {
                               soundFx.playUiClick('toggle');
                               setUaAirfieldPresetsExpanded((v) => !v);
                             }}
-                            className="w-full min-h-[56px] flex items-center gap-3 px-3 py-2.5 text-left active:bg-[#0D1522] cursor-pointer"
+                            className="w-full min-h-[56px] flex items-center gap-3 px-3 py-2.5 text-left active:bg-[#17263A] cursor-pointer"
                           >
                             <AirfieldIcon className="w-12 h-8 shrink-0" />
                             <div className="min-w-0 flex-1">
@@ -2161,7 +2356,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                           </button>
 
                           {uaAirfieldPresetsExpanded && (
-                            <div className="bg-[#06090F] divide-y divide-slate-800/70">
+                            <div className="bg-white/10 grid grid-cols-1 md:grid-cols-2 gap-px">
                               {UKRAINIAN_AIRBASE_PRESETS.map((preset) => {
                                 const isPlaced = airfields.some((a) => a.presetId === preset.id);
                                 const aircraft = getAircraftLocalized(preset.defaultAircraftId, lang);
@@ -2177,10 +2372,10 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                     }}
                                     className={`w-full min-h-[48px] flex items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer ${
                                       isPlaced
-                                        ? 'bg-sky-500/14'
+                                        ? 'bg-sky-500/18'
                                         : cantAffordAf
-                                          ? 'opacity-50'
-                                          : 'active:bg-[#0D1522]'
+                                          ? 'bg-[#0B1422] opacity-50'
+                                          : 'bg-[#0B1422] active:bg-[#132033]'
                                     }`}
                                   >
                                     <div className="min-w-0 flex-1 flex items-center gap-1.5">
@@ -2191,7 +2386,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                       <span className="text-xs font-semibold text-slate-100 truncate">
                                         {preset.name}
                                       </span>
-                                      <span className="text-[10.5px] text-slate-500 truncate">
+                                      <span className="text-[10.5px] text-slate-400 truncate">
                                         {preset.region}
                                       </span>
                                     </div>
@@ -2201,9 +2396,9 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                           ? 'text-sky-300'
                                           : gameMode === 'ai'
                                             ? cantAffordAf
-                                              ? 'text-red-400'
+                                              ? 'text-rose-400'
                                               : 'text-amber-300'
-                                            : 'text-blue-300'
+                                            : 'text-sky-300'
                                       }`}
                                     >
                                       {isPlaced
@@ -2224,14 +2419,16 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                   onStartManualUaAirfieldPlacement();
                                   if (!cantAffordCustom) setActiveSheet('none');
                                 }}
-                                className="w-full min-h-[44px] px-3 py-2 text-left text-xs font-semibold text-slate-200 active:bg-[#0D1522] cursor-pointer"
+                                className="md:col-span-2 w-full min-h-[44px] bg-[#0B1422] px-3 py-2 text-left text-xs font-semibold text-sky-200 active:bg-[#132033] cursor-pointer"
                               >
                                 {t.placeCustomUaAirfield}
                                 {gameMode === 'ai' ? ` ($${UA_AIRFIELD_AI_COST})` : ''}
                               </button>
                             </div>
                           )}
+                        </div>
 
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                           {MUNITIONS.filter(
                             (m) => m.faction === 'UA' && !m.aiOnly && !m.airLaunchedOnly,
                           ).map(
@@ -2250,12 +2447,12 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                     onSelectStrikeCatalog(item.id);
                                     if (!cantAfford) setActiveSheet('none');
                                   }}
-                                  className={`w-full min-h-[58px] flex items-center gap-3 px-3 py-2.5 text-left cursor-pointer ${
+                                  className={`w-full min-h-[58px] flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
                                     isPending
-                                      ? 'bg-sky-500/16'
+                                      ? 'border-sky-400/70 bg-sky-500/20'
                                       : cantAfford
-                                        ? 'opacity-50'
-                                        : 'active:bg-[#0D1522]'
+                                        ? 'border-white/10 bg-[#101D2E]/80 opacity-50'
+                                        : 'border-white/10 bg-[#101D2E]/95 active:bg-[#17263A]'
                                   }`}
                                 >
                                   <MunitionIcon id={item.id} className="w-12 h-8 shrink-0" />
@@ -2270,7 +2467,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                             ? 'text-sky-300'
                                             : gameMode === 'ai'
                                               ? cantAfford
-                                                ? 'text-red-400'
+                                                ? 'text-rose-400'
                                                 : 'text-amber-300'
                                               : rawItem.isRecon
                                                 ? 'text-cyan-300'
@@ -2301,12 +2498,12 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                   )}
 
                   {catalogTab === 'pvo' && (
-                    <div className="space-y-2.5">
+                    <div className="space-y-3">
                       <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
                           {t.pvoSectionTitle}
                         </span>
-                        <span className="font-mono-tabular text-[10.5px] text-emerald-400">
+                        <span className="font-mono-tabular text-[10.5px] text-emerald-300">
                           {gameMode === 'ai'
                             ? `${t.autoInterceptTag} · ${t.unlimitedTag}`
                             : t.autoInterceptTag}
@@ -2331,20 +2528,20 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                             },
                           ]
                       ).map((group) => (
-                        <div key={group.title} className="space-y-1">
+                        <div key={group.title} className="space-y-1.5">
                           {gameMode === 'sandbox' && (
-                            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 px-0.5">
+                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-300 px-0.5">
                               {group.title}
                             </div>
                           )}
-                          <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                             {group.items.map((rawPvo) => {
                               const pvo = getPvoLocalized(rawPvo.id, lang);
                               const isPending =
                                 pendingPlacement?.kind === 'pvo' && pendingPlacement.id === pvo.id;
                               const cantAfford = gameMode === 'ai' && money < pvo.cost;
                               const unitWord =
-                                pvo.id === 'mg-pickup'
+                                pvo.id === 'mg-pickup' || pvo.id === 'ru-mg-pickup'
                                   ? t.roundsShort
                                   : pvo.isGun
                                     ? t.burstsShort
@@ -2357,12 +2554,12 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                     onSelectPvoCatalog(pvo.id);
                                     if (!cantAfford) setActiveSheet('none');
                                   }}
-                                  className={`w-full min-h-[60px] flex items-center gap-3 px-3 py-2.5 text-left cursor-pointer ${
+                                  className={`w-full min-h-[60px] flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
                                     isPending
-                                      ? 'bg-emerald-500/14'
+                                      ? 'border-emerald-400/70 bg-emerald-500/20'
                                       : cantAfford
-                                        ? 'opacity-50'
-                                        : 'active:bg-[#0D1522]'
+                                        ? 'border-white/10 bg-[#101D2E]/80 opacity-50'
+                                        : 'border-white/10 bg-[#101D2E]/95 active:bg-[#17263A]'
                                   }`}
                                 >
                                   <AirDefenseIcon id={pvo.id} className="w-12 h-8 shrink-0" />
@@ -2380,9 +2577,9 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                           className={`font-mono-tabular text-xs font-bold whitespace-nowrap shrink-0 ${
                                             gameMode === 'ai'
                                               ? cantAfford
-                                                ? 'text-red-400'
+                                                ? 'text-rose-400'
                                                 : 'text-amber-300'
-                                              : 'text-slate-300'
+                                              : 'text-emerald-300'
                                           }`}
                                         >
                                           {gameMode === 'ai' ? `$${pvo.cost}` : `${pvo.maxHp} HP`}
@@ -2407,7 +2604,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                   {catalogTab === 'infra' && (
                     <div className="space-y-3">
                       <div className="flex items-baseline justify-between">
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
                           {gameMode === 'ai' ? t.defendedObjectsTitle : t.infraAndObjectsTitle}
                         </span>
                         <span className="font-mono-tabular text-[10.5px] text-amber-300">
@@ -2417,12 +2614,12 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                         </span>
                       </div>
 
-                      <div className="border border-slate-800/90 rounded bg-[#070B12] p-3 space-y-2">
+                      <div className="border border-cyan-400/20 rounded-xl bg-[#0D1827]/95 p-3 space-y-2 shadow-sm">
                         <div className="flex items-center justify-between text-xs">
-                          <span className="font-medium text-slate-200">
+                          <span className="font-medium text-slate-100">
                             {t.buildingScaleLabel}
                           </span>
-                          <span className="font-mono-tabular font-bold text-sky-300">
+                          <span className="font-mono-tabular font-bold text-cyan-300">
                             {Math.round(buildingScale * 100)}%
                           </span>
                         </div>
@@ -2436,16 +2633,16 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                           style={{ '--slider-accent': '#38BDF8' } as CSSProperties}
                           className="tac-slider"
                         />
-                        <div className="grid grid-cols-3 border border-slate-800 rounded overflow-hidden divide-x divide-slate-800">
+                        <div className="grid grid-cols-3 border border-white/12 rounded-lg overflow-hidden divide-x divide-white/12">
                           {[0.75, 1, 1.5].map((preset) => (
                             <button
                               key={preset}
                               type="button"
                               onClick={() => onChangeBuildingScale(preset)}
-                              className={`min-h-[36px] text-[11px] font-mono-tabular font-medium cursor-pointer ${
+                              className={`min-h-[36px] text-[11px] font-mono-tabular font-semibold cursor-pointer ${
                                 Math.abs(buildingScale - preset) < 0.02
-                                  ? 'bg-sky-500/20 text-sky-200'
-                                  : 'bg-[#0A111C] text-slate-400'
+                                  ? 'bg-cyan-500/25 text-cyan-100'
+                                  : 'bg-[#0B1422] text-slate-400'
                               }`}
                             >
                               {Math.round(preset * 100)}%
@@ -2455,7 +2652,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                       </div>
 
                       {gameMode === 'sandbox' ? (
-                        <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                           {BUILDINGS.map((rawBldg) => {
                             const bldg = getBuildingLocalized(rawBldg.id, lang);
                             const isPending =
@@ -2469,8 +2666,10 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                   onSelectInfraCatalog(bldg.id);
                                   setActiveSheet('none');
                                 }}
-                                className={`w-full min-h-[58px] flex items-center gap-3 px-3 py-2.5 text-left cursor-pointer ${
-                                  isPending ? 'bg-sky-500/14' : 'active:bg-[#0D1522]'
+                                className={`w-full min-h-[58px] flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                                  isPending
+                                    ? 'border-cyan-400/70 bg-cyan-500/20'
+                                    : 'border-white/10 bg-[#101D2E]/95 active:bg-[#17263A]'
                                 }`}
                               >
                                 <BuildingIcon id={bldg.id} className="w-12 h-8 shrink-0" />
@@ -2481,7 +2680,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                     </span>
                                     <span
                                       className={`font-mono-tabular text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                                        isPending ? 'text-sky-300' : 'text-emerald-300'
+                                        isPending ? 'text-cyan-300' : 'text-emerald-300'
                                       }`}
                                     >
                                       {isPending ? t.onMapWord : `${bldg.maxHp} HP`}
@@ -2497,7 +2696,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                         </div>
                       ) : (
                         <>
-                          <div className="flex items-center justify-between rounded border border-slate-800 bg-[#070B12] px-3 py-2 text-xs font-mono-tabular">
+                          <div className="flex items-center justify-between rounded-xl border border-white/12 bg-[#0D1827]/95 px-3 py-2 text-xs font-mono-tabular">
                             <span
                               className={
                                 dailyBuildingsUsed >= dailyBuildingsMax
@@ -2510,7 +2709,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                             <span className="text-slate-400">{BUILDINGS.length}</span>
                           </div>
 
-                          <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80 overflow-hidden">
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                             {BUILDINGS.map((rawBldg) => {
                               const bldg = getBuildingLocalized(rawBldg.id, lang);
                               const isPending =
@@ -2526,12 +2725,12 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                     onSelectInfraCatalog(bldg.id);
                                     if (!cantAfford && !limitReached) setActiveSheet('none');
                                   }}
-                                  className={`w-full min-h-[58px] flex items-center gap-3 px-3 py-2.5 text-left cursor-pointer ${
+                                  className={`w-full min-h-[58px] flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
                                     isPending
-                                      ? 'bg-sky-500/14'
+                                      ? 'border-cyan-400/70 bg-cyan-500/20'
                                       : cantAfford || limitReached
-                                        ? 'opacity-50'
-                                        : 'active:bg-[#0D1522]'
+                                        ? 'border-white/10 bg-[#101D2E]/80 opacity-50'
+                                        : 'border-white/10 bg-[#101D2E]/95 active:bg-[#17263A]'
                                   }`}
                                 >
                                   <BuildingIcon id={bldg.id} className="w-12 h-8 shrink-0" />
@@ -2541,14 +2740,14 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                         {bldg.name}
                                       </span>
                                       {isPending ? (
-                                        <span className="font-mono-tabular text-[11px] font-semibold text-sky-300 whitespace-nowrap shrink-0">
+                                        <span className="font-mono-tabular text-[11px] font-semibold text-cyan-300 whitespace-nowrap shrink-0">
                                           {t.onMapWord}
                                         </span>
                                       ) : (
                                         <span
                                           className={`font-mono-tabular text-xs font-bold whitespace-nowrap shrink-0 ${
                                             cantAfford || limitReached
-                                              ? 'text-red-400'
+                                              ? 'text-rose-400'
                                               : 'text-amber-300'
                                           }`}
                                         >
@@ -2717,20 +2916,20 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                   {catalogTab === 'units' && (
                     <div className="space-y-2.5">
                       <div className="flex items-baseline justify-between">
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-violet-300">
                           {t.deployedOnMapTitle}
                         </span>
-                        <span className="font-mono-tabular text-[11px] font-semibold text-slate-300">
+                        <span className="font-mono-tabular text-[11px] font-semibold text-slate-200">
                           {playerUnitsCount} {t.unitsShort}
                         </span>
                       </div>
 
                       {playerUnitsCount === 0 ? (
-                        <p className="border border-slate-800/80 rounded bg-[#070B12] p-3 text-xs text-slate-400">
+                        <p className="border border-white/10 rounded-xl bg-[#0D1827] p-3 text-xs text-slate-400">
                           {t.emptyMapHintShort}
                         </p>
                       ) : (
-                        <div className="border border-slate-800/90 rounded divide-y divide-slate-800/80 overflow-hidden bg-[#070B12]">
+                        <div className="border border-white/12 rounded-xl divide-y divide-white/10 overflow-hidden bg-[#101D2E]/95 shadow-sm">
                           {playerAirfields.map((af) => {
                             const acSpec = getAircraftLocalized(af.selectedAircraftId, lang);
                             const readyBoards = Object.values(af.hangarAircraft ?? {}).reduce((s, n) => s + (n ?? 0), 0);
@@ -2862,6 +3061,21 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                           {playerAirDefenses.map((p, idx) => {
                             const spec = getPvoLocalized(p.airDefenseId, lang);
                             const isDead = p.hp <= 0;
+                            const hasRadarLink =
+                              isDead ||
+                              Boolean(spec.isRadar) ||
+                              playerAirDefenses.some((r) => {
+                                const rSpec = AIR_DEFENSE_BY_ID[r.airDefenseId];
+                                if (!rSpec.isRadar || r.hp <= 0) return false;
+                                const sameSide =
+                                  gameMode === 'ai'
+                                    ? !r.isAi
+                                    : (rSpec.faction ?? 'UA') === (spec.faction ?? 'UA');
+                                return (
+                                  sameSide &&
+                                  haversineDistanceKm(p.lat, p.lng, r.lat, r.lng) <= rSpec.rangeKm
+                                );
+                              });
                             const reloadCost = Math.round(spec.cost * 0.35);
                             const repairCost = Math.round(spec.cost * 0.25);
                             return (
@@ -2877,18 +3091,18 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                   >
                                     <Shield
                                       className="h-4 w-4 shrink-0"
-                                      style={{ color: isDead ? '#475569' : spec.accentColor }}
+                                      style={{ color: isDead ? '#475569' : hasRadarLink ? spec.accentColor : '#F59E0B' }}
                                     />
                                     <div className="min-w-0">
                                       <div className={`text-xs font-semibold truncate ${isDead ? 'text-slate-400 line-through' : 'text-slate-100'}`}>
                                         {t.pvoShort} #{idx + 1} · {spec.shortName}
                                       </div>
-                                      <div className={`text-[11px] font-mono-tabular truncate ${isDead ? 'text-rose-400/90' : 'text-slate-400'}`}>
+                                      <div className={`text-[11px] font-mono-tabular truncate ${isDead ? 'text-rose-400/90' : !hasRadarLink ? 'text-amber-300' : 'text-slate-400'}`}>
                                         {isDead
                                           ? `0/${p.maxHp} HP`
                                           : spec.isRadar
                                             ? `${t.radarLabel} · ${Math.ceil(p.hp)}/${p.maxHp} HP`
-                                            : `${p.ammo}/${p.maxAmmo} · ${Math.ceil(p.hp)}/${p.maxHp} HP`}
+                                            : `${p.ammo}/${p.maxAmmo} · ${Math.ceil(p.hp)}/${p.maxHp} HP${!hasRadarLink ? ' · ⚠ Нет РЛС' : ''}`}
                                       </div>
                                     </div>
                                   </button>
@@ -3077,6 +3291,9 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                       </div>
                                       <div className="text-[10.5px] font-mono-tabular text-rose-300/80">
                                         {t.territoryRu}
+                                        {af.reconRemainingSec !== undefined && af.reconRemainingSec > 0
+                                          ? ` · Засвет ${Math.ceil(af.reconRemainingSec)}с`
+                                          : ''}
                                       </div>
                                     </div>
                                   </div>
@@ -3116,6 +3333,9 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                           : occupied
                                             ? t.territoryOccupied
                                             : t.territoryRu}
+                                        {l.reconRemainingSec !== undefined && l.reconRemainingSec > 0
+                                          ? ` · Засвет ${Math.ceil(l.reconRemainingSec)}с`
+                                          : ''}
                                       </div>
                                     </div>
                                   </div>
@@ -3127,14 +3347,18 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                             })}
                             {aiEnemyPvo.map((p, idx) => {
                               const spec = getPvoLocalized(p.airDefenseId, lang);
-                              const isDead = p.hp <= 0;
-                              const territory = getTerritoryAt(p.lat, p.lng);
+                              const dispLat = gameMode === 'ai' ? (p.lastSeenLat ?? p.lat) : p.lat;
+                              const dispLng = gameMode === 'ai' ? (p.lastSeenLng ?? p.lng) : p.lng;
+                              const isDead =
+                                gameMode === 'ai' ? Boolean(p.reconDestroyedConfirmed) : p.hp <= 0;
+                              const isStale = gameMode === 'ai' && Boolean(p.intelStale);
+                              const territory = getTerritoryAt(dispLat, dispLng);
                               return (
                                 <button
                                   key={p.id}
                                   type="button"
                                   onClick={() => {
-                                    onFocusCoords({ lat: p.lat, lng: p.lng });
+                                    onFocusCoords({ lat: dispLat, lng: dispLng });
                                     setActiveSheet('none');
                                   }}
                                   className={`w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 text-left active:bg-rose-950/40 cursor-pointer ${
@@ -3142,18 +3366,29 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                   }`}
                                 >
                                   <div className="flex items-center gap-2.5 min-w-0">
-                                    <Shield className={`h-4 w-4 shrink-0 ${isDead ? 'text-slate-500' : 'text-rose-400'}`} />
+                                    <Shield className={`h-4 w-4 shrink-0 ${isDead ? 'text-slate-500' : isStale ? 'text-amber-400' : 'text-rose-400'}`} />
                                     <div className="min-w-0">
                                       <div className={`text-xs font-semibold truncate ${isDead ? 'text-slate-400 line-through' : 'text-rose-100'}`}>
                                         {t.pvoShort} #{idx + 1} · {spec.shortName}
                                       </div>
                                       <div className="text-[10.5px] font-mono-tabular text-rose-300/80">
                                         {territory === 'UA' ? t.territoryOccupied : t.territoryRu} · {spec.rangeKm} {t.kmShort}
+                                        {isStale
+                                          ? ' · Давно не провер.'
+                                          : p.reconRemainingSec !== undefined && p.reconRemainingSec > 0
+                                            ? ` · Засвет ${Math.ceil(p.reconRemainingSec)}с`
+                                            : ''}
                                       </div>
                                     </div>
                                   </div>
-                                  <span className={`text-[10.5px] font-mono-tabular shrink-0 ${isDead ? 'text-slate-500' : 'text-rose-300'}`}>
-                                    {isDead ? `0/${p.maxHp} HP` : spec.isRadar ? t.radarLabel : `${p.ammo}/${p.maxAmmo}`}
+                                  <span className={`text-[10.5px] font-mono-tabular shrink-0 ${isDead ? 'text-slate-500' : isStale ? 'text-amber-300' : 'text-rose-300'}`}>
+                                    {isDead
+                                      ? `0/${p.maxHp} HP`
+                                      : spec.isRadar
+                                        ? t.radarLabel
+                                        : isStale
+                                          ? `${spec.rangeKm} ${t.kmShort}?`
+                                          : `${p.ammo}/${p.maxAmmo}`}
                                   </span>
                                 </button>
                               );
@@ -3166,51 +3401,87 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
 
                   {catalogTab === 'settings' && (
                     <div className="space-y-3">
-                      <div className="rounded-xl border border-slate-800 bg-[#080D16] p-3 space-y-2">
-                        <div className="text-xs font-semibold text-slate-100">
-                          {t.languageLabel}
+                      {/* Winter HQ Card */}
+                      <div className="rounded-xl border border-emerald-400/25 bg-gradient-to-br from-[#0F2326]/95 via-[#0E1928]/95 to-[#1F1522]/90 p-3 space-y-2.5 shadow-sm">
+                        <div className="flex items-center gap-2">
+                          <TreePine className="h-4 w-4 text-emerald-300 shrink-0" />
+                          <span className="text-xs font-bold text-emerald-100">
+                            {t.hudWinterTag}
+                          </span>
                         </div>
-                        <div className="grid grid-cols-3 gap-1.5">
-                          {APP_LANG_OPTIONS.map((opt) => (
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundFx.playUiClick('tap');
+                              setActiveSheet('none');
+                              onOpenHolidayTree();
+                            }}
+                            className="min-h-[42px] flex items-center justify-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/20 text-xs font-bold text-emerald-100 cursor-pointer"
+                          >
+                            <TreePine className="h-4 w-4 text-emerald-300 shrink-0" />
+                            <span>{t.hudTreeBtn}</span>
+                          </button>
+                          {onTriggerConfetti && (
                             <button
-                              key={opt.id}
                               type="button"
-                              onClick={() => onChangeLang(opt.id)}
-                              className={`min-h-[38px] rounded-lg border text-xs font-semibold cursor-pointer ${
-                                lang === opt.id
-                                  ? 'border-sky-400 bg-sky-500/20 text-sky-100'
-                                  : 'border-slate-800 bg-[#0A111C] text-slate-300'
-                              }`}
+                              onClick={onTriggerConfetti}
+                              className="min-h-[42px] flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/20 text-xs font-bold text-amber-100 cursor-pointer"
                             >
-                              {opt.label}
+                              <PartyPopper className="h-4 w-4 text-amber-300 shrink-0" />
+                              <span className="truncate">{t.hudPopperTooltip}</span>
                             </button>
-                          ))}
+                          )}
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#080D16] p-3">
-                        <div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="rounded-xl border border-white/12 bg-[#0D1827]/95 p-3 space-y-2">
                           <div className="text-xs font-semibold text-slate-100">
-                            {t.nightModeLabel}
+                            {t.languageLabel}
                           </div>
-                          <div className="text-[11px] text-slate-400">
-                            {t.nightModeSub}
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {APP_LANG_OPTIONS.map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => onChangeLang(opt.id)}
+                                className={`min-h-[38px] rounded-xl border text-xs font-semibold cursor-pointer ${
+                                  lang === opt.id
+                                    ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                                    : 'border-white/10 bg-[#0B1422] text-slate-300'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={onToggleNight}
-                          className={`min-h-[40px] min-w-[64px] shrink-0 rounded-xl border px-3 text-xs font-bold cursor-pointer ${
-                            nightEnabled
-                              ? 'border-indigo-400 bg-indigo-500/25 text-indigo-100'
-                              : 'border-slate-700 bg-slate-800 text-slate-300'
-                          }`}
-                        >
-                          {nightEnabled ? t.onWord : t.offWord}
-                        </button>
+
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-white/12 bg-[#0D1827]/95 p-3">
+                          <div>
+                            <div className="text-xs font-semibold text-slate-100">
+                              {t.nightModeLabel}
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              {t.nightModeSub}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={onToggleNight}
+                            className={`min-h-[40px] min-w-[64px] shrink-0 rounded-xl border px-3 text-xs font-bold cursor-pointer ${
+                              nightEnabled
+                                ? 'border-indigo-400 bg-indigo-500/25 text-indigo-100'
+                                : 'border-slate-700 bg-slate-800 text-slate-300'
+                            }`}
+                          >
+                            {nightEnabled ? t.onWord : t.offWord}
+                          </button>
+                        </div>
                       </div>
 
-                      <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#080D16] p-3">
+                      <div className="flex items-center justify-between rounded-xl border border-white/12 bg-[#0D1827]/95 p-3">
                         <div>
                           <div className="text-xs font-semibold text-slate-100">
                             {t.airRaidSiren}
@@ -3232,10 +3503,10 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                         </button>
                       </div>
 
-                      <div className="rounded-xl border border-slate-800 bg-[#080D16] p-3 space-y-3">
+                      <div className="rounded-xl border border-white/12 bg-[#0D1827]/95 p-3 space-y-3">
                         <div className="space-y-1">
                           <div className="flex justify-between text-xs">
-                            <span className="text-slate-300">{t.sirenVolume}</span>
+                            <span className="text-slate-200">{t.sirenVolume}</span>
                             <span className="font-mono-tabular text-amber-300">
                               {Math.round(sirenVolume * 100)}%
                             </span>
@@ -3254,7 +3525,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
 
                         <div className="space-y-1">
                           <div className="flex justify-between text-xs">
-                            <span className="text-slate-300">{t.droneVolume}</span>
+                            <span className="text-slate-200">{t.droneVolume}</span>
                             <span className="font-mono-tabular text-amber-300">
                               {Math.round(droneVolume * 100)}%
                             </span>
@@ -3273,7 +3544,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
 
                         <div className="space-y-1">
                           <div className="flex justify-between text-xs">
-                            <span className="text-slate-300">{t.missileVolumeShort}</span>
+                            <span className="text-slate-200">{t.missileVolumeShort}</span>
                             <span className="font-mono-tabular text-sky-300">
                               {Math.round(missileVolume * 100)}%
                             </span>
@@ -3290,9 +3561,9 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                           />
                         </div>
 
-                        <div className="space-y-1 pt-1 border-t border-slate-800">
+                        <div className="space-y-1 pt-1 border-t border-white/10">
                           <div className="flex justify-between text-xs">
-                            <span className="text-slate-300">{t.alertHoldover}</span>
+                            <span className="text-slate-200">{t.alertHoldover}</span>
                             <span className="font-mono-tabular text-amber-300">
                               {alertHoldoverSec} {t.secShort}
                             </span>
@@ -3311,7 +3582,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
 
                         <div className="space-y-1">
                           <div className="flex justify-between text-xs">
-                            <span className="text-slate-300">{t.alertRadius}</span>
+                            <span className="text-slate-200">{t.alertRadius}</span>
                             <span className="font-mono-tabular text-sky-300">
                               {alertRadiusKm} {t.kmShort}
                             </span>
@@ -3476,8 +3747,24 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                       : `${t.tgAirTakeoff}: ${post.airfieldName ?? post.oblast}`}
                                   </span>
                                 ) : post.eventKind === 'explosion' ? (
-                                  <span className="truncate font-semibold text-orange-300">
-                                    Взрыв: {post.nearCity ?? post.raionName ?? post.oblast}
+                                  <span
+                                    className={`truncate font-semibold ${
+                                      post.firefighterReportStage === 'extinguished'
+                                        ? 'text-emerald-300'
+                                        : post.firefighterReportStage === 'arrived' ||
+                                            post.firefighterReportStage === 'update'
+                                          ? 'text-amber-300'
+                                          : 'text-orange-300'
+                                    }`}
+                                  >
+                                    {post.targetBuildingName
+                                      ? post.firefighterReportStage === 'extinguished'
+                                        ? `Потушено (${post.targetBuildingName})`
+                                        : post.firefighterReportStage === 'arrived' ||
+                                            post.firefighterReportStage === 'update'
+                                          ? `Спасатели (${post.targetBuildingName})`
+                                          : `Прилёт (${post.targetBuildingName})`
+                                      : 'Взрыв'}: {post.nearCity ?? post.raionName ?? post.oblast}
                                   </span>
                                 ) : post.targetCity ? (
                                   <span className="truncate font-semibold text-rose-300">
@@ -3653,9 +3940,9 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
 
             {activeSheet === 'stats' && (
               <>
-                <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#0F151E] px-4 py-2 shrink-0">
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#0E1929] px-4 py-2.5 shrink-0">
                   <div>
-                    <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-slate-400">
+                    <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-emerald-300">
                       {t.statsDrawerTitle}
                     </div>
                     <h2 className="text-sm font-bold text-slate-100">
@@ -3666,22 +3953,22 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                     type="button"
                     onClick={() => openSheet('none')}
                     aria-label={t.cancelBtn}
-                    className="flex h-10 w-10 items-center justify-center rounded border border-white/10 bg-[#161F2C] text-slate-300 cursor-pointer"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-[#152335] text-slate-200 cursor-pointer"
                   >
                     <X className="h-4 w-4" />
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 border-b border-white/10 bg-[#0F151E] divide-x divide-white/10 shrink-0">
+                <div className="grid grid-cols-2 border-b border-white/10 bg-[#0D1827] divide-x divide-white/10 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
                       soundFx.playUiClick('tab');
                       setStatsTab('stats');
                     }}
-                    className={`min-h-[44px] flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer ${
+                    className={`min-h-[44px] flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer ${
                       statsTab === 'stats'
-                        ? 'bg-[#161F2C] text-white border-b-2 border-[#38BDF8]'
+                        ? 'bg-emerald-500/20 text-emerald-100 border-b-2 border-emerald-400'
                         : 'text-slate-400'
                     }`}
                   >
@@ -3694,9 +3981,9 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                       soundFx.playUiClick('tab');
                       setStatsTab('log');
                     }}
-                    className={`min-h-[44px] flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer ${
+                    className={`min-h-[44px] flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer ${
                       statsTab === 'log'
-                        ? 'bg-[#161F2C] text-white border-b-2 border-[#38BDF8]'
+                        ? 'bg-sky-500/20 text-sky-100 border-b-2 border-sky-400'
                         : 'text-slate-400'
                     }`}
                   >
@@ -3708,23 +3995,23 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 </div>
 
                 {statsTab === 'stats' ? (
-                  <div className="tac-scroll flex-1 overflow-y-auto p-3.5 space-y-3">
-                    <div className="border border-slate-800/90 rounded bg-[#070B12] p-3 space-y-2">
+                  <div className="tac-scroll flex-1 overflow-y-auto p-3.5 md:p-4 space-y-3">
+                    <div className="border border-emerald-400/25 rounded-xl bg-[#0D1827]/95 p-3 space-y-2 shadow-sm">
                       <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                        <span className="text-[11px] uppercase tracking-wider text-slate-300 font-bold">
                           {t.pvoEfficiency}
                         </span>
-                        <span className="font-mono-tabular text-lg font-bold text-emerald-400">
+                        <span className="font-mono-tabular text-lg font-bold text-emerald-300">
                           {interceptAccuracyPct}%
                         </span>
                       </div>
-                      <div className="h-1 w-full bg-slate-800 overflow-hidden">
+                      <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
                         <div
-                          className="h-full bg-emerald-400 transition-all"
+                          className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-all"
                           style={{ width: `${interceptAccuracyPct}%` }}
                         />
                       </div>
-                      <div className="flex items-center justify-between text-[11px] font-mono-tabular text-slate-400">
+                      <div className="flex items-center justify-between text-[11px] font-mono-tabular text-slate-300">
                         <span>
                           {t.interceptedCount}:{' '}
                           <strong className="text-emerald-300">{stats.intercepts}</strong>
@@ -3736,7 +4023,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 border border-slate-800/90 rounded bg-[#070B12] divide-x divide-y divide-slate-800/80 overflow-hidden">
+                    <div className="grid grid-cols-2 md:grid-cols-4 border border-white/12 rounded-xl bg-[#0D1827]/95 divide-x divide-y divide-white/10 overflow-hidden shadow-sm">
                       <div className="p-3">
                         <div className="text-[11px] text-slate-400">{t.totalLaunches}</div>
                         <div className="font-mono-tabular text-lg font-bold text-slate-100">
@@ -3772,81 +4059,83 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                       )}
                     </div>
 
-                    <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80">
-                      <div className="flex items-center justify-between px-3 py-2 text-xs">
-                        <span className="font-semibold text-slate-200 flex items-center gap-1.5">
-                          <Radar className="h-3.5 w-3.5 text-sky-400" />
-                          <span>{t.radarPicture}</span>
-                        </span>
-                        <strong className="font-mono-tabular text-sky-300">
-                          {stats.activeFlights}
-                        </strong>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div className="border border-sky-400/20 rounded-xl bg-[#0D1827]/95 divide-y divide-white/10 overflow-hidden shadow-sm">
+                        <div className="flex items-center justify-between px-3 py-2 text-xs">
+                          <span className="font-semibold text-slate-100 flex items-center gap-1.5">
+                            <Radar className="h-3.5 w-3.5 text-sky-300" />
+                            <span>{t.radarPicture}</span>
+                          </span>
+                          <strong className="font-mono-tabular text-sky-300">
+                            {stats.activeFlights}
+                          </strong>
+                        </div>
+                        <div className="flex items-center justify-between px-3 py-1.5 text-xs">
+                          <span className="text-slate-400">{t.uavsWord}</span>
+                          <span className="font-mono-tabular text-amber-300">
+                            {stats.activeDrones}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between px-3 py-1.5 text-xs">
+                          <span className="text-slate-400">{t.missilesAndKabWord}</span>
+                          <span className="font-mono-tabular text-rose-300">
+                            {stats.activeMissiles}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between px-3 py-1.5 text-xs">
+                          <span className="text-slate-400">{t.aviationWord}</span>
+                          <span className="font-mono-tabular text-slate-200">
+                            {stats.activeAircraft}
+                          </span>
+                        </div>
                       </div>
-                      <div className="flex items-center justify-between px-3 py-1.5 text-xs">
-                        <span className="text-slate-400">{t.uavsWord}</span>
-                        <span className="font-mono-tabular text-amber-300">
-                          {stats.activeDrones}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between px-3 py-1.5 text-xs">
-                        <span className="text-slate-400">{t.missilesAndKabWord}</span>
-                        <span className="font-mono-tabular text-rose-300">
-                          {stats.activeMissiles}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between px-3 py-1.5 text-xs">
-                        <span className="text-slate-400">{t.aviationWord}</span>
-                        <span className="font-mono-tabular text-slate-200">
-                          {stats.activeAircraft}
-                        </span>
-                      </div>
-                    </div>
 
-                    <div className="border border-slate-800/90 rounded bg-[#070B12] divide-y divide-slate-800/80">
-                      <div className="flex justify-between px-3 py-2 text-xs">
-                        <span className="text-slate-400">{t.objectsInOrder}</span>
-                        <strong className="font-mono-tabular text-emerald-300">
-                          {alivePlayerBuildings.length} ({buildingsIntegrityPct}%)
-                        </strong>
-                      </div>
-                      {gameMode === 'ai' && (
+                      <div className="border border-emerald-400/20 rounded-xl bg-[#0D1827]/95 divide-y divide-white/10 overflow-hidden shadow-sm">
                         <div className="flex justify-between px-3 py-2 text-xs">
-                          <span className="text-slate-400">{t.enemyObjectsShort}</span>
-                          <strong className="font-mono-tabular text-rose-300">
-                            {aliveAiEnemyBuildings.length}
+                          <span className="text-slate-400">{t.objectsInOrder}</span>
+                          <strong className="font-mono-tabular text-emerald-300">
+                            {alivePlayerBuildings.length} ({buildingsIntegrityPct}%)
                           </strong>
                         </div>
-                      )}
-                      <div className="flex justify-between px-3 py-2 text-xs">
-                        <span className="text-slate-400">{t.pvoAndRadars}</span>
-                        <strong className="font-mono-tabular text-emerald-300">
-                          {alivePlayerAirDefenses.length}
-                          {(damagedPvosCount > 0 || lowAmmoPvosCount > 0) && (
-                            <span className="text-amber-300">
-                              {' '}
-                              ({damagedPvosCount > 0 ? `${damagedPvosCount} ${t.damagedShort}` : ''}
-                              {damagedPvosCount > 0 && lowAmmoPvosCount > 0 ? ' · ' : ''}
-                              {lowAmmoPvosCount > 0 ? `${lowAmmoPvosCount} ${t.noAmmoShort}` : ''})
-                            </span>
-                          )}
-                        </strong>
-                      </div>
-                      {gameMode === 'ai' && (
+                        {gameMode === 'ai' && (
+                          <div className="flex justify-between px-3 py-2 text-xs">
+                            <span className="text-slate-400">{t.enemyObjectsShort}</span>
+                            <strong className="font-mono-tabular text-rose-300">
+                              {aliveAiEnemyBuildings.length}
+                            </strong>
+                          </div>
+                        )}
                         <div className="flex justify-between px-3 py-2 text-xs">
-                          <span className="text-slate-400">{t.incomeFromObjects}</span>
-                          <strong className="font-mono-tabular text-amber-300">
-                            +${aiIncomePerSec}
-                            {t.perSecShort}
+                          <span className="text-slate-400">{t.pvoAndRadars}</span>
+                          <strong className="font-mono-tabular text-emerald-300">
+                            {alivePlayerAirDefenses.length}
+                            {(damagedPvosCount > 0 || lowAmmoPvosCount > 0) && (
+                              <span className="text-amber-300">
+                                {' '}
+                                ({damagedPvosCount > 0 ? `${damagedPvosCount} ${t.damagedShort}` : ''}
+                                {damagedPvosCount > 0 && lowAmmoPvosCount > 0 ? ' · ' : ''}
+                                {lowAmmoPvosCount > 0 ? `${lowAmmoPvosCount} ${t.noAmmoShort}` : ''})
+                              </span>
+                            )}
                           </strong>
                         </div>
-                      )}
-                      <div className="flex justify-between px-3 py-2 text-xs">
-                        <span className="text-slate-400">{t.alertsDroneMissile}</span>
-                        <strong className="font-mono-tabular">
-                          <span className="text-yellow-300">{stats.droneAlertRaions}</span>
-                          {' / '}
-                          <span className="text-red-400">{stats.missileAlertRaions}</span>
-                        </strong>
+                        {gameMode === 'ai' && (
+                          <div className="flex justify-between px-3 py-2 text-xs">
+                            <span className="text-slate-400">{t.incomeFromObjects}</span>
+                            <strong className="font-mono-tabular text-amber-300">
+                              +${aiIncomePerSec}
+                              {t.perSecShort}
+                            </strong>
+                          </div>
+                        )}
+                        <div className="flex justify-between px-3 py-2 text-xs">
+                          <span className="text-slate-400">{t.alertsDroneMissile}</span>
+                          <strong className="font-mono-tabular">
+                            <span className="text-yellow-300">{stats.droneAlertRaions}</span>
+                            {' / '}
+                            <span className="text-rose-400">{stats.missileAlertRaions}</span>
+                          </strong>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -3955,84 +4244,21 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
         </div>
       )}
 
-      {/* 6. Fixed Bottom Tab Bar (56px, thumb-zone anchor) */}
-      <nav
-        aria-label="Mobile Navigation"
-        className="fixed bottom-0 left-0 right-0 z-30 grid h-14 grid-cols-4 border-t border-white/10 bg-[#0F151E]/98"
-      >
-        <button
-          type="button"
-          onClick={() => openSheet('none')}
-          className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] cursor-pointer ${
-            activeSheet === 'none' ? 'text-sky-300' : 'text-slate-400'
-          }`}
-        >
-          <div className="relative">
-            <MapIcon className="h-5 w-5" />
-            {totalAlerts > 0 && (
-              <span className="absolute -top-1 -right-2.5 font-mono-tabular text-[9px] font-bold text-amber-300">
-                {totalAlerts}
-              </span>
-            )}
-          </div>
-          <span className="text-[10.5px] font-medium">{t.mobileMapTab}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => openSheet('catalog')}
-          className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] cursor-pointer ${
-            activeSheet === 'catalog' ? 'text-sky-300' : 'text-slate-400'
-          }`}
-        >
-          <SlidersHorizontal className="h-5 w-5" />
-          <span className="text-[10.5px] font-medium">{t.mobileTechTab}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => openSheet('telegram')}
-          className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] cursor-pointer ${
-            activeSheet === 'telegram' ? 'text-sky-300' : 'text-slate-400'
-          }`}
-        >
-          <div className="relative">
-            <BellRing className="h-5 w-5" />
-            {totalTelegramUnread > 0 && (
-              <span className="absolute -top-1 -right-3 flex h-4 min-w-4 items-center justify-center rounded bg-[#2AABEE] px-1 font-mono-tabular text-[9px] font-bold text-slate-950">
-                {totalTelegramUnread > 99 ? '99+' : totalTelegramUnread}
-              </span>
-            )}
-          </div>
-          <span className="text-[10.5px] font-medium">{t.mobileTelegramTab}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => openSheet('stats')}
-          className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] cursor-pointer ${
-            activeSheet === 'stats' ? 'text-sky-300' : 'text-slate-400'
-          }`}
-        >
-          <BarChart3 className="h-5 w-5" />
-          <span className="text-[10.5px] font-medium">{t.mobileSummaryTab}</span>
-        </button>
-      </nav>
-
-      {/* 7. Mobile Game Over / Victory Modal */}
+      {/* 7. Mobile & Tablet Game Over / Victory Modal */}
       {gameScreen === 'gameover' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090D12]/80 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090D12]/80 backdrop-blur-xs p-4">
           <div
-            className={`w-full max-w-sm rounded-2xl border bg-[#0F151E] overflow-hidden ${
-              aiOutcome === 'victory' ? 'border-emerald-500/55' : 'border-red-500/50'
+            className={`w-full max-w-sm md:max-w-md rounded-2xl border bg-[#0E1826]/98 shadow-2xl overflow-hidden ${
+              aiOutcome === 'victory' ? 'border-emerald-400/55' : 'border-rose-500/50'
             }`}
           >
-            <div className="flex items-center gap-3 border-b border-white/10 px-4 py-3.5 bg-[#090D12]">
+            <SubmenuChristmasTrim />
+            <div className="flex items-center gap-3 border-b border-white/10 px-4 py-3.5 bg-[#0B131F]">
               <div
                 className={`flex h-10 w-10 items-center justify-center rounded-xl border shrink-0 ${
                   aiOutcome === 'victory'
-                    ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
-                    : 'border-red-500/45 bg-red-500/15 text-red-300'
+                    ? 'border-emerald-400/45 bg-emerald-500/18 text-emerald-300'
+                    : 'border-rose-500/45 bg-rose-500/18 text-rose-300'
                 }`}
               >
                 {aiOutcome === 'victory' ? (
@@ -4044,7 +4270,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               <div>
                 <div
                   className={`text-[11px] font-semibold uppercase tracking-wider ${
-                    aiOutcome === 'victory' ? 'text-emerald-400' : 'text-red-400'
+                    aiOutcome === 'victory' ? 'text-emerald-300' : 'text-rose-400'
                   }`}
                 >
                   {aiOutcome === 'victory' ? t.victorySubtitle : t.defeatSubtitle}
@@ -4055,7 +4281,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               </div>
             </div>
             <div className="p-4 space-y-3.5">
-              <div className="grid grid-cols-2 rounded-xl border border-white/10 bg-[#090D12] divide-x divide-y divide-white/10 text-center">
+              <div className="grid grid-cols-2 rounded-xl border border-white/12 bg-[#0A1320] divide-x divide-y divide-white/10 text-center">
                 <div className="p-2.5">
                   <div className="text-[11px] text-slate-400">{t.wavesRepelled}</div>
                   <div className="font-mono-tabular text-lg font-bold text-sky-300">
@@ -4077,7 +4303,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 <div className="p-2.5">
                   <div className="text-[11px] text-slate-400">{t.simTimeLabel}</div>
                   <div className="font-mono-tabular text-xs font-bold text-amber-300">
-                    {formatSimTimeShort(simTimeMinutes)}
+                    <LiveSimClock mode="time" lang={lang} fallbackMinutes={simTimeMinutes} />
                   </div>
                 </div>
               </div>
@@ -4085,7 +4311,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 <button
                   type="button"
                   onClick={onStartAiAgain}
-                  className="min-h-[48px] flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm cursor-pointer"
+                  className="min-h-[48px] flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm cursor-pointer"
                 >
                   <RotateCcw className="h-4 w-4" />
                   <span>{t.restartShortBtn}</span>
@@ -4093,7 +4319,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 <button
                   type="button"
                   onClick={onReturnToMenu}
-                  className="min-h-[48px] rounded-xl border border-white/15 bg-[#161F2C] text-slate-200 font-semibold text-sm cursor-pointer"
+                  className="min-h-[48px] rounded-xl border border-white/15 bg-[#162233] text-slate-100 font-semibold text-sm cursor-pointer"
                 >
                   {t.toMenuBtn}
                 </button>

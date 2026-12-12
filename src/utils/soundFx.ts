@@ -1269,7 +1269,7 @@ class TacticalSoundEngine {
   }
 
   /**
-   * Multi-layered tactile mechanical switch & modern tactical console UI sounds.
+   * Soft, warm, silky UI interaction tones (gentle marimba/droplet feel, zero harsh high-frequency buzz).
    */
   playUiClick(variant: 'tap' | 'toggle' | 'tab' | 'back' | 'confirm' = 'tap') {
     this.lastUiSoundMs = performance.now();
@@ -1278,163 +1278,86 @@ class TacticalSoundEngine {
     const { ctx, dry } = g;
     const wet = this.reverbNode!;
     const now = ctx.currentTime;
-    const jitter = 0.97 + Math.random() * 0.06;
-    const noiseBuf = this.getUiNoiseBuffer(ctx);
+    const jitter = 0.985 + Math.random() * 0.03;
 
-    // 1. Crisp micro-switch mechanical contact click (filtered burst + 9ms impulse drop)
-    const snap = ctx.createBufferSource();
-    snap.buffer = noiseBuf;
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(
-      (variant === 'confirm'
-        ? 3300
-        : variant === 'toggle'
-          ? 3000
-          : variant === 'tab'
-            ? 2750
-            : variant === 'back'
-              ? 1850
-              : 2550) * jitter,
-      now,
-    );
-    bp.Q.value = 1.9;
+    // 1. Soft rounded cushion body (low-pitched warm sine with gentle attack, no metallic buzz)
+    const body = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    body.type = 'sine';
+    body.frequency.setValueAtTime((variant === 'back' ? 195 : 225) * jitter, now);
+    body.frequency.exponentialRampToValueAtTime((variant === 'back' ? 120 : 145) * jitter, now + 0.042);
+    bodyGain.gain.setValueAtTime(0.0001, now);
+    bodyGain.gain.linearRampToValueAtTime(0.036, now + 0.006);
+    bodyGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.055);
+    body.connect(bodyGain);
+    bodyGain.connect(dry);
+    body.start(now);
+    body.stop(now + 0.06);
 
-    const sg = ctx.createGain();
-    sg.gain.setValueAtTime(variant === 'confirm' ? 0.16 : variant === 'toggle' ? 0.145 : 0.13, now);
-    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.017);
-    snap.connect(bp);
-    bp.connect(sg);
-    sg.connect(dry);
-    snap.start(now, 0, 0.02);
+    const playTone = (
+      freqStart: number,
+      freqEnd: number,
+      delaySec: number,
+      durationSec: number,
+      peakGain: number,
+      wetAmount = 0.22,
+    ) => {
+      const t = now + delaySec;
+      const osc = ctx.createOscillator();
+      const harm = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const harmGain = ctx.createGain();
+      const wetTap = ctx.createGain();
 
-    const tick = ctx.createOscillator();
-    const tg = ctx.createGain();
-    tick.type = 'sine';
-    tick.frequency.setValueAtTime((variant === 'back' ? 1750 : 2500) * jitter, now);
-    tick.frequency.exponentialRampToValueAtTime(340 * jitter, now + 0.011);
-    tg.gain.setValueAtTime(0.095, now);
-    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.013);
-    tick.connect(tg);
-    tg.connect(dry);
-    tick.start(now);
-    tick.stop(now + 0.015);
-
-    // 2. Warm tactile keycap/housing "thock" punch
-    const thock = ctx.createOscillator();
-    const bg = ctx.createGain();
-    thock.type = 'triangle';
-    if (variant === 'confirm') {
-      thock.frequency.setValueAtTime(275 * jitter, now);
-      thock.frequency.exponentialRampToValueAtTime(118 * jitter, now + 0.032);
-      bg.gain.setValueAtTime(0.11, now);
-    } else if (variant === 'back') {
-      thock.frequency.setValueAtTime(260 * jitter, now);
-      thock.frequency.exponentialRampToValueAtTime(92 * jitter, now + 0.038);
-      bg.gain.setValueAtTime(0.095, now);
-    } else {
-      thock.frequency.setValueAtTime((variant === 'tab' ? 290 : 240) * jitter, now);
-      thock.frequency.exponentialRampToValueAtTime(98 * jitter, now + 0.028);
-      bg.gain.setValueAtTime(0.095, now);
-    }
-    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
-    thock.connect(bg);
-    bg.connect(dry);
-    thock.start(now);
-    thock.stop(now + 0.044);
-
-    // 3. Variant signature character
-    if (variant === 'confirm') {
-      // Bright dual-note tactical lock-on chime
-      const notes = [
-        { f: 587.33 * jitter, dt: 0.004, dur: 0.055, vol: 0.075 },
-        { f: 880.0 * jitter, dt: 0.034, dur: 0.09, vol: 0.088 },
-      ];
-      for (const n of notes) {
-        const t = now + n.dt;
-        const osc = ctx.createOscillator();
-        const gNote = ctx.createGain();
-        const wetTap = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(n.f, t);
-        gNote.gain.setValueAtTime(0.001, t);
-        gNote.gain.linearRampToValueAtTime(n.vol, t + 0.005);
-        gNote.gain.exponentialRampToValueAtTime(0.0008, t + n.dur);
-        wetTap.gain.value = 0.22;
-        osc.connect(gNote);
-        gNote.connect(dry);
-        gNote.connect(wetTap);
-        wetTap.connect(wet);
-        osc.start(t);
-        osc.stop(t + n.dur + 0.01);
+      osc.type = 'sine';
+      harm.type = 'sine';
+      osc.frequency.setValueAtTime(freqStart * jitter, t);
+      if (Math.abs(freqEnd - freqStart) > 1) {
+        osc.frequency.exponentialRampToValueAtTime(freqEnd * jitter, t + durationSec * 0.72);
       }
-    } else if (variant === 'toggle') {
-      // Secondary spring relay rebound click (+26ms)
-      const t2 = now + 0.026;
-      const spring = ctx.createBufferSource();
-      spring.buffer = noiseBuf;
-      const bp2 = ctx.createBiquadFilter();
-      bp2.type = 'bandpass';
-      bp2.frequency.setValueAtTime(3600 * jitter, t2);
-      bp2.Q.value = 2.6;
-      const sg2 = ctx.createGain();
-      sg2.gain.setValueAtTime(0.085, t2);
-      sg2.gain.exponentialRampToValueAtTime(0.001, t2 + 0.014);
-      spring.connect(bp2);
-      bp2.connect(sg2);
-      sg2.connect(dry);
-      spring.start(t2, 0.005, 0.016);
 
-      const chirp = ctx.createOscillator();
-      const cg = ctx.createGain();
-      chirp.type = 'sine';
-      chirp.frequency.setValueAtTime(540 * jitter, t2);
-      chirp.frequency.exponentialRampToValueAtTime(790 * jitter, t2 + 0.022);
-      cg.gain.setValueAtTime(0.055, t2);
-      cg.gain.exponentialRampToValueAtTime(0.001, t2 + 0.026);
-      chirp.connect(cg);
-      cg.connect(dry);
-      chirp.start(t2);
-      chirp.stop(t2 + 0.03);
+      // Very gentle warm octave halo
+      harm.frequency.setValueAtTime(freqStart * 2 * jitter, t);
+      harmGain.gain.value = 0.14;
+
+      // Soft 7ms fade-in prevents any sharp transient click
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(peakGain, t + 0.007);
+      gain.gain.exponentialRampToValueAtTime(0.0005, t + durationSec);
+
+      wetTap.gain.value = wetAmount;
+
+      osc.connect(gain);
+      harm.connect(harmGain);
+      harmGain.connect(gain);
+      gain.connect(dry);
+      gain.connect(wetTap);
+      wetTap.connect(wet);
+
+      osc.start(t);
+      harm.start(t);
+      osc.stop(t + durationSec + 0.015);
+      harm.stop(t + durationSec + 0.015);
+    };
+
+    // 2. Variant musical character
+    if (variant === 'confirm') {
+      // Gentle, uplifting two-note marimba chime (C5 -> G5)
+      playTone(523.25, 523.25, 0, 0.085, 0.04, 0.26);
+      playTone(783.99, 783.99, 0.036, 0.125, 0.044, 0.3);
+    } else if (variant === 'toggle') {
+      // Delicate two-step felt switch bloom
+      playTone(466.16, 493.88, 0, 0.055, 0.032, 0.18);
+      playTone(698.46, 698.46, 0.024, 0.075, 0.028, 0.22);
     } else if (variant === 'tab') {
-      // Crisp glass-like precision selector pip
-      const pip = ctx.createOscillator();
-      const pg = ctx.createGain();
-      pip.type = 'sine';
-      pip.frequency.setValueAtTime(700 * jitter, now);
-      pip.frequency.exponentialRampToValueAtTime(1060 * jitter, now + 0.026);
-      pg.gain.setValueAtTime(0.052, now);
-      pg.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
-      pip.connect(pg);
-      pg.connect(dry);
-      pip.start(now);
-      pip.stop(now + 0.036);
+      // Smooth warm kalimba tab glide
+      playTone(587.33, 659.25, 0, 0.072, 0.035, 0.22);
     } else if (variant === 'back') {
-      // Soft descending detent tone
-      const backTone = ctx.createOscillator();
-      const btg = ctx.createGain();
-      backTone.type = 'sine';
-      backTone.frequency.setValueAtTime(460 * jitter, now);
-      backTone.frequency.exponentialRampToValueAtTime(215 * jitter, now + 0.044);
-      btg.gain.setValueAtTime(0.058, now);
-      btg.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
-      backTone.connect(btg);
-      btg.connect(dry);
-      backTone.start(now);
-      backTone.stop(now + 0.052);
+      // Calm gentle descending wood tap
+      playTone(440.0, 329.63, 0, 0.078, 0.033, 0.18);
     } else {
-      // Subtle crisp crystalline overtone pop on general tap
-      const sheen = ctx.createOscillator();
-      const shg = ctx.createGain();
-      sheen.type = 'sine';
-      sheen.frequency.setValueAtTime(860 * jitter, now);
-      sheen.frequency.exponentialRampToValueAtTime(1140 * jitter, now + 0.018);
-      shg.gain.setValueAtTime(0.036, now);
-      shg.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
-      sheen.connect(shg);
-      shg.connect(dry);
-      sheen.start(now);
-      sheen.stop(now + 0.025);
+      // Soft silky water-drop tap
+      playTone(510, 560, 0, 0.062, 0.033, 0.2);
     }
   }
 
@@ -1484,19 +1407,20 @@ class TacticalSoundEngine {
     const { ctx, dry } = g;
     const now = ctx.currentTime;
 
-    // Tactile muted double mechanical thud (non-annoying error feedback)
-    for (const dt of [0, 0.075]) {
+    // Gentle muted soft wooden double tap (calm unavailable feedback)
+    for (const dt of [0, 0.08]) {
       const thud = ctx.createOscillator();
       const gain = ctx.createGain();
-      thud.type = 'triangle';
-      thud.frequency.setValueAtTime(dt === 0 ? 155 : 122, now + dt);
-      thud.frequency.exponentialRampToValueAtTime(68, now + dt + 0.055);
-      gain.gain.setValueAtTime(0.09, now + dt);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + dt + 0.06);
+      thud.type = 'sine';
+      thud.frequency.setValueAtTime(dt === 0 ? 185 : 148, now + dt);
+      thud.frequency.exponentialRampToValueAtTime(98, now + dt + 0.06);
+      gain.gain.setValueAtTime(0.0001, now + dt);
+      gain.gain.linearRampToValueAtTime(0.045, now + dt + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0006, now + dt + 0.072);
       thud.connect(gain);
       gain.connect(dry);
       thud.start(now + dt);
-      thud.stop(now + dt + 0.065);
+      thud.stop(now + dt + 0.08);
     }
   }
 
@@ -2167,6 +2091,255 @@ class TacticalSoundEngine {
       gg.connect(wet);
       glitz.start(t);
       glitz.stop(t + 0.18);
+    }
+  }
+
+  /**
+   * Playful gift-ribbon pop, sleigh-bell jingle, and cozy winter music-box melody
+   * when opening a winter holiday greeting postcard gift crate.
+   */
+  playWinterPostcardSound(theme: 'st_nicholas' | 'new_year' | 'winter_christmas' = 'new_year') {
+    this.lastUiSoundMs = performance.now();
+    const g = this.ensureGraph();
+    if (!g) return;
+    const { ctx, dry } = g;
+    const wet = this.reverbNode!;
+    const now = ctx.currentTime;
+
+    // 1. Crisp gift-box pop + confetti flutter burst
+    const popOsc = ctx.createOscillator();
+    const popGain = ctx.createGain();
+    popOsc.type = 'triangle';
+    popOsc.frequency.setValueAtTime(220, now);
+    popOsc.frequency.exponentialRampToValueAtTime(64, now + 0.08);
+    popGain.gain.setValueAtTime(0.24, now);
+    popGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    popOsc.connect(popGain);
+    popGain.connect(dry);
+    popGain.connect(wet);
+    popOsc.start(now);
+    popOsc.stop(now + 0.095);
+
+    const snapSrc = ctx.createBufferSource();
+    snapSrc.buffer = this.createWhiteNoiseBuffer(ctx, 0.3);
+    const snapFilter = ctx.createBiquadFilter();
+    snapFilter.type = 'bandpass';
+    snapFilter.frequency.setValueAtTime(2000, now);
+    snapFilter.frequency.exponentialRampToValueAtTime(5200, now + 0.12);
+    snapFilter.Q.value = 0.9;
+    const snapGain = ctx.createGain();
+    snapGain.gain.setValueAtTime(0.19, now);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    snapSrc.connect(snapFilter);
+    snapFilter.connect(snapGain);
+    snapGain.connect(dry);
+    snapGain.connect(wet);
+    snapSrc.start(now);
+
+    // 2. Sleigh bells triple shimmer
+    [0.02, 0.09, 0.16].forEach((offset, idx) => {
+      const t = now + offset;
+      const bellSrc = ctx.createOscillator();
+      const bellMod = ctx.createOscillator();
+      const bg = ctx.createGain();
+      bellSrc.type = 'sine';
+      bellSrc.frequency.setValueAtTime(4650 + idx * 340, t);
+      bellMod.type = 'sine';
+      bellMod.frequency.setValueAtTime(5180 + idx * 290, t);
+      bg.gain.setValueAtTime(0.001, t);
+      bg.gain.linearRampToValueAtTime(0.028, t + 0.006);
+      bg.gain.exponentialRampToValueAtTime(0.0005, t + 0.14);
+      bellSrc.connect(bg);
+      bellMod.connect(bg);
+      bg.connect(wet);
+      bellSrc.start(t);
+      bellMod.start(t);
+      bellSrc.stop(t + 0.16);
+      bellMod.stop(t + 0.16);
+    });
+
+    // 3. Recognizable festive music-box motif per postcard theme
+    const melody: Array<{ freq: number; dt: number; dur: number; vol: number }> =
+      theme === 'st_nicholas'
+        ? [
+            // Shchedryk / Carol of the Bells warm chime motif (G5-F#5-G5-E5 · G5-B5)
+            { freq: 783.99, dt: 0.06, dur: 0.28, vol: 0.12 },
+            { freq: 739.99, dt: 0.18, dur: 0.2, vol: 0.105 },
+            { freq: 783.99, dt: 0.28, dur: 0.22, vol: 0.115 },
+            { freq: 659.25, dt: 0.39, dur: 0.38, vol: 0.125 },
+            { freq: 783.99, dt: 0.56, dur: 0.26, vol: 0.12 },
+            { freq: 987.77, dt: 0.7, dur: 0.65, vol: 0.14 },
+          ]
+        : theme === 'winter_christmas'
+          ? [
+              // We Wish You a Merry Christmas sparkle motif (D5-G5-G5-A5-G5-F#5-E5)
+              { freq: 587.33, dt: 0.06, dur: 0.24, vol: 0.115 },
+              { freq: 783.99, dt: 0.18, dur: 0.26, vol: 0.125 },
+              { freq: 783.99, dt: 0.32, dur: 0.2, vol: 0.115 },
+              { freq: 880.0, dt: 0.42, dur: 0.2, vol: 0.125 },
+              { freq: 783.99, dt: 0.52, dur: 0.2, vol: 0.115 },
+              { freq: 739.99, dt: 0.62, dur: 0.22, vol: 0.11 },
+              { freq: 659.25, dt: 0.73, dur: 0.65, vol: 0.135 },
+            ]
+          : [
+              // Jingle Bells New Year motif (E5-E5-E5 · E5-G5-C5-D5-E5)
+              { freq: 659.25, dt: 0.05, dur: 0.22, vol: 0.12 },
+              { freq: 659.25, dt: 0.17, dur: 0.22, vol: 0.12 },
+              { freq: 659.25, dt: 0.29, dur: 0.32, vol: 0.13 },
+              { freq: 783.99, dt: 0.46, dur: 0.24, vol: 0.135 },
+              { freq: 523.25, dt: 0.59, dur: 0.24, vol: 0.125 },
+              { freq: 587.33, dt: 0.71, dur: 0.22, vol: 0.12 },
+              { freq: 659.25, dt: 0.83, dur: 0.68, vol: 0.145 },
+            ];
+
+    for (const n of melody) {
+      const t = now + n.dt;
+      const tone = ctx.createOscillator();
+      const overtone = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const overGain = ctx.createGain();
+      const wetTap = ctx.createGain();
+
+      tone.type = 'sine';
+      tone.frequency.setValueAtTime(n.freq, t);
+      overtone.type = 'triangle';
+      overtone.frequency.setValueAtTime(n.freq * 2, t);
+      overGain.gain.value = 0.2;
+
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(n.vol, t + 0.009);
+      gain.gain.exponentialRampToValueAtTime(0.0007, t + n.dur);
+
+      wetTap.gain.value = 0.48;
+      tone.connect(gain);
+      overtone.connect(overGain);
+      overGain.connect(gain);
+      gain.connect(dry);
+      gain.connect(wetTap);
+      wetTap.connect(wet);
+
+      tone.start(t);
+      overtone.start(t);
+      tone.stop(t + n.dur + 0.03);
+      overtone.stop(t + n.dur + 0.03);
+    }
+  }
+
+  /**
+   * Plays a crisp musical glockenspiel & sleigh-bell note when tapping
+   * a bulb on the interactive Christmas menu garland.
+   */
+  playHolidayBulbChime(noteIdx = 0) {
+    this.lastUiSoundMs = performance.now();
+    const g = this.ensureGraph();
+    if (!g) return;
+    const { ctx, dry } = g;
+    const wet = this.reverbNode!;
+    const now = ctx.currentTime;
+
+    // Bright C-major / Jingle Bells holiday scale
+    const scale = [
+      659.25, // E5
+      659.25, // E5
+      659.25, // E5
+      783.99, // G5
+      523.25, // C5
+      587.33, // D5
+      659.25, // E5
+      698.46, // F5
+      880.0, // A5
+      1046.5, // C6
+    ];
+    const hz = scale[Math.abs(Math.floor(noteIdx)) % scale.length];
+
+    const osc = ctx.createOscillator();
+    const overtone = ctx.createOscillator();
+    const ng = ctx.createGain();
+    const og = ctx.createGain();
+    const wetTap = ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(hz, now);
+    overtone.type = 'triangle';
+    overtone.frequency.setValueAtTime(hz * 2, now);
+    og.gain.value = 0.24;
+
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.14, now + 0.008);
+    ng.gain.exponentialRampToValueAtTime(0.0006, now + 0.48);
+
+    wetTap.gain.value = 0.45;
+    osc.connect(ng);
+    overtone.connect(og);
+    og.connect(ng);
+    ng.connect(dry);
+    ng.connect(wetTap);
+    wetTap.connect(wet);
+
+    osc.start(now);
+    overtone.start(now);
+    osc.stop(now + 0.52);
+    overtone.stop(now + 0.52);
+
+    // Subtle metallic sleigh bell tick
+    const jingle = ctx.createOscillator();
+    const jg = ctx.createGain();
+    jingle.type = 'sine';
+    jingle.frequency.setValueAtTime(4800 + (noteIdx % 4) * 280, now);
+    jg.gain.setValueAtTime(0.015, now);
+    jg.gain.exponentialRampToValueAtTime(0.0004, now + 0.09);
+    jingle.connect(jg);
+    jg.connect(wet);
+    jingle.start(now);
+    jingle.stop(now + 0.1);
+  }
+
+  /**
+   * Joyful sleigh-bell arpeggio played when clicking Santa's flying sleigh.
+   */
+  playSantaSleighChime() {
+    this.lastUiSoundMs = performance.now();
+    const g = this.ensureGraph();
+    if (!g) return;
+    const { ctx, dry } = g;
+    const wet = this.reverbNode!;
+    const now = ctx.currentTime;
+
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+    notes.forEach((hz, idx) => {
+      const t = now + idx * 0.055;
+      const osc = ctx.createOscillator();
+      const ng = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, t);
+      ng.gain.setValueAtTime(0.001, t);
+      ng.gain.linearRampToValueAtTime(0.11, t + 0.008);
+      ng.gain.exponentialRampToValueAtTime(0.0006, t + 0.45);
+      osc.connect(ng);
+      ng.connect(dry);
+      ng.connect(wet);
+      osc.start(t);
+      osc.stop(t + 0.48);
+    });
+
+    // Double sleigh-bell shake
+    for (const dt of [0, 0.13]) {
+      const t = now + dt;
+      const bellNoise = ctx.createBufferSource();
+      bellNoise.buffer = this.getUiNoiseBuffer(ctx);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 6400;
+      bp.Q.value = 2.2;
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.001, t);
+      sg.gain.linearRampToValueAtTime(0.045, t + 0.008);
+      sg.gain.exponentialRampToValueAtTime(0.0005, t + 0.12);
+      bellNoise.connect(bp);
+      bp.connect(sg);
+      sg.connect(dry);
+      sg.connect(wet);
+      bellNoise.start(t, 0, 0.13);
     }
   }
 

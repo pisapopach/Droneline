@@ -2,6 +2,7 @@ export type MunitionId =
   | 'shahed-136'
   | 'shahed-238'
   | 'geran-5'
+  | 'geran-5-k5k'
   | 'banderol'
   | 'kalibr'
   | 'iskander'
@@ -11,6 +12,7 @@ export type MunitionId =
   | 'su57-kab'
   | 'kab'
   | 'lyutyi'
+  | 'fp-1'
   | 'bober'
   | 'palyanytsya'
   | 'peklo'
@@ -46,7 +48,8 @@ export type AirDefenseId =
   | 'buk-m3'
   | 's300vm'
   | 's400'
-  | 'ru-radar';
+  | 'ru-radar'
+  | 'ru-mg-pickup';
 
 export type BuildingId =
   | 'residential'
@@ -196,7 +199,26 @@ export const MUNITIONS: MunitionSpec[] = [
     cost: 300,
     accentColor: '#F43F5E',
     exhaustColor: '#38BDF8',
-    summary: 'Нормальная схема (крыло 5.5 м, ТРД Telefly, БЧ 90 кг, скорость 600 км/ч)',
+    summary: 'Прямое крыло (6.5×3.2 м), Н-хвост, ТРД Telefly, БЧ 90 кг, высота 5 км, до 600 км/ч',
+  },
+  {
+    id: 'geran-5-k5k',
+    name: 'Герань-5 К5-К',
+    shortName: 'Герань-5 К5-К',
+    category: 'Реактивный БПЛА',
+    launcherName: 'Пусковая платформа «Герань-5 К5-К»',
+    profile: 'jet-drone',
+    faction: 'RU',
+    canFlyLow: true,
+    realSpeedKmh: 1000,
+    simSpeedKmPerSec: 26,
+    maxAmmo: 4,
+    damage: 52,
+    blastRadiusKm: 13,
+    cost: 360,
+    accentColor: '#E11D48',
+    exhaustColor: '#38BDF8',
+    summary: 'Крылатая схема К5-К (4×3 м), верхнеплан, ТРД-200, ТББЧ-90 (90 кг), высота 6 км, до 1000 км/ч',
   },
   {
     id: 'banderol',
@@ -370,6 +392,26 @@ export const MUNITIONS: MunitionSpec[] = [
     accentColor: '#38BDF8',
     exhaustColor: '#FDE047',
     summary: 'Украинский дальнобойный дрон-камикадзе, ставится только в Украине',
+  },
+  {
+    id: 'fp-1',
+    name: 'БПЛА «FP-1»',
+    shortName: 'FP-1',
+    category: 'Украинский БПЛА',
+    launcherName: 'Мобильная ПУ ВСУ «FP-1»',
+    profile: 'prop-drone',
+    faction: 'UA',
+    allowedTerritory: 'UA',
+    canFlyLow: true,
+    realSpeedKmh: 205,
+    simSpeedKmPerSec: 11.5,
+    maxAmmo: 6,
+    damage: 38,
+    blastRadiusKm: 10,
+    cost: 210,
+    accentColor: '#38BDF8',
+    exhaustColor: '#FACC15',
+    summary: 'Украинский ударный БПЛА (размах 6 м, БЧ до 60 кг, до 2600 км, старт с грузовика)',
   },
   {
     id: 'bober',
@@ -845,6 +887,23 @@ export const AIR_DEFENSE_SYSTEMS: AirDefenseSpec[] = [
     isRadar: true,
     accentColor: '#22D3EE',
     summary: 'Раскрывает низколетящие Шахеды для всех ППО и расширяет радиус захвата (+45%)',
+  },
+  {
+    id: 'ru-mg-pickup',
+    faction: 'RU',
+    name: 'МВГ РФ «Пикап + ЗУ/Пулемёт»',
+    shortName: 'МВГ РФ',
+    category: 'ПВО РФ · Передовой пост',
+    rangeKm: 32,
+    maxAmmo: 180,
+    maxHp: 35,
+    cost: 150,
+    interceptorSpeedKmPerSec: 130,
+    cooldownSec: 3.4,
+    isGun: true,
+    isMobile: false,
+    accentColor: '#FB923C',
+    summary: 'Лёгкий передовой расчёт ПВО на пикапе против дронов-камикадзе и разведчиков (180 патр., перезарядка 3.4 с)',
   },
   {
     id: 'osa',

@@ -37,6 +37,10 @@ export interface PlannerPvoLike {
   ammo: number;
   isAi?: boolean;
   isRevealed?: boolean;
+  intelStale?: boolean;
+  reconDestroyedConfirmed?: boolean;
+  lastSeenLat?: number;
+  lastSeenLng?: number;
   isRevealedToAi?: boolean;
   isDecoy?: boolean;
   decoyPopped?: boolean;
@@ -92,8 +96,10 @@ export interface AiRoutePlanResult {
 
 /**
  * Builds active enemy PVO threat circles for a specific launcher & munition,
- * matching radar boost (+45%), ATBM rules, and symmetrical Fog-of-War visibility in AI mode
- * (only PVOs discovered by reconnaissance are included in 'ai' mode).
+ * matching radar boost (+45%), ATBM rules, and symmetrical Fog-of-War visibility in AI mode:
+ * - In AI mode for player launches, relies strictly on recon intel (`isRevealed`, `lastSeenLat/Lng`,
+ *   `reconDestroyedConfirmed`) so unverified dead or relocated PVOs still appear as stale threats
+ *   until recon re-checks their old spot.
  */
 export function buildThreateningPvoCircles(
   launcher: PlannerLauncherLike,
@@ -103,29 +109,40 @@ export function buildThreateningPvoCircles(
   const mSpec = MUNITION_BY_ID[launcher.munitionId];
   const isBallistic = mSpec.profile === 'ballistic';
   const isPlayerPlanner = !launcher.isAi;
-  const activeRadars = airDefenses.filter(
-    (r) =>
-      AIR_DEFENSE_BY_ID[r.airDefenseId].isRadar &&
-      r.hp > 0 &&
-      !(
-        gameMode === 'ai' &&
-        ((isPlayerPlanner && Boolean(r.isAi) && !r.isRevealed) ||
-          (!isPlayerPlanner && !r.isAi && !r.isRevealedToAi))
-      ),
-  );
+  const activeRadars = airDefenses.filter((r) => {
+    if (!AIR_DEFENSE_BY_ID[r.airDefenseId].isRadar) return false;
+    if (gameMode === 'ai' && isPlayerPlanner && r.isAi) {
+      return Boolean(r.isRevealed) && !r.reconDestroyedConfirmed;
+    }
+    if (r.hp <= 0) return false;
+    if (gameMode === 'ai' && !isPlayerPlanner && !r.isAi && !r.isRevealedToAi) {
+      return false;
+    }
+    return true;
+  });
 
   const circles: ThreatPvoCircle[] = [];
   for (const p of airDefenses) {
-    if (p.hp <= 0 || p.ammo <= 0 || p.decoyPopped) continue;
+    if (p.decoyPopped) continue;
     const pSpec = AIR_DEFENSE_BY_ID[p.airDefenseId];
     if (pSpec.isRadar) continue;
 
+    let threatLat = p.lat;
+    let threatLng = p.lng;
+
     if (gameMode === 'ai') {
       if (Boolean(launcher.isAi) === Boolean(p.isAi)) continue;
-      // Neither player nor AI route planner can dodge hidden Fog-of-War enemy PVOs before recon finds them
-      if (isPlayerPlanner && p.isAi && !p.isRevealed) continue;
-      if (!isPlayerPlanner && !p.isAi && !p.isRevealedToAi) continue;
+      if (isPlayerPlanner && p.isAi) {
+        // Player planner only knows what recon saw; unverified destroyed/relocated PVOs stay as threats until checked
+        if (!p.isRevealed || p.reconDestroyedConfirmed) continue;
+        threatLat = p.lastSeenLat ?? p.lat;
+        threatLng = p.lastSeenLng ?? p.lng;
+      } else {
+        if (p.hp <= 0 || p.ammo <= 0) continue;
+        if (!isPlayerPlanner && !p.isAi && !p.isRevealedToAi) continue;
+      }
     } else {
+      if (p.hp <= 0 || p.ammo <= 0) continue;
       const pvoFaction = pSpec.faction ?? 'UA';
       if (mSpec.faction === pvoFaction) continue;
     }
@@ -140,17 +157,29 @@ export function buildThreateningPvoCircles(
       continue;
     }
 
-    const linkedRadar = activeRadars.some(
-      (r) =>
-        (gameMode !== 'ai' || Boolean(r.isAi) === Boolean(p.isAi)) &&
-        haversineDistanceKm(p.lat, p.lng, r.lat, r.lng) <=
-          AIR_DEFENSE_BY_ID[r.airDefenseId].rangeKm + pSpec.rangeKm,
-    );
+    const linkedRadar = activeRadars.some((r) => {
+      const rLat = gameMode === 'ai' && isPlayerPlanner && r.isAi ? (r.lastSeenLat ?? r.lat) : r.lat;
+      const rLng = gameMode === 'ai' && isPlayerPlanner && r.isAi ? (r.lastSeenLng ?? r.lng) : r.lng;
+      return (
+        (gameMode === 'ai'
+          ? Boolean(r.isAi) === Boolean(p.isAi)
+          : (AIR_DEFENSE_BY_ID[r.airDefenseId].faction ?? 'UA') === (pSpec.faction ?? 'UA')) &&
+        haversineDistanceKm(threatLat, threatLng, rLat, rLng) <=
+          AIR_DEFENSE_BY_ID[r.airDefenseId].rangeKm
+      );
+    });
+
+    if (gameMode === 'sandbox' || !isPlayerPlanner) {
+      if (!linkedRadar) continue;
+    }
+
+    // If recon spotted an AI PVO whose rear radar is still hidden in FoW, evade its organic range;
+    // if its radar was also spotted, evade its boosted +45% radar-assisted range.
     const effectiveRangeKm = linkedRadar ? Math.round(pSpec.rangeKm * 1.45) : pSpec.rangeKm;
     circles.push({
       id: p.id,
-      lat: p.lat,
-      lng: p.lng,
+      lat: threatLat,
+      lng: threatLng,
       radiusKm: effectiveRangeKm,
       weight: pSpec.isGun ? 0.85 : 1.0,
     });
@@ -742,10 +771,30 @@ export function computeDynamicMidFlightBypass(
   maxRangeKm?: number,
   remainingRangeKm?: number,
   preferSide?: -1 | 1,
+  allowStraighten = false,
 ): RouteCoord[] | null {
-  if (remainingWaypoints.length === 0 || pvoCircles.length === 0) return null;
+  if (remainingWaypoints.length === 0) return null;
 
   const finalDest = remainingWaypoints[remainingWaypoints.length - 1];
+
+  if (pvoCircles.length === 0) {
+    if (!allowStraighten || remainingWaypoints.length < 2) return null;
+    const directDist = haversineDistanceKm(currentPos.lat, currentPos.lng, finalDest.lat, finalDest.lng);
+    let curChainKm = 0;
+    let prev = currentPos;
+    for (const wp of remainingWaypoints) {
+      curChainKm += haversineDistanceKm(prev.lat, prev.lng, wp.lat, wp.lng);
+      prev = wp;
+    }
+    if (
+      curChainKm - directDist >= 6 &&
+      (!remainingRangeKm || directDist <= remainingRangeKm) &&
+      isFlightPathAllowed(currentPos.lat, currentPos.lng, finalDest.lat, finalDest.lng)
+    ) {
+      return [finalDest];
+    }
+    return null;
+  }
 
   // Prune intermediate corridor waypoints (never the final destination) that sit inside a newly revealed PVO
   const cleanWps: RouteCoord[] = [];
@@ -794,7 +843,30 @@ export function computeDynamicMidFlightBypass(
     segStart = segEnd;
   }
 
-  if (!hitsAhead) return null;
+  if (!hitsAhead) {
+    if (!allowStraighten || remainingWaypoints.length < 2) return null;
+    const directExposure = measureChainExposureKm(currentPos, [finalDest], pvoCircles);
+    const directDist = haversineDistanceKm(currentPos.lat, currentPos.lng, finalDest.lat, finalDest.lng);
+    let curChainKm = 0;
+    let prev = currentPos;
+    for (const wp of remainingWaypoints) {
+      curChainKm += haversineDistanceKm(prev.lat, prev.lng, wp.lat, wp.lng);
+      prev = wp;
+    }
+    if (
+      directExposure <= 0.1 &&
+      curChainKm - directDist >= 6 &&
+      (!remainingRangeKm || directDist <= remainingRangeKm) &&
+      isFlightPathAllowed(currentPos.lat, currentPos.lng, finalDest.lat, finalDest.lng)
+    ) {
+      const locDirect = toLocalSD(forwardRef, finalDest);
+      const lenDirect = Math.hypot(locDirect.s, locDirect.d);
+      if (lenDirect >= 1 && locDirect.s / lenDirect >= 0.25) {
+        return [finalDest];
+      }
+    }
+    return null;
+  }
 
   const replan = computeAiEvadePvoRoute(
     currentPos,
