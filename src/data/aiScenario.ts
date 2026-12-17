@@ -14,7 +14,6 @@ import {
   type BuildingId,
   type MunitionId,
 } from './munitions';
-import { isGeran5Unlocked } from '../utils/holidayUnlock';
 import {
   computeBearingDeg,
   haversineDistanceKm,
@@ -194,10 +193,67 @@ const AI_STANDOFF_LAUNCH_POINTS: Record<
 > = {
   savasleyka: { aircraftId: 'mig31k', launchPoint: { lat: 52.85, lng: 41.2 } },
   engels: { aircraftId: 'tu95', launchPoint: { lat: 51.35, lng: 43.4 } },
-  shaykovka: { aircraftId: 'tu22m3', launchPoint: { lat: 53.1, lng: 34.8 } },
-  baltimore: { aircraftId: 'su57-x69', launchPoint: { lat: 51.1, lng: 38.2 } },
-  mozdok: { aircraftId: 'tu22m3', launchPoint: { lat: 45.6, lng: 42.1 } },
+  shaykovka: { aircraftId: 'tu22m3', launchPoint: { lat: 52.35, lng: 34.15 } },
+  baltimore: { aircraftId: 'su57-x69', launchPoint: { lat: 50.55, lng: 36.45 } },
+  mozdok: { aircraftId: 'tu22m3', launchPoint: { lat: 46.25, lng: 36.85 } },
 };
+
+function pickTargetWithinRange<T extends { lat: number; lng: number }>(
+  originLat: number,
+  originLng: number,
+  candidates: T[],
+  maxRangeKm?: number,
+): T | null {
+  if (candidates.length === 0) return null;
+  if (!maxRangeKm) {
+    return candidates[Math.floor(Math.random() * candidates.length)];
+  }
+  const safeKm = maxRangeKm * 0.84;
+  const within = candidates.filter(
+    (c) => haversineDistanceKm(originLat, originLng, c.lat, c.lng) <= safeKm,
+  );
+  if (within.length > 0) {
+    return within[Math.floor(Math.random() * within.length)];
+  }
+  let closest = candidates[0];
+  let minDist = haversineDistanceKm(originLat, originLng, closest.lat, closest.lng);
+  for (let i = 1; i < candidates.length; i++) {
+    const d = haversineDistanceKm(originLat, originLng, candidates[i].lat, candidates[i].lng);
+    if (d < minDist) {
+      minDist = d;
+      closest = candidates[i];
+    }
+  }
+  return closest;
+}
+
+function pickOriginForTarget(
+  origins: AiLaunchOrigin[],
+  targetLat: number,
+  targetLng: number,
+  maxRangeKm?: number,
+): AiLaunchOrigin {
+  if (!maxRangeKm) {
+    return origins[Math.floor(Math.random() * Math.min(2, origins.length))];
+  }
+  const safeKm = maxRangeKm * 0.84;
+  const inRange = origins.filter(
+    (o) => haversineDistanceKm(o.lat, o.lng, targetLat, targetLng) <= safeKm,
+  );
+  if (inRange.length > 0) {
+    return inRange[Math.floor(Math.random() * inRange.length)];
+  }
+  let best = origins[0];
+  let bestDist = haversineDistanceKm(best.lat, best.lng, targetLat, targetLng);
+  for (let i = 1; i < origins.length; i++) {
+    const d = haversineDistanceKm(origins[i].lat, origins[i].lng, targetLat, targetLng);
+    if (d < bestDist) {
+      bestDist = d;
+      best = origins[i];
+    }
+  }
+  return best;
+}
 
 const SAFE_CORRIDOR_WAYPOINTS: Array<{ lat: number; lng: number }> = [
   { lat: 50.65, lng: 32.15 },
@@ -401,9 +457,28 @@ export function generateAiWaveOrders(
     }
   }
 
+  const warheadChoices: MunitionId[] = [];
   for (let i = 0; i < shahedCount; i++) {
-    const canJet = waveNumber >= 2 && (i === shahedCount - 1 || waveType !== 'daily');
-    const isJet = canJet && Math.random() < (waveType === 'daily' ? 0.28 : 0.38);
+    let pick: MunitionId = 'shahed-136';
+    if (shahedCount >= 2 && i === 0) {
+      // Vanguard bait drone ahead of strike group to trigger/drain PVO
+      pick = Math.random() < 0.55 ? 'parodya' : 'gerbera-foam';
+    } else if (shahedCount >= 4 && i === 1 && Math.random() < 0.65) {
+      pick = Math.random() < 0.45 ? 'gerbera-foam' : Math.random() < 0.5 ? 'gerbera-2-foam' : 'parodya';
+    } else if (waveNumber >= 2) {
+      const r = Math.random();
+      if (r < 0.24) pick = 'harpy-a1';
+      else if (r < 0.44) pick = 'gerbera-2';
+      else if (r < 0.62) pick = 'gerbera-warhead';
+      else if (r < 0.8) pick = 'shahed-238';
+      else pick = 'shahed-136';
+    } else {
+      pick = Math.random() < 0.45 ? 'gerbera-warhead' : 'shahed-136';
+    }
+    warheadChoices.push(pick);
+  }
+
+  for (let i = 0; i < warheadChoices.length; i++) {
     const altCfg =
       waveNumber === 1 && i === 0
         ? {
@@ -413,7 +488,7 @@ export function generateAiWaveOrders(
           }
         : randomShahedAltitude();
     plan.push({
-      munitionId: isJet ? 'shahed-238' : 'shahed-136',
+      munitionId: warheadChoices[i],
       ...altCfg,
     });
   }
@@ -458,9 +533,32 @@ export function generateAiWaveOrders(
       return;
     }
 
-    const isDrone = item.munitionId === 'shahed-136' || item.munitionId === 'shahed-238';
-    const originIdx = idx % Math.min(2, waveOrigins.length);
-    const baseOrigin = waveOrigins[originIdx];
+    const itemSpec = MUNITION_BY_ID[item.munitionId];
+    const isDrone = itemSpec.profile === 'prop-drone' || itemSpec.profile === 'jet-drone';
+    const isBaitDrone = Boolean(itemSpec.noWarhead);
+    const originSeed = waveOrigins[idx % Math.min(2, waveOrigins.length)];
+    const baseOrigin = itemSpec.maxRangeKm
+      ? pickOriginForTarget(waveOrigins, targetLat, targetLng, itemSpec.maxRangeKm)
+      : originSeed;
+    if (
+      itemSpec.maxRangeKm &&
+      haversineDistanceKm(baseOrigin.lat, baseOrigin.lng, targetLat, targetLng) >
+        itemSpec.maxRangeKm * 0.88 &&
+      buildings.length > 0 &&
+      !shouldTargetPvo
+    ) {
+      const reachableBldg = pickTargetWithinRange(
+        baseOrigin.lat,
+        baseOrigin.lng,
+        buildings,
+        itemSpec.maxRangeKm,
+      );
+      if (reachableBldg) {
+        targetLat = reachableBldg.lat;
+        targetLng = reachableBldg.lng;
+        targetBuildingId = reachableBldg.id;
+      }
+    }
     const groupKey = `${baseOrigin.id}_${item.munitionId}`;
 
     let assignedLauncher = launcherMap.get(groupKey);
@@ -489,6 +587,7 @@ export function generateAiWaveOrders(
 
     if (route) {
       assignedLauncher.ammo += 1;
+      const baseDelay = isBaitDrone ? 1.4 : isDrone ? 3.8 : 4.2;
       orders.push({
         launcherId: assignedLauncher.id,
         munitionId: item.munitionId,
@@ -499,7 +598,7 @@ export function generateAiWaveOrders(
         waypoints: route,
         targetBuildingId,
         targetPvoId,
-        delaySec: 2.8 + idx * (isDrone ? 1.3 : 1.0),
+        delaySec: baseDelay + idx * (isBaitDrone ? 0.85 : isDrone ? 1.25 : 1.0),
         originName: assignedLauncher.originName,
       });
     }
@@ -611,7 +710,14 @@ export function generateAiWaveOrders(
       const sortieCfg = AI_STANDOFF_LAUNCH_POINTS[chosenPresetId];
       if (!sortieCfg) continue;
       const acSpec = RUSSIAN_AIRCRAFT_BY_ID[sortieCfg.aircraftId];
-      const chosenBldg = buildings[Math.floor(Math.random() * buildings.length)];
+      const mSpec = MUNITION_BY_ID[acSpec.missileId];
+      const chosenBldg =
+        pickTargetWithinRange(
+          sortieCfg.launchPoint.lat,
+          sortieCfg.launchPoint.lng,
+          buildings,
+          mSpec.kabMaxRangeKm ?? mSpec.maxRangeKm,
+        ) ?? buildings[0];
       const mRoute = buildDynamicAiRedirectWaypoints(
         sortieCfg.launchPoint.lat,
         sortieCfg.launchPoint.lng,
@@ -632,7 +738,13 @@ export function generateAiWaveOrders(
       }
     }
     const carrier = banderolCarriers[waveNumber % banderolCarriers.length];
-    const bTarget = buildings[Math.floor(Math.random() * buildings.length)];
+    const bTarget =
+      pickTargetWithinRange(
+        carrier.launchPoint.lat,
+        carrier.launchPoint.lng,
+        buildings,
+        MUNITION_BY_ID.banderol.maxRangeKm,
+      ) ?? buildings[0];
     const bRoute = buildDynamicAiRedirectWaypoints(
       carrier.launchPoint.lat,
       carrier.launchPoint.lng,
@@ -657,7 +769,14 @@ export function generateAiWaveOrders(
     const sortieCfg = AI_STANDOFF_LAUNCH_POINTS[chosenPresetId];
     if (sortieCfg) {
       const acSpec = RUSSIAN_AIRCRAFT_BY_ID[sortieCfg.aircraftId];
-      const chosenBldg = buildings[Math.floor(Math.random() * buildings.length)];
+      const mSpec = MUNITION_BY_ID[acSpec.missileId];
+      const chosenBldg =
+        pickTargetWithinRange(
+          sortieCfg.launchPoint.lat,
+          sortieCfg.launchPoint.lng,
+          buildings,
+          mSpec.kabMaxRangeKm ?? mSpec.maxRangeKm,
+        ) ?? buildings[0];
       const mRoute = buildDynamicAiRedirectWaypoints(
         sortieCfg.launchPoint.lat,
         sortieCfg.launchPoint.lng,
@@ -679,7 +798,13 @@ export function generateAiWaveOrders(
     }
     if (Math.random() < 0.75) {
       const carrier = banderolCarriers[(waveNumber + 1) % banderolCarriers.length];
-      const bTarget = buildings[Math.floor(Math.random() * buildings.length)];
+      const bTarget =
+        pickTargetWithinRange(
+          carrier.launchPoint.lat,
+          carrier.launchPoint.lng,
+          buildings,
+          MUNITION_BY_ID.banderol.maxRangeKm,
+        ) ?? buildings[0];
       const bRoute = buildDynamicAiRedirectWaypoints(
         carrier.launchPoint.lat,
         carrier.launchPoint.lng,
@@ -1139,40 +1264,78 @@ export function pickAiImmediateStrike(
   let burstCount = 1;
 
   if (noKnownTargetsYet) {
-    if (aiMoney >= (MUNITION_BY_ID['shahed-238'].cost ?? 240) && Math.random() < 0.35) {
+    if (aiMoney >= (MUNITION_BY_ID['harpy-a1'].cost ?? 225) && Math.random() < 0.26) {
+      chosenMunition = 'harpy-a1';
+      burstCount = 1;
+    } else if (aiMoney >= (MUNITION_BY_ID['gerbera-2'].cost ?? 185) && Math.random() < 0.34) {
+      chosenMunition = 'gerbera-2';
+      burstCount = 1;
+    } else if (aiMoney >= (MUNITION_BY_ID['shahed-238'].cost ?? 240) && Math.random() < 0.28) {
       chosenMunition = 'shahed-238';
       burstCount = 1;
+    } else if (aiMoney >= (MUNITION_BY_ID['gerbera-warhead'].cost ?? 145) && Math.random() < 0.42) {
+      chosenMunition = 'gerbera-warhead';
+      burstCount = aiMoney >= 310 ? 2 : 1;
+    } else if (aiMoney >= (MUNITION_BY_ID.parodya.cost ?? 75) && Math.random() < 0.28) {
+      chosenMunition = 'parodya';
+      burstCount = aiMoney >= 160 ? 2 : 1;
     } else if (aiMoney >= (MUNITION_BY_ID['shahed-136'].cost ?? 160)) {
       chosenMunition = 'shahed-136';
       burstCount = aiMoney >= 420 && Math.random() < 0.45 ? 2 : 1;
+    } else if (aiMoney >= (MUNITION_BY_ID['gerbera-2-foam'].cost ?? 75) && Math.random() < 0.5) {
+      chosenMunition = 'gerbera-2-foam';
+      burstCount = aiMoney >= 160 ? 2 : 1;
+    } else if (aiMoney >= (MUNITION_BY_ID['gerbera-foam'].cost ?? 55)) {
+      chosenMunition = 'gerbera-foam';
+      burstCount = aiMoney >= 120 ? 2 : 1;
     }
-  } else if (aiMoney >= AI_SHIP_COST && existingAiBuildingsCount >= 3 && Math.random() < 0.25) {
+  } else if (aiMoney >= AI_SHIP_COST && existingAiBuildingsCount >= 3 && Math.random() < 0.23) {
     chosenMunition = 'kalibr';
     burstCount = 2 + Math.floor(Math.random() * 2);
-  } else if (aiMoney >= (MUNITION_BY_ID.iskander.cost ?? 780) && existingAiBuildingsCount >= 2 && Math.random() < 0.28) {
+  } else if (aiMoney >= (MUNITION_BY_ID.iskander.cost ?? 780) && existingAiBuildingsCount >= 2 && Math.random() < 0.24) {
     chosenMunition = 'iskander';
     burstCount = 1;
-  } else if (aiMoney >= (MUNITION_BY_ID['geran-5-k5k'].cost ?? 360) && Math.random() < 0.24) {
+  } else if (knownPvo.length >= 2 && aiMoney >= (MUNITION_BY_ID.parodya.cost ?? 75) && Math.random() < 0.3) {
+    chosenMunition = Math.random() < 0.5 ? 'parodya' : Math.random() < 0.5 ? 'gerbera-2-foam' : 'gerbera-foam';
+    burstCount = Math.min(3, Math.max(1, Math.floor(aiMoney / Math.max(55, MUNITION_BY_ID[chosenMunition].cost ?? 75))));
+  } else if (aiMoney >= (MUNITION_BY_ID['harpy-a1'].cost ?? 225) && Math.random() < 0.34) {
+    chosenMunition = 'harpy-a1';
+    burstCount = 1 + (aiMoney >= 500 && Math.random() < 0.35 ? 1 : 0);
+  } else if (aiMoney >= (MUNITION_BY_ID['geran-5-k5k'].cost ?? 360) && Math.random() < 0.2) {
     chosenMunition = 'geran-5-k5k';
     burstCount = 1 + (aiMoney >= 620 && Math.random() < 0.3 ? 1 : 0);
-  } else if (
-    isGeran5Unlocked() &&
-    aiMoney >= (MUNITION_BY_ID['geran-5'].cost ?? 300) &&
-    Math.random() < 0.3
-  ) {
+  } else if (aiMoney >= (MUNITION_BY_ID['gerbera-2'].cost ?? 185) && Math.random() < 0.34) {
+    chosenMunition = 'gerbera-2';
+    burstCount = 1 + (aiMoney >= 400 && Math.random() < 0.4 ? 1 : 0);
+  } else if (aiMoney >= (MUNITION_BY_ID['geran-5'].cost ?? 300) && Math.random() < 0.24) {
     chosenMunition = 'geran-5';
     burstCount = 1 + (aiMoney >= 520 && Math.random() < 0.35 ? 1 : 0);
-  } else if (aiMoney >= (MUNITION_BY_ID['shahed-238'].cost ?? 240) && Math.random() < 0.48) {
+  } else if (aiMoney >= (MUNITION_BY_ID['gerbera-warhead'].cost ?? 145) && Math.random() < 0.38) {
+    chosenMunition = 'gerbera-warhead';
+    burstCount = 1 + (aiMoney >= 320 && Math.random() < 0.4 ? 1 : 0);
+  } else if (aiMoney >= (MUNITION_BY_ID['shahed-238'].cost ?? 240) && Math.random() < 0.4) {
     chosenMunition = 'shahed-238';
     burstCount = 1 + (aiMoney >= 420 && Math.random() < 0.45 ? 1 : 0);
   } else if (aiMoney >= (MUNITION_BY_ID['shahed-136'].cost ?? 160)) {
     chosenMunition = 'shahed-136';
     burstCount = 1 + (aiMoney >= 340 && Math.random() < 0.4 ? 1 : 0);
+  } else if (aiMoney >= (MUNITION_BY_ID.parodya.cost ?? 75)) {
+    chosenMunition = 'parodya';
+    burstCount = 1;
+  } else if (aiMoney >= (MUNITION_BY_ID['gerbera-foam'].cost ?? 55)) {
+    chosenMunition = 'gerbera-foam';
+    burstCount = 1;
   }
 
   if (!chosenMunition) return null;
   const spec = MUNITION_BY_ID[chosenMunition];
-  const cost = chosenMunition === 'kalibr' ? AI_SHIP_COST : (spec.cost ?? 180);
+  const unitCost = chosenMunition === 'kalibr' ? AI_SHIP_COST : (spec.cost ?? 180);
+  const cost =
+    chosenMunition === 'kalibr'
+      ? AI_SHIP_COST
+      : spec.perLaunchCost
+        ? Math.min(aiMoney, unitCost * burstCount)
+        : unitCost;
 
   // Pick launch coordinates
   let originName = 'Курская обл.';
@@ -1188,7 +1351,11 @@ export function pickAiImmediateStrike(
     startLng = seaSpot.lng;
     isNavalShip = true;
   } else {
-    const origin = AI_LAUNCH_ORIGINS[Math.floor(Math.random() * AI_LAUNCH_ORIGINS.length)];
+    const sampleTgt = knownBuildings[0] ?? knownPvo[0];
+    const origin =
+      sampleTgt && spec.maxRangeKm
+        ? pickOriginForTarget(AI_LAUNCH_ORIGINS, sampleTgt.lat, sampleTgt.lng, spec.maxRangeKm)
+        : AI_LAUNCH_ORIGINS[Math.floor(Math.random() * AI_LAUNCH_ORIGINS.length)];
     const coords = jitterLauncherCoords(origin);
     originName = origin.name;
     startLat = coords.lat;
@@ -1203,11 +1370,7 @@ export function pickAiImmediateStrike(
   );
   const orders: AiWaveStrikeOrder[] = [];
   const isBallistic = chosenMunition === 'iskander';
-  const isDrone =
-    chosenMunition === 'shahed-136' ||
-    chosenMunition === 'shahed-238' ||
-    chosenMunition === 'geran-5' ||
-    chosenMunition === 'geran-5-k5k';
+  const isDrone = spec.profile === 'prop-drone' || spec.profile === 'jet-drone';
   const fanSlots = isBallistic ? 1 : Math.max(burstCount, isDrone ? 2 : burstCount);
 
   for (let i = 0; i < burstCount; i++) {
@@ -1218,15 +1381,19 @@ export function pickAiImmediateStrike(
     let targetPvoId: string | undefined;
 
     if (hitPvo) {
-      const p = knownPvo[Math.floor(Math.random() * knownPvo.length)];
-      targetLat = p.lat;
-      targetLng = p.lng;
-      targetPvoId = p.id;
+      const p = pickTargetWithinRange(startLat, startLng, knownPvo, spec.maxRangeKm);
+      if (p) {
+        targetLat = p.lat;
+        targetLng = p.lng;
+        targetPvoId = p.id;
+      }
     } else if (knownBuildings.length > 0) {
-      const b = knownBuildings[Math.floor(Math.random() * knownBuildings.length)];
-      targetLat = b.lat;
-      targetLng = b.lng;
-      targetBuildingId = b.id;
+      const b = pickTargetWithinRange(startLat, startLng, knownBuildings, spec.maxRangeKm);
+      if (b) {
+        targetLat = b.lat;
+        targetLng = b.lng;
+        targetBuildingId = b.id;
+      }
     } else if (noKnownTargetsYet) {
       // Loitering patrol entry point deep inside controlled Ukraine
       const patrolCandidates: Array<{ lat: number; lng: number }> = [
@@ -1236,12 +1403,19 @@ export function pickAiImmediateStrike(
         { lat: 47.4 + (Math.random() - 0.5) * 1.0, lng: 31.4 + (Math.random() - 0.5) * 1.6 },
         { lat: 49.8 + (Math.random() - 0.5) * 1.2, lng: 28.9 + (Math.random() - 0.5) * 1.8 },
       ];
-      for (const cand of patrolCandidates) {
-        if (isFactionTargetAllowed('RU', cand.lat, cand.lng).allowed) {
-          targetLat = cand.lat;
-          targetLng = cand.lng;
-          break;
-        }
+      const maxDistPatrol = spec.maxRangeKm ? spec.maxRangeKm * 0.78 : Infinity;
+      const validCands = patrolCandidates.filter(
+        (cand) =>
+          isFactionTargetAllowed('RU', cand.lat, cand.lng).allowed &&
+          haversineDistanceKm(startLat, startLng, cand.lat, cand.lng) <= maxDistPatrol,
+      );
+      const pickedCand =
+        validCands.length > 0
+          ? validCands[Math.floor(Math.random() * validCands.length)]
+          : patrolCandidates.find((cand) => isFactionTargetAllowed('RU', cand.lat, cand.lng).allowed);
+      if (pickedCand) {
+        targetLat = pickedCand.lat;
+        targetLng = pickedCand.lng;
       }
       if (targetLat === null || targetLng === null) {
         targetLat = 49.45;

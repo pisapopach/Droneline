@@ -280,9 +280,19 @@ export function bakeMunitionMenu3DCanvas(id: MunitionId): HTMLCanvasElement | nu
     camera.position.set(2.35, 1.65, 4.25);
     camera.lookAt(0, 0.04, 0);
     model.rotation.set(0.08, -0.42, 0.04);
-  } else if (id === 'shahed-136' || id === 'shahed-238') {
-    // Crisp top-3/4 angle showcasing delta wing & tail fins matching Shahed photos
-    camera.position.set(2.3, 2.55, 3.85);
+  } else if (
+    id === 'shahed-136' ||
+    id === 'shahed-238' ||
+    id === 'harpy-a1' ||
+    id === 'gerbera-warhead' ||
+    id === 'gerbera-foam' ||
+    id === 'gerbera-2' ||
+    id === 'gerbera-2-foam' ||
+    id === 'parodya'
+  ) {
+    // Crisp top-3/4 angle showcasing delta/high-wing silhouettes, hatches, linkages & antennas
+    const dist = id === 'harpy-a1' ? 1.06 : 1.0;
+    camera.position.set(2.3 * dist, 2.55 * dist, 3.85 * dist);
     camera.lookAt(0, 0, 0);
     model.rotation.y = -0.35;
   } else if (id === 'geran-5') {
@@ -702,8 +712,27 @@ const launcherAssemblyPool = new Map<string, THREE.Group>();
 function normalizeLauncherAmmoKey(id: MunitionId, ammo: number): number {
   const rounded = Math.max(0, Math.round(ammo));
   if (id === 'iskander' || id === 'sapsan' || id === 'flamingo') return Math.min(2, rounded);
-  if (id === 'neptune' || id === 'shahed-238' || id === 'geran-5' || id === 'geran-5-k5k' || id === 'palyanytsya') return Math.min(4, rounded);
-  if (id === 'shahed-136' || id === 'peklo') return Math.min(5, rounded);
+  if (
+    id === 'neptune' ||
+    id === 'shahed-238' ||
+    id === 'geran-5' ||
+    id === 'geran-5-k5k' ||
+    id === 'palyanytsya'
+  ) {
+    return Math.min(4, rounded);
+  }
+  if (
+    id === 'shahed-136' ||
+    id === 'gerbera-warhead' ||
+    id === 'gerbera-foam' ||
+    id === 'gerbera-2' ||
+    id === 'gerbera-2-foam' ||
+    id === 'harpy-a1' ||
+    id === 'parodya' ||
+    id === 'peklo'
+  ) {
+    return Math.min(5, rounded);
+  }
   if (id === 'lyutyi' || id === 'fp-1' || id === 'bober' || id === 'recon-drone' || id === 'orlan-recon') return Math.min(3, rounded);
   return Math.min(4, rounded);
 }

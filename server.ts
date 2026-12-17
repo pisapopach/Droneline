@@ -490,12 +490,337 @@ function schedulePersistLeaderboard(): void {
   setImmediate(flush);
 }
 
+interface GeocodeSettlementHit {
+  id: string;
+  name: string;
+  kind: string;
+  oblast: string;
+  raion?: string;
+  country: 'UA' | 'RU';
+  lat: number;
+  lng: number;
+  zoom: number;
+  importance: number;
+}
+
+interface NominatimAddress {
+  city?: string;
+  town?: string;
+  village?: string;
+  hamlet?: string;
+  suburb?: string;
+  municipality?: string;
+  county?: string;
+  district?: string;
+  state?: string;
+  country_code?: string;
+}
+
+interface NominatimResult {
+  place_id?: number;
+  osm_id?: number;
+  name?: string;
+  category?: string;
+  type?: string;
+  addresstype?: string;
+  lat?: string;
+  lon?: string;
+  importance?: number;
+  address?: NominatimAddress;
+}
+
+interface PhotonFeature {
+  properties?: {
+    osm_id?: number;
+    osm_key?: string;
+    osm_value?: string;
+    name?: string;
+    county?: string;
+    district?: string;
+    state?: string;
+    countrycode?: string;
+  };
+  geometry?: {
+    coordinates?: [number, number];
+  };
+}
+
+const GEOCODE_CACHE_TTL_MS = 30 * 60 * 1000;
+const GEOCODE_CACHE_MAX = 500;
+const geocodeCache = new Map<string, { expiresAt: number; results: GeocodeSettlementHit[] }>();
+let nominatimCooldownUntil = 0;
+
+function stripSettlementPrefix(raw: string): string {
+  return raw
+    .replace(/^\s*(г\.|гор\.|город|с\.|село|пгт\.?|п\.г\.т\.?|пос\.|посёлок|поселок|д\.|деревня|х\.|хутор|ст-ца|станица|м\.|смт\.?)\s+/i, '')
+    .trim();
+}
+
+function cleanSettlementAdminName(raw: string): string {
+  return raw
+    .replace(/^(городское поселение|сельское поселение|муниципальное образование|городской округ|муниципальный округ)\s+/i, '')
+    .trim();
+}
+
+function normalizeOblastDisplayName(rawState: string | undefined, rawCity?: string, country?: 'UA' | 'RU'): string {
+  const s = (rawState || '').trim();
+  if (!s) {
+    if (rawCity === 'Киев' || rawCity === 'Київ') return 'г. Киев';
+    if (rawCity === 'Москва') return 'г. Москва';
+    if (rawCity === 'Санкт-Петербург') return 'г. Санкт-Петербург';
+    if (rawCity === 'Севастополь') return 'г. Севастополь';
+    return country === 'UA' ? 'Украина' : 'Россия';
+  }
+  const lower = s.toLowerCase();
+  if (lower.includes('автономная республика крым') || lower === 'республика крым' || lower === 'крым') {
+    return 'Крым';
+  }
+  if (lower === 'киев' || lower === 'київ' || lower === 'м. київ') return 'г. Киев';
+  if (lower === 'москва' || lower === 'г. москва') return 'г. Москва';
+  if (lower === 'санкт-петербург' || lower === 'г. санкт-петербург') return 'г. Санкт-Петербург';
+  if (lower === 'севастополь' || lower === 'м. севастополь' || lower === 'г. севастополь') return 'г. Севастополь';
+  return s;
+}
+
+function mapOsmPlaceKindAndZoom(osmType: string, importance: number): { kind: string; zoom: number } {
+  switch (osmType) {
+    case 'city':
+      return { kind: 'г.', zoom: importance >= 0.72 ? 10 : 11 };
+    case 'town':
+      return { kind: 'г.', zoom: 12 };
+    case 'village':
+      return { kind: 'с.', zoom: 13 };
+    case 'hamlet':
+    case 'isolated_dwelling':
+      return { kind: 'с.', zoom: 13.5 };
+    case 'suburb':
+    case 'quarter':
+    case 'neighbourhood':
+      return { kind: 'р-н', zoom: 13 };
+    case 'locality':
+      return { kind: 'пос.', zoom: 13 };
+    default:
+      return { kind: 'н.п.', zoom: 12.5 };
+  }
+}
+
+const VALID_PLACE_KINDS = new Set([
+  'city',
+  'town',
+  'village',
+  'hamlet',
+  'isolated_dwelling',
+  'suburb',
+  'quarter',
+  'neighbourhood',
+  'locality',
+]);
+
+function approxDistKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const dLat = (lat2 - lat1) * 111.32;
+  const dLng = (lng2 - lng1) * 111.32 * Math.cos(((lat1 + lat2) * 0.5 * Math.PI) / 180);
+  return Math.hypot(dLat, dLng);
+}
+
+function dedupeGeocodeHits(items: GeocodeSettlementHit[]): GeocodeSettlementHit[] {
+  const out: GeocodeSettlementHit[] = [];
+  for (const item of items) {
+    const normName = item.name.toLowerCase().replace(/ё/g, 'е');
+    const dupIdx = out.findIndex(
+      (existing) =>
+        existing.name.toLowerCase().replace(/ё/g, 'е') === normName &&
+        approxDistKm(existing.lat, existing.lng, item.lat, item.lng) < 4,
+    );
+    if (dupIdx === -1) {
+      out.push(item);
+    } else if (item.importance > out[dupIdx].importance) {
+      out[dupIdx] = item;
+    }
+  }
+  return out;
+}
+
+async function queryNominatimSettlements(
+  query: string,
+  countryFilter: 'all' | 'ua' | 'ru',
+): Promise<GeocodeSettlementHit[]> {
+  if (Date.now() < nominatimCooldownUntil) {
+    return [];
+  }
+  const codes = countryFilter === 'ua' ? 'ua' : countryFilter === 'ru' ? 'ru' : 'ua,ru';
+  const url =
+    `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}` +
+    `&format=jsonv2&addressdetails=1&countrycodes=${codes}&accept-language=ru&limit=24&dedupe=1`;
+  const resp = await fetch(url, {
+    headers: {
+      'User-Agent': 'AirDefenseTacticalMap/1.0',
+      Accept: 'application/json',
+    },
+    signal: AbortSignal.timeout(4000),
+  });
+  if (resp.status === 429) {
+    nominatimCooldownUntil = Date.now() + 30_000;
+    return [];
+  }
+  if (!resp.ok) return [];
+  const raw = (await resp.json()) as NominatimResult[];
+  if (!Array.isArray(raw)) return [];
+
+  const hits: GeocodeSettlementHit[] = [];
+  for (const row of raw) {
+    const addr = row.address ?? {};
+    const cc = (addr.country_code || '').toLowerCase();
+    if (cc !== 'ua' && cc !== 'ru') continue;
+    const country: 'UA' | 'RU' = cc === 'ua' ? 'UA' : 'RU';
+    if (countryFilter === 'ua' && country !== 'UA') continue;
+    if (countryFilter === 'ru' && country !== 'RU') continue;
+
+    const placeType = row.addresstype || row.type || '';
+    const isPlaceCat = !row.category || row.category === 'place' || row.category === 'boundary';
+    if (!isPlaceCat || !VALID_PLACE_KINDS.has(placeType)) continue;
+    // Skip non-specific administrative bounds that duplicate the core place node unless it's city/town/village
+    const lat = Number(row.lat);
+    const lng = Number(row.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+
+    const rawName = cleanSettlementAdminName(
+      row.name || addr.city || addr.town || addr.village || addr.hamlet || addr.suburb || '',
+    );
+    if (!rawName) continue;
+
+    const importance = typeof row.importance === 'number' && Number.isFinite(row.importance) ? row.importance : 0.2;
+    const { kind, zoom } = mapOsmPlaceKindAndZoom(placeType, importance);
+    const oblast = normalizeOblastDisplayName(addr.state, rawName, country);
+    const raionRaw = (addr.district || addr.county || '').trim();
+    const raion =
+      raionRaw && raionRaw.toLowerCase() !== rawName.toLowerCase() && raionRaw.toLowerCase() !== oblast.toLowerCase()
+        ? raionRaw
+        : undefined;
+
+    hits.push({
+      id: `nom_${row.osm_id ?? row.place_id ?? `${lat.toFixed(4)}_${lng.toFixed(4)}`}`,
+      name: rawName,
+      kind,
+      oblast,
+      raion,
+      country,
+      lat,
+      lng,
+      zoom,
+      importance: row.type === 'administrative' ? importance - 0.05 : importance,
+    });
+  }
+  return dedupeGeocodeHits(hits);
+}
+
+async function queryPhotonSettlements(
+  query: string,
+  countryFilter: 'all' | 'ua' | 'ru',
+): Promise<GeocodeSettlementHit[]> {
+  const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=28`;
+  const resp = await fetch(url, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(4000),
+  });
+  if (!resp.ok) return [];
+  const data = (await resp.json()) as { features?: PhotonFeature[] };
+  if (!Array.isArray(data?.features)) return [];
+
+  const hits: GeocodeSettlementHit[] = [];
+  for (const feat of data.features) {
+    const props = feat.properties ?? {};
+    const cc = (props.countrycode || '').toUpperCase();
+    if (cc !== 'UA' && cc !== 'RU') continue;
+    const country: 'UA' | 'RU' = cc === 'UA' ? 'UA' : 'RU';
+    if (countryFilter === 'ua' && country !== 'UA') continue;
+    if (countryFilter === 'ru' && country !== 'RU') continue;
+
+    const placeValue = props.osm_value || '';
+    if (props.osm_key !== 'place' || !VALID_PLACE_KINDS.has(placeValue)) continue;
+    const coords = feat.geometry?.coordinates;
+    if (!coords || coords.length < 2) continue;
+    const lng = Number(coords[0]);
+    const lat = Number(coords[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+
+    const rawName = cleanSettlementAdminName(props.name || '');
+    if (!rawName) continue;
+    const { kind, zoom } = mapOsmPlaceKindAndZoom(placeValue, 0.35);
+    const oblast = normalizeOblastDisplayName(props.state, rawName, country);
+    const raionRaw = (props.district || props.county || '').trim();
+    const raion =
+      raionRaw && raionRaw.toLowerCase() !== rawName.toLowerCase() && raionRaw.toLowerCase() !== oblast.toLowerCase()
+        ? raionRaw
+        : undefined;
+
+    hits.push({
+      id: `ph_${props.osm_id ?? `${lat.toFixed(4)}_${lng.toFixed(4)}`}`,
+      name: rawName,
+      kind,
+      oblast,
+      raion,
+      country,
+      lat,
+      lng,
+      zoom,
+      importance: placeValue === 'city' ? 0.7 : placeValue === 'town' ? 0.5 : 0.3,
+    });
+  }
+  return dedupeGeocodeHits(hits);
+}
+
 async function startServer(): Promise<void> {
   loadLeaderboardFromDisk();
 
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '16kb' }));
+
+  app.get('/api/geocode', async (req, res) => {
+    const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const cleanedQ = stripSettlementPrefix(rawQ);
+    if (cleanedQ.length < 2 || cleanedQ.length > 80) {
+      res.json({ results: [] });
+      return;
+    }
+    const rawCountry = typeof req.query.country === 'string' ? req.query.country.toLowerCase() : 'all';
+    const countryFilter: 'all' | 'ua' | 'ru' =
+      rawCountry === 'ua' ? 'ua' : rawCountry === 'ru' ? 'ru' : 'all';
+
+    const cacheKey = `${countryFilter}:${cleanedQ.toLowerCase().replace(/ё/g, 'е')}`;
+    const now = Date.now();
+    const cached = geocodeCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      res.json({ results: cached.results });
+      return;
+    }
+
+    let results: GeocodeSettlementHit[] = [];
+    try {
+      results = await queryNominatimSettlements(cleanedQ, countryFilter);
+    } catch {
+      results = [];
+    }
+
+    if (results.length === 0) {
+      try {
+        results = await queryPhotonSettlements(cleanedQ, countryFilter);
+      } catch {
+        results = [];
+      }
+    }
+
+    if (geocodeCache.size >= GEOCODE_CACHE_MAX) {
+      const oldestKey = geocodeCache.keys().next().value;
+      if (oldestKey) geocodeCache.delete(oldestKey);
+    }
+    geocodeCache.set(cacheKey, {
+      expiresAt: now + GEOCODE_CACHE_TTL_MS,
+      results: results.slice(0, 18),
+    });
+
+    res.json({ results: results.slice(0, 18) });
+  });
 
   app.get('/api/leaderboard', (_req, res) => {
     res.json({ entries: getSortedPublicEntries(100) });

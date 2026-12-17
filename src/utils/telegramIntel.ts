@@ -1347,11 +1347,29 @@ function formatThreatLabelWithCount(
         ? `${prefix}реактивный «Герань-5 К5-К»`
         : `${prefix}реактивный «Герань-5»`;
     }
+    if (munitionId === 'harpy-a1') {
+      const prefix = forceOnePrefix ? '1х ' : '';
+      return `${prefix}ударный «Гарпия-А1»`;
+    }
+    if (
+      munitionId === 'gerbera-warhead' ||
+      munitionId === 'gerbera-foam' ||
+      munitionId === 'gerbera-2' ||
+      munitionId === 'gerbera-2-foam'
+    ) {
+      const prefix = forceOnePrefix ? '1х ' : '';
+      return munitionId === 'gerbera-2' || munitionId === 'gerbera-2-foam'
+        ? `${prefix}БПЛА «Гербера-2»`
+        : `${prefix}БПЛА «Гербера»`;
+    }
+    if (munitionId === 'parodya') {
+      const prefix = forceOnePrefix ? '1х ' : '';
+      return `${prefix}БПЛА-приманка «Пародия»`;
+    }
     if (isShahed) {
       const prefix = forceOnePrefix ? '1х ' : '';
-      return munitionId === 'shahed-238'
-        ? `${prefix}реактивный «Шахед»`
-        : `${prefix}«Шахед»`;
+      if (munitionId === 'shahed-238') return `${prefix}реактивный «Шахед»`;
+      return `${prefix}«Шахед»`;
     }
     return forceOnePrefix
       ? `1х ${mSpec?.shortName ?? mSpec?.name ?? 'Цель'}`
@@ -1361,9 +1379,24 @@ function formatThreatLabelWithCount(
     const label = munitionId === 'geran-5-k5k' ? 'реактивных «Герань-5 К5-К»' : 'реактивных «Герань-5»';
     return `${count}х ${label}`;
   }
+  if (munitionId === 'harpy-a1') {
+    return `${count}х «Гарпия-А1»`;
+  }
+  if (munitionId === 'gerbera-warhead' || munitionId === 'gerbera-foam') {
+    return `${count}х «Гербера»`;
+  }
+  if (munitionId === 'gerbera-2' || munitionId === 'gerbera-2-foam') {
+    return `${count}х «Гербера-2»`;
+  }
+  if (munitionId === 'parodya') {
+    return `${count}х «Пародия»`;
+  }
   if (isShahed) {
     const word = count <= 4 ? '«Шахеда»' : '«Шахедов»';
-    return munitionId === 'shahed-238' ? `${count}х реактивных ${word}` : `${count}х ${word}`;
+    if (munitionId === 'shahed-238') {
+      return `${count}х реактивных ${word}`;
+    }
+    return `${count}х ${word}`;
   }
   if (mSpec) {
     return `${count}х ${mSpec.shortName}`;
@@ -1413,7 +1446,8 @@ function formatGroupedTargetLine(
   }
 
   const isShahed =
-    g.munitionId === 'shahed-136' || g.munitionId === 'shahed-238';
+    g.munitionId === 'shahed-136' ||
+    g.munitionId === 'shahed-238';
   const threatLabel = formatThreatLabelWithCount(g.munitionId, count, isShahed, true);
 
   let routeText = '';
@@ -1441,9 +1475,9 @@ function formatGroupedTargetLine(
 
   const altNote =
     g.altitudeMode === 'ultra-low'
-      ? ' (сверхнизко, вне РЛС)'
+      ? ' (45 м, вне РЛС)'
       : g.altitudeMode === 'low'
-        ? ' (низко)'
+        ? ' (180 м)'
         : '';
 
   const extraSuffix = extraParts.length > 0 ? `, ${extraParts.join(', ')}` : '';
@@ -1798,7 +1832,8 @@ export function buildTelegramMessageText(params: {
 
   if (params.eventKind === 'intercepted') {
     const isShahedInt =
-      params.munitionId === 'shahed-136' || params.munitionId === 'shahed-238';
+      params.munitionId === 'shahed-136' ||
+      params.munitionId === 'shahed-238';
     const targetNameInt = formatThreatLabelWithCount(params.munitionId, count, isShahedInt);
     const wherePlaceInt = params.nearCity
       ? params.raionName && !isRu
@@ -1889,7 +1924,8 @@ export function buildTelegramMessageText(params: {
 
   const mSpec = params.munitionId ? MUNITION_BY_ID[params.munitionId] : null;
   const isShahed =
-    params.munitionId === 'shahed-136' || params.munitionId === 'shahed-238';
+    params.munitionId === 'shahed-136' ||
+    params.munitionId === 'shahed-238';
   const dirLabel =
     params.bearingDeg !== undefined ? computeCompassDirectionRu(params.bearingDeg) : null;
   const transitAcc = params.transitOblast
@@ -1990,8 +2026,8 @@ export function buildTelegramMessageText(params: {
     const radarStatus =
       params.altitudeMode === 'low'
         ? isGroup
-          ? `набрали высоту и появились на радарах ${pvoWord} (идут низко)`
-          : `набрала высоту и появилась на радарах ${pvoWord} (идёт низко)`
+          ? `набрали высоту и появились на радарах ${pvoWord} (180 м)`
+          : `набрала высоту и появилась на радарах ${pvoWord} (180 м)`
         : isGroup
           ? `набрали высоту и уже фиксируются радарами ${pvoWord}`
           : `набрала высоту и уже фиксируется радарами ${pvoWord}`;
@@ -1999,11 +2035,11 @@ export function buildTelegramMessageText(params: {
   }
 
   if (params.eventKind === 'dropped_radar_lost') {
-    return `🔇 ${threatLabel} ${isGroup ? 'снизились' : 'снизилась'} ОЧЕНЬ НИЗКО и ${isGroup ? 'пропали' : 'пропала'} с радаров ${pvoWord} — ${arrowRoute}${extraSuffix}.`;
+    return `🔇 ${threatLabel} ${isGroup ? 'снизились' : 'снизилась'} до 45 м и ${isGroup ? 'пропали' : 'пропала'} с радаров ${pvoWord} — ${arrowRoute}${extraSuffix}.`;
   }
 
   if (params.eventKind === 'dropped') {
-    return `📉 ${threatLabel} ${isGroup ? 'снизились' : 'снизилась'} до малой высоты (в зоне РЛС) — ${arrowRoute}${extraSuffix}.`;
+    return `📉 ${threatLabel} ${isGroup ? 'снизились' : 'снизилась'} до 180 м (в зоне РЛС) — ${arrowRoute}${extraSuffix}.`;
   }
 
   if (params.eventKind === 'redirect') {
@@ -2012,14 +2048,14 @@ export function buildTelegramMessageText(params: {
 
   if (params.altitudeMode === 'ultra-low') {
     return isShahed
-      ? `🛵 ${threatLabel} ${arrowRoute}${extraSuffix}. ${isGroup ? 'Идут' : 'Идёт'} ОЧЕНЬ НИЗКО — радары не фиксируют!`
-      : `⚠️ ${threatLabel} ${arrowRoute}${extraSuffix}. Сверхнизкая высота (вне РЛС)!`;
+      ? `🛵 ${threatLabel} ${arrowRoute}${extraSuffix}. Высота 45 м — радары не фиксируют!`
+      : `⚠️ ${threatLabel} ${arrowRoute}${extraSuffix}. Высота ~45 м (вне РЛС)!`;
   }
 
   if (params.altitudeMode === 'low') {
     return isShahed
-      ? `🛵 ${threatLabel} ${arrowRoute}${extraSuffix} (${isGroup ? 'идут' : 'идёт'} низко).`
-      : `⚠️ ${threatLabel} ${arrowRoute}${extraSuffix} (низкая высота).`;
+      ? `🛵 ${threatLabel} ${arrowRoute}${extraSuffix} (высота 180 м).`
+      : `⚠️ ${threatLabel} ${arrowRoute}${extraSuffix} (высота 180 м).`;
   }
 
   if (mSpec?.profile === 'ballistic') {

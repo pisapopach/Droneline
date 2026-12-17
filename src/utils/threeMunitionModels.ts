@@ -1173,6 +1173,42 @@ function getMat(name: string): THREE.Material {
       const s = getDroneSkinTextures('shahedWingChar', '#26292e', '#1e2126', 'rgba(8, 9, 11, 0.65)', 'rgba(60, 68, 78, 0.5)');
       return mat(name, () => new THREE.MeshStandardMaterial({ map: s.map, bumpMap: s.bumpMap, bumpScale: 0.015, roughness: 0.8, metalness: 0.16 }));
     }
+    case 'gerberaDarkFoam': {
+      const s = getDroneSkinTextures('gerberaDarkF', '#373c43', '#2b3036', 'rgba(10, 12, 16, 0.62)', 'rgba(85, 92, 102, 0.36)');
+      return mat(name, () => new THREE.MeshStandardMaterial({ map: s.map, bumpMap: s.bumpMap, bumpScale: 0.026, roughness: 0.92, metalness: 0.04 }));
+    }
+    case 'gerberaDarkFoamAlt': {
+      const s = getDroneSkinTextures('gerberaDarkFA', '#454c54', '#363c44', 'rgba(12, 14, 18, 0.56)', 'rgba(105, 115, 128, 0.36)');
+      return mat(name, () => new THREE.MeshStandardMaterial({ map: s.map, bumpMap: s.bumpMap, bumpScale: 0.026, roughness: 0.93, metalness: 0.03 }));
+    }
+    case 'gerberaYellowFoam':
+      return mat(name, () => new THREE.MeshStandardMaterial({ color: 0xcab282, roughness: 0.94, metalness: 0.02 }));
+    case 'gerbera2White': {
+      const s = getDroneSkinTextures('gerbera2W', '#e6ecf2', '#d7dfe8', 'rgba(30, 41, 59, 0.32)', 'rgba(51, 65, 85, 0.28)');
+      return mat(name, () => new THREE.MeshStandardMaterial({ map: s.map, bumpMap: s.bumpMap, bumpScale: 0.015, roughness: 0.66, metalness: 0.08 }));
+    }
+    case 'harpyCharcoal': {
+      const s = getDroneSkinTextures('harpyChar', '#262a30', '#1d2025', 'rgba(5, 7, 10, 0.72)', 'rgba(92, 102, 114, 0.38)');
+      return mat(name, () => new THREE.MeshStandardMaterial({ map: s.map, bumpMap: s.bumpMap, bumpScale: 0.018, roughness: 0.78, metalness: 0.18 }));
+    }
+    case 'harpyHatchGrey':
+      return mat(name, () => new THREE.MeshStandardMaterial({ color: 0xcfd6de, roughness: 0.62, metalness: 0.16 }));
+    case 'parodyaDoveGrey': {
+      const s = getDroneSkinTextures('parodyaDG', '#9ca4ae', '#89929c', 'rgba(20, 26, 34, 0.44)', 'rgba(51, 65, 85, 0.34)');
+      return mat(name, () => new THREE.MeshStandardMaterial({ map: s.map, bumpMap: s.bumpMap, bumpScale: 0.016, roughness: 0.72, metalness: 0.12 }));
+    }
+    case 'parodyaSpinnerWhite':
+      return mat(name, () => new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.48, metalness: 0.08 }));
+    case 'woodPropAmber':
+      return mat(name, () => new THREE.MeshStandardMaterial({ color: 0xb97c42, roughness: 0.54, metalness: 0.06 }));
+    case 'plywoodRibMat':
+      return mat(name, () => new THREE.MeshStandardMaterial({ color: 0xb78e57, roughness: 0.82, metalness: 0.05 }));
+    case 'shahedFoamTape':
+      return mat(name, () => new THREE.MeshStandardMaterial({ color: 0xb99764, roughness: 0.84, metalness: 0.04 }));
+    case 'radarReflectorMetal':
+      return mat(name, () => new THREE.MeshStandardMaterial({ color: 0xe2e8f0, emissive: 0x334155, emissiveIntensity: 0.22, roughness: 0.14, metalness: 0.96 }));
+    case 'jetGlowCore':
+      return mat(name, () => new THREE.MeshStandardMaterial({ color: 0xfb923c, emissive: 0xea580c, emissiveIntensity: 1.65, roughness: 0.25, metalness: 0.1 }));
     case 'shahedBandCharcoal':
       return mat(name, () => new THREE.MeshStandardMaterial({ color: 0x2b3446, roughness: 0.76, metalness: 0.18 }));
     case 'geranDarkPod':
@@ -1440,6 +1476,7 @@ function addUavPropEngineBay(
   bladeSpan = 0.78,
   dir: 'pusher' | 'tractor' = 'pusher',
   style: 'boxer' | 'inline' = 'boxer',
+  propStyle: 'carbon' | 'wood' = 'carbon',
 ) {
   const sign = dir === 'pusher' ? -1 : 1;
   // Engine bay cowling + perforated cooling radiator grille
@@ -1458,8 +1495,11 @@ function addUavPropEngineBay(
       addMesh(root, exPipe, getMat('uavExhaustPipe'), x + sign * 0.14, y - 0.065, z + side * 0.16, 0, side * 0.22, sign * 0.15);
     }
   } else {
-    // Inline/vertical cylinder block + twin swept exhaust pipes
-    addMesh(root, new THREE.BoxGeometry(0.18, 0.12, 0.14), getMat('samNozzleTi'), x, y + 0.06, z);
+    // Inline/vertical finned cylinder head + curved exhaust muffler
+    addMesh(root, new THREE.BoxGeometry(0.18, 0.13, 0.14), getMat('silverMetal'), x, y + 0.055, z);
+    for (let f = -1; f <= 1; f++) {
+      addMesh(root, new THREE.BoxGeometry(0.2, 0.018, 0.16), getMat('metalDark'), x, y + 0.055 + f * 0.034, z);
+    }
     for (const side of [-1, 1]) {
       const exPipe = new THREE.CylinderGeometry(0.016, 0.02, 0.2, 8);
       exPipe.rotateZ(-Math.PI / 2);
@@ -1467,27 +1507,50 @@ function addUavPropEngineBay(
     }
   }
 
-  // Stepped prop hub & aerodynamic spinner cone
-  const hubX = x + sign * 0.18;
-  const hub = new THREE.CylinderGeometry(0.056, 0.072, 0.11, 14);
+  // Prop shaft hub & compact prop nut (tractor keeps nose spinner cone; pusher uses flat prop hub so no turbine-like cone protrudes behind the prop)
+  const hubX = x + sign * 0.14;
+  const hub = new THREE.CylinderGeometry(0.044, 0.058, 0.075, 14);
   hub.rotateZ(-Math.PI / 2);
-  addMesh(root, hub, getMat('metalDark'), hubX, y, z);
+  addMesh(root, hub, getMat('silverMetal'), hubX, y, z);
 
-  const spinner = new THREE.ConeGeometry(0.056, 0.14, 14);
-  spinner.rotateZ(dir === 'pusher' ? Math.PI / 2 : -Math.PI / 2);
-  addMesh(root, spinner, getMat('samNozzleTi'), hubX + sign * 0.11, y, z);
+  if (dir === 'tractor') {
+    const spinner = new THREE.ConeGeometry(0.056, 0.14, 14);
+    spinner.rotateZ(-Math.PI / 2);
+    addMesh(
+      root,
+      spinner,
+      propStyle === 'wood' ? getMat('parodyaSpinnerWhite') : getMat('samNozzleTi'),
+      hubX + sign * 0.095,
+      y,
+      z,
+    );
+  } else {
+    const propBoss = new THREE.CylinderGeometry(0.032, 0.038, 0.036, 12);
+    propBoss.rotateZ(-Math.PI / 2);
+    addMesh(
+      root,
+      propBoss,
+      propStyle === 'wood' ? getMat('brassMetal') : getMat('metalDark'),
+      hubX + sign * 0.04,
+      y,
+      z,
+    );
+  }
 
-  // Sculpted twisted 2-blade carbon propeller (each blade separately pitched)
+  // Sculpted twisted 2-blade propeller (carbon or birch wood)
   const half = bladeSpan * 0.5;
   const propX = hubX + sign * 0.02;
+  const bladeMat = propStyle === 'wood' ? getMat('woodPropAmber') : getMat('uavCarbonProp');
   for (const bSign of [-1, 1]) {
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.022, half, 0.068), getMat('uavCarbonProp'));
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.022, half, 0.068), bladeMat);
     blade.position.set(propX, y + bSign * (half * 0.5 + 0.025), z);
     blade.rotation.set(0.32, bSign * 0.28, 0);
     blade.castShadow = true;
     root.add(blade);
-    // Yellow safety blade tip accent
-    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.023, 0.045, 0.064), getMat('ordnanceBand'));
+    const tip = new THREE.Mesh(
+      new THREE.BoxGeometry(0.023, 0.045, 0.064),
+      propStyle === 'wood' ? getMat('brassMetal') : getMat('ordnanceBand'),
+    );
     tip.position.set(propX, y + bSign * (half + 0.01), z);
     tip.rotation.set(0.32, bSign * 0.28, 0);
     root.add(tip);
@@ -1497,10 +1560,80 @@ function addUavPropEngineBay(
 function addUavPanelDetails(
   root: THREE.Object3D,
   hatches: Array<[number, number, number, number, number, number]>,
+  withRivets = false,
 ) {
   for (const [x, y, z, lx, ly, lz] of hatches) {
-    addMesh(root, new THREE.BoxGeometry(lx, ly, lz), getMat('metalDark'), x, y, z);
+    // Bezel seam plate + recessed flush hatch lid + cam-lock latches
+    addMesh(root, new THREE.BoxGeometry(lx + 0.025, ly * 0.7, lz + 0.025), getMat('metalDark'), x, y - ly * 0.1, z);
+    addMesh(root, new THREE.BoxGeometry(lx, ly, lz), getMat('stealthGrey'), x, y + ly * 0.15, z);
+    addMesh(root, new THREE.BoxGeometry(lx * 0.18, ly * 1.35, 0.018), getMat('silverMetal'), x + lx * 0.36, y + ly * 0.25, z);
+    if (withRivets) {
+      for (const sx of [-0.42, 0, 0.42]) {
+        for (const sz of [-0.42, 0.42]) {
+          addMesh(
+            root,
+            new THREE.CylinderGeometry(0.008, 0.008, ly * 1.45, 6),
+            getMat('silverMetal'),
+            x + lx * sx,
+            y + ly * 0.3,
+            z + lz * sz,
+          );
+        }
+      }
+    }
   }
+}
+
+function addUavControlLinkages(
+  root: THREE.Object3D,
+  items: Array<{ x: number; y: number; z: number; span: number; chord?: number; rotY?: number }>,
+) {
+  for (const it of items) {
+    const chord = it.chord ?? 0.08;
+    // Split elevon/aileron surface strip
+    addMesh(
+      root,
+      new THREE.BoxGeometry(chord, 0.022, it.span),
+      getMat('uavCarbonProp'),
+      it.x,
+      it.y,
+      it.z,
+      0,
+      it.rotY ?? 0,
+      0,
+    );
+    // Servo actuator blister + metallic pushrod + vertical control horn
+    for (const offsetFrac of [-0.26, 0.26]) {
+      const sz = it.z + it.span * offsetFrac;
+      const servo = new THREE.CylinderGeometry(0.018, 0.024, 0.14, 8);
+      servo.rotateZ(-Math.PI / 2);
+      addMesh(root, servo, getMat('metalDark'), it.x + 0.14, it.y + 0.024, sz);
+      const pushrod = new THREE.CylinderGeometry(0.005, 0.005, 0.17, 6);
+      pushrod.rotateZ(-Math.PI / 2);
+      addMesh(root, pushrod, getMat('silverMetal'), it.x + 0.06, it.y + 0.028, sz);
+      addMesh(root, new THREE.BoxGeometry(0.036, 0.042, 0.012), getMat('silverMetal'), it.x - 0.01, it.y + 0.022, sz);
+    }
+  }
+}
+
+function addUavLuneburgReflector(
+  root: THREE.Object3D,
+  x: number,
+  y: number,
+  z: number,
+  scale = 1,
+) {
+  // Multi-part spherical Luneburg lens: base collar + reflective core sphere + equatorial strap + corner reflector cross
+  const baseRing = new THREE.CylinderGeometry(0.14 * scale, 0.165 * scale, 0.045 * scale, 18);
+  addMesh(root, baseRing, getMat('metalDark'), x, y, z);
+  const sphere = new THREE.SphereGeometry(0.145 * scale, 18, 14);
+  addMesh(root, sphere, getMat('radarReflectorMetal'), x, y + 0.11 * scale, z);
+  const strap = new THREE.TorusGeometry(0.146 * scale, 0.014 * scale, 8, 20);
+  strap.rotateX(Math.PI / 2);
+  addMesh(root, strap, getMat('metalDark'), x, y + 0.11 * scale, z);
+  // Orthogonal octahedral radar corner-reflector plates behind dome
+  addMesh(root, new THREE.BoxGeometry(0.28 * scale, 0.2 * scale, 0.018 * scale), getMat('radarReflectorMetal'), x - 0.28 * scale, y + 0.11 * scale, z);
+  addMesh(root, new THREE.BoxGeometry(0.018 * scale, 0.2 * scale, 0.28 * scale), getMat('radarReflectorMetal'), x - 0.28 * scale, y + 0.11 * scale, z);
 }
 
 function addUavOrdnancePylons(
@@ -1618,64 +1751,64 @@ export function buildMunition3DGroup(id: MunitionId): THREE.Group {
     const bodyMat = getMat('shahedCharcoal');
     const wingMat = getMat('shahedWingCharcoal');
 
-    // Delta wings (+Z and -Z) with matte night-graphite panel contrast & beveled wing-root fillets
-    const wingL = makeDeltaWingGeo(1.38, 1.55, 0.56, 0.055);
-    addMesh(root, wingL, wingMat, -0.1, -0.025, 0);
-    const wingR = makeDeltaWingGeo(1.38, 1.55, 0.56, 0.055);
+    const wingSpan = 1.55;
+    const wingTipX = -1.38;
+    const wingL = makeDeltaWingGeo(1.38, wingSpan, 0.56, 0.052);
+    addMesh(root, wingL, wingMat, -0.1, -0.024, 0);
+    const wingR = makeDeltaWingGeo(1.38, wingSpan, 0.56, 0.052);
     wingR.scale(1, 1, -1);
-    addMesh(root, wingR, wingMat, -0.1, -0.025, 0);
+    addMesh(root, wingR, wingMat, -0.1, -0.024, 0);
 
-    // Smooth aerodynamic wing-root strake fillets
     for (const side of [-1, 1]) {
-      const fillet = new THREE.BoxGeometry(1.85, 0.05, 0.18);
-      addMesh(root, fillet, bodyMat, -0.18, 0.005, side * 0.25, 0, side * -0.08, 0);
+      const fillet = new THREE.BoxGeometry(1.78, 0.048, 0.17);
+      addMesh(root, fillet, bodyMat, -0.16, 0.005, side * 0.24, 0, side * -0.08, 0);
     }
 
-    // Blended central fuselage spine
     const fusePts: THREE.Vector2[] = [
       new THREE.Vector2(0.01, 1.85),
-      new THREE.Vector2(0.16, 1.55),
-      new THREE.Vector2(0.24, 1.05),
-      new THREE.Vector2(0.25, -0.6),
-      new THREE.Vector2(0.21, -1.45),
-      new THREE.Vector2(0.14, -1.65),
+      new THREE.Vector2(0.155, 1.52),
+      new THREE.Vector2(0.24, 1.02),
+      new THREE.Vector2(0.25, -0.58),
+      new THREE.Vector2(0.21, -1.42),
+      new THREE.Vector2(0.14, -1.62),
     ];
     const fuseGeo = new THREE.LatheGeometry(fusePts, 22);
     fuseGeo.rotateZ(-Math.PI / 2);
-    fuseGeo.scale(1, 0.78, 1);
+    fuseGeo.scale(1, 0.78, 1.0);
     addMesh(root, fuseGeo, bodyMat, 0, 0.02, 0);
 
-    // Pitot boom, CRPA anti-jam disc, whip antennas & technological service hatches
-    addUavPitotAndAntennas(root, [1.9, 0.02, 0], [0.25, 0.21, 0], [-0.42, 0.2, 0], [0.82, -0.14, 0]);
-    addUavPanelDetails(root, [
-      [0.72, 0.19, 0, 0.28, 0.018, 0.22],
-      [-0.65, 0.03, 0.52, 0.22, 0.016, 0.16],
-      [-0.65, 0.03, -0.52, 0.22, 0.016, 0.16],
+    addUavPitotAndAntennas(
+      root,
+      [1.88, 0.02, 0],
+      [0.24, 0.21, 0],
+      [-0.4, 0.2, 0],
+      [0.78, -0.14, 0],
+    );
+    addUavPanelDetails(
+      root,
+      [
+        [0.68, 0.19, 0, 0.28, 0.018, 0.22],
+        [-0.12, 0.18, 0, 0.22, 0.016, 0.18],
+        [-0.62, 0.02, 0.48, 0.22, 0.016, 0.16],
+        [-0.62, 0.02, -0.48, 0.22, 0.016, 0.16],
+      ],
+      true,
+    );
+
+    addUavControlLinkages(root, [
+      { x: -1.44, y: -0.01, z: 0.78, span: 0.86, chord: 0.068 },
+      { x: -1.44, y: -0.01, z: -0.78, span: 0.86, chord: 0.068 },
     ]);
 
-    // Wing-root trailing elevon control gaps & servo actuator blisters
-    for (const side of [-1, 1]) {
-      for (const az of [0.58, 1.08]) {
-        const servo = new THREE.CylinderGeometry(0.024, 0.032, 0.22, 8);
-        servo.rotateZ(-Math.PI / 2);
-        addMesh(root, servo, getMat('metalDark'), -1.28, 0.025, side * az);
-      }
-      addMesh(root, new THREE.BoxGeometry(0.06, 0.026, 0.92), getMat('uavCarbonProp'), -1.46, -0.01, side * 0.85);
-    }
-
     if (isJet) {
-      // Matte dark gunmetal dielectric radome tip (no bright silver plastic!)
       const noseGeo = new THREE.SphereGeometry(0.165, 16, 12);
-      noseGeo.scale(1.65, 0.85, 0.92);
+      noseGeo.scale(1.65, 0.82, 0.9);
       addMesh(root, noseGeo, getMat('geranDarkPod'), 1.56, 0.02, 0);
+      addMesh(root, new THREE.BoxGeometry(0.68, 0.15, 0.22), getMat('metalDark'), -0.45, 0.21, 0);
+      addMesh(root, new THREE.BoxGeometry(0.06, 0.11, 0.16), getMat('uavRadiatorPerf'), -0.11, 0.21, 0);
+      addMesh(root, new THREE.BoxGeometry(0.14, 0.022, 0.22), getMat('samNozzleTi'), -0.16, 0.14, 0);
 
-      // Dorsal low-drag jet intake scoop with splitter lip & perforated intake grille
-      addMesh(root, new THREE.BoxGeometry(0.62, 0.14, 0.2), getMat('metalDark'), -0.45, 0.21, 0);
-      addMesh(root, new THREE.BoxGeometry(0.06, 0.11, 0.16), getMat('uavRadiatorPerf'), -0.14, 0.21, 0);
-      addMesh(root, new THREE.BoxGeometry(0.14, 0.022, 0.22), getMat('samNozzleTi'), -0.18, 0.14, 0);
-
-      // Titanium heat-shielded rear turbojet cowling, perforated cooling collar & nozzle petals
-      const jetCowling = new THREE.CylinderGeometry(0.18, 0.22, 0.56, 18);
+      const jetCowling = new THREE.CylinderGeometry(0.18, 0.22, 0.58, 18);
       jetCowling.rotateZ(-Math.PI / 2);
       addMesh(root, jetCowling, getMat('samNozzleTi'), -1.56, 0.02, 0);
       const radBand = new THREE.CylinderGeometry(0.195, 0.2, 0.14, 18);
@@ -1684,38 +1817,450 @@ export function buildMunition3DGroup(id: MunitionId): THREE.Group {
       const exhaustRing = new THREE.CylinderGeometry(0.175, 0.185, 0.08, 18);
       exhaustRing.rotateZ(-Math.PI / 2);
       addMesh(root, exhaustRing, getMat('uavExhaustPipe'), -1.8, 0.02, 0);
-      const exhaust = new THREE.CylinderGeometry(0.13, 0.16, 0.18, 16);
+      const exhaust = new THREE.CylinderGeometry(0.13, 0.16, 0.2, 16);
       exhaust.rotateZ(-Math.PI / 2);
-      addMesh(root, exhaust, getMat('metalDark'), -1.86, 0.02, 0);
-      const innerCone = new THREE.ConeGeometry(0.075, 0.18, 12);
+      addMesh(root, exhaust, getMat('metalDark'), -1.88, 0.02, 0);
+      const innerCone = new THREE.ConeGeometry(0.08, 0.18, 12);
       innerCone.rotateZ(Math.PI / 2);
-      addMesh(root, innerCone, getMat('samNozzleTi'), -1.9, 0.02, 0);
+      addMesh(root, innerCone, getMat('samNozzleTi'), -1.92, 0.02, 0);
     } else {
-      // Muted tactical low-vis identification band + nose inertial/optical dome
-      const tacRing = new THREE.CylinderGeometry(0.225, 0.238, 0.14, 20);
+      const tacRing = new THREE.CylinderGeometry(0.222, 0.236, 0.14, 20);
       tacRing.rotateZ(-Math.PI / 2);
-      tacRing.scale(1, 0.8, 1);
-      addMesh(root, tacRing, getMat('shahedBandCharcoal'), 1.18, 0.02, 0);
-      addMesh(root, new THREE.SphereGeometry(0.055, 10, 8), getMat('uavEoLens'), 1.72, -0.02, 0);
-
-      // Rear MD-550 4-cylinder boxer bay, radiator grille, twin exhaust pipes & twisted 2-blade carbon prop
-      addUavPropEngineBay(root, -1.56, 0.02, 0, 0.94, 'pusher', 'boxer');
+      tacRing.scale(1, 0.78, 1.0);
+      addMesh(root, tacRing, getMat('shahedBandCharcoal'), 1.15, 0.02, 0);
+      addMesh(root, new THREE.SphereGeometry(0.052, 10, 8), getMat('uavEoLens'), 1.7, -0.02, 0);
+      addUavPropEngineBay(root, -1.54, 0.02, 0, 0.9, 'pusher', 'boxer');
     }
 
-    // Cropped wingtip vertical stabilizer endplates + red (port) & green (starboard) navigation lights
+    const tipZ = wingSpan - 0.01;
+    const tipX = wingTipX + 0.22;
     const tipFinShape = new THREE.Shape();
     tipFinShape.moveTo(0.28, -0.18);
     tipFinShape.lineTo(-0.36, -0.18);
     tipFinShape.lineTo(-0.46, 0.42);
     tipFinShape.lineTo(-0.08, 0.42);
     tipFinShape.closePath();
+    const tipGeo = new THREE.ExtrudeGeometry(tipFinShape, { depth: 0.03, bevelEnabled: false });
+    tipGeo.translate(0, 0, -0.015);
+    addMesh(root, tipGeo, wingMat, tipX, 0.02, tipZ);
+    addMesh(root, tipGeo, wingMat, tipX, 0.02, -tipZ);
+    addMesh(root, new THREE.BoxGeometry(0.045, 0.42, 0.038), getMat('metalDark'), tipX - 0.08, 0.14, tipZ);
+    addMesh(root, new THREE.BoxGeometry(0.045, 0.42, 0.038), getMat('metalDark'), tipX - 0.08, 0.14, -tipZ);
+    addUavNavLights(root, tipX + 0.02, -0.01, -tipZ - 0.02, tipX + 0.02, -0.01, tipZ + 0.02);
+    return root;
+  }
+
+  if (id === 'gerbera-warhead' || id === 'gerbera-foam') {
+    // Photo 1 (NV БПЛА ГЕРБЕРА): Dark charcoal polystyrene foam cropped-delta wing,
+    // stepped/kinked leading edge, protruding rounded nose, SINGLE central dorsal tail fin,
+    // exposed yellow-ochre tail foam cutout + rear pusher wood/carbon prop + white trailing-edge linkage horns.
+    const isFoam = id === 'gerbera-foam';
+    const bodyMat = isFoam ? getMat('gerberaDarkFoamAlt') : getMat('gerberaDarkFoam');
+    const darkMat = getMat('metalDark');
+    const silverMat = getMat('silverMetal');
+
+    // Stepped cranked delta planform matching Photo 1 silhouette (zero wingtip winglets)
+    const wingShape = new THREE.Shape();
+    wingShape.moveTo(1.22, 0);
+    wingShape.lineTo(0.84, 0.18);
+    wingShape.lineTo(0.45, 0.25);
+    wingShape.lineTo(-0.82, 1.48);
+    wingShape.lineTo(-1.12, 1.48);
+    wingShape.lineTo(-0.98, 0.26);
+    wingShape.lineTo(-1.12, 0.18);
+    wingShape.lineTo(-1.12, 0);
+    wingShape.closePath();
+
+    const wingL = new THREE.ExtrudeGeometry(wingShape, {
+      depth: 0.056,
+      bevelEnabled: true,
+      bevelThickness: 0.018,
+      bevelSize: 0.016,
+      bevelSegments: 2,
+    });
+    wingL.rotateX(-Math.PI / 2);
+    addMesh(root, wingL, bodyMat, 0, -0.025, 0);
+
+    const wingR = wingL.clone();
+    wingR.scale(1, 1, -1);
+    addMesh(root, wingR, bodyMat, 0, -0.025, 0);
+
+    // Sculpted central fuselage spine tapering smoothly into protruding rounded nose
+    const fusePts: THREE.Vector2[] = [
+      new THREE.Vector2(0.012, 1.62),
+      new THREE.Vector2(0.125, 1.38),
+      new THREE.Vector2(0.165, 0.92),
+      new THREE.Vector2(0.185, 0.15),
+      new THREE.Vector2(0.16, -0.78),
+      new THREE.Vector2(0.12, -1.16),
+    ];
+    const fuseGeo = new THREE.LatheGeometry(fusePts, 20);
+    fuseGeo.rotateZ(-Math.PI / 2);
+    fuseGeo.scale(1, 0.84, 0.95);
+    addMesh(root, fuseGeo, bodyMat, 0, 0.04, 0);
+
+    // Protruding nose tip + thermal camera window (warhead variant gets warhead collar & EO ball)
+    const noseTip = new THREE.SphereGeometry(0.122, 14, 10);
+    noseTip.scale(1.45, 0.82, 0.9);
+    addMesh(root, noseTip, isFoam ? bodyMat : getMat('geranDarkPod'), 1.36, 0.04, 0);
+    if (!isFoam) {
+      const whRing = new THREE.CylinderGeometry(0.164, 0.168, 0.12, 16);
+      whRing.rotateZ(-Math.PI / 2);
+      addMesh(root, whRing, darkMat, 0.88, 0.04, 0);
+      addUavEoStation(root, 1.1, -0.075, 0, 0.56);
+    } else {
+      // Lightweight construction tape seam across nose
+      const tapeRing = new THREE.CylinderGeometry(0.16, 0.164, 0.07, 16);
+      tapeRing.rotateZ(-Math.PI / 2);
+      addMesh(root, tapeRing, getMat('shahedFoamTape'), 0.88, 0.04, 0);
+    }
+
+    // SINGLE central swept black/charcoal dorsal vertical tail fin (matches Photo 1 "ЫЫ002" fin)
+    const finShape = new THREE.Shape();
+    finShape.moveTo(0.32, 0);
+    finShape.lineTo(-0.24, 0);
+    finShape.lineTo(-0.34, 0.42);
+    finShape.lineTo(-0.08, 0.42);
+    finShape.closePath();
+    const finGeo = new THREE.ExtrudeGeometry(finShape, {
+      depth: 0.03,
+      bevelEnabled: true,
+      bevelThickness: 0.006,
+      bevelSize: 0.006,
+      bevelSegments: 1,
+    });
+    finGeo.translate(0, 0, -0.015);
+    addMesh(root, finGeo, darkMat, -0.78, 0.11, 0);
+    // White tail number stencil strip on vertical fin flanks
+    addMesh(root, new THREE.BoxGeometry(0.18, 0.065, 0.036), getMat('parodyaSpinnerWhite'), -0.82, 0.25, 0, 0, 0, -0.32);
+
+    // Exposed yellow-ochre polystyrene foam engine cradle block at rear tail cutout (signature Photo 1 detail)
+    addMesh(root, new THREE.BoxGeometry(0.24, 0.16, 0.26), getMat('gerberaYellowFoam'), -1.08, 0.02, 0);
+
+    // 3 white/metallic elevon control horns & linkages along trailing edge of each wing (visible in Photo 1)
+    for (const side of [-1, 1]) {
+      // Split elevon panel seam strip
+      addMesh(root, new THREE.BoxGeometry(0.06, 0.02, 0.96), getMat('uavCarbonProp'), -1.04, 0.01, side * 0.84, 0, side * 0.11, 0);
+      for (const frac of [0.38, 0.68, 0.96]) {
+        const hz = side * (0.22 + frac * 1.14);
+        const hx = -1.02 - frac * 0.08;
+        addMesh(root, new THREE.BoxGeometry(0.09, 0.024, 0.02), silverMat, hx + 0.05, 0.042, hz);
+        addMesh(root, new THREE.BoxGeometry(0.032, 0.036, 0.014), getMat('parodyaSpinnerWhite'), hx, 0.035, hz);
+      }
+      // Circular dark wing fuel/electronics inspection hatches
+      addMesh(root, new THREE.CylinderGeometry(0.07, 0.07, 0.018, 12), darkMat, -0.58, 0.035, side * 0.78);
+      addMesh(root, new THREE.CylinderGeometry(0.055, 0.055, 0.018, 12), getMat('stealthGrey'), -0.25, 0.035, side * 0.48);
+    }
+
+    // Tallysman CRPA anti-jamming disc + dorsal whip antenna + Pitot + fuselage access hatches
+    addUavPanelDetails(
+      root,
+      [
+        [0.42, 0.175, 0, 0.26, 0.016, 0.18],
+        [-0.22, 0.165, 0, 0.22, 0.016, 0.15],
+      ],
+      true,
+    );
+    addUavPitotAndAntennas(root, [1.62, 0.04, 0], [0.16, 0.195, 0], [-0.45, 0.18, 0], [0.6, -0.09, 0]);
+
+    // Rear pusher engine & 2-blade wood/amber-tipped propeller
+    addUavPropEngineBay(root, -1.24, 0.02, 0, 0.78, 'pusher', 'inline', 'wood');
+    return root;
+  }
+
+  if (id === 'gerbera-2' || id === 'gerbera-2-foam') {
+    // Photo 2: Crisp satin-white molded composite delta wing, bold black carbon-tape wing-root joins,
+    // black trailing-edge elevon hinge strip + 3 black pushrod actuators per wing, tall white single central vertical fin,
+    // black vertical dorsal whip antenna, and exposed silver finned rear pusher piston engine + wood prop!
+    const isFoam = id === 'gerbera-2-foam';
+    const whiteMat = getMat('gerbera2White');
+    const carbonMat = getMat('uavCarbonProp');
+    const darkMat = getMat('metalDark');
+
+    // Sleek white cropped-delta wing planform matching Photo 2
+    const wingShape = new THREE.Shape();
+    wingShape.moveTo(1.26, 0);
+    wingShape.lineTo(0.82, 0.22);
+    wingShape.lineTo(-0.88, 1.56);
+    wingShape.lineTo(-1.18, 1.56);
+    wingShape.lineTo(-1.02, 0.22);
+    wingShape.lineTo(-1.18, 0.15);
+    wingShape.lineTo(-1.18, 0);
+    wingShape.closePath();
+
+    const wingL = new THREE.ExtrudeGeometry(wingShape, {
+      depth: 0.058,
+      bevelEnabled: true,
+      bevelThickness: 0.02,
+      bevelSize: 0.018,
+      bevelSegments: 2,
+    });
+    wingL.rotateX(-Math.PI / 2);
+    addMesh(root, wingL, whiteMat, 0, -0.026, 0);
+
+    const wingR = wingL.clone();
+    wingR.scale(1, 1, -1);
+    addMesh(root, wingR, whiteMat, 0, -0.026, 0);
+
+    // Smooth white blended fuselage nose & raised boxy-rounded dorsal avionics spine
+    const fusePts: THREE.Vector2[] = [
+      new THREE.Vector2(0.012, 1.66),
+      new THREE.Vector2(0.13, 1.42),
+      new THREE.Vector2(0.2, 0.92),
+      new THREE.Vector2(0.21, -0.15),
+      new THREE.Vector2(0.18, -0.92),
+      new THREE.Vector2(0.13, -1.24),
+    ];
+    const fuseGeo = new THREE.LatheGeometry(fusePts, 22);
+    fuseGeo.rotateZ(-Math.PI / 2);
+    fuseGeo.scale(1, 0.88, 0.96);
+    addMesh(root, fuseGeo, whiteMat, 0, 0.045, 0);
+    addMesh(root, new THREE.BoxGeometry(1.72, 0.14, 0.24), whiteMat, -0.06, 0.16, 0);
+
+    // Warhead variant adds dark chin thermal dome & nose payload ring; foam stays sleek white
+    if (!isFoam) {
+      const band = new THREE.CylinderGeometry(0.195, 0.2, 0.09, 18);
+      band.rotateZ(-Math.PI / 2);
+      addMesh(root, band, darkMat, 0.98, 0.045, 0);
+      addUavEoStation(root, 1.04, -0.09, 0, 0.6);
+    }
+
+    // Tall sweeping WHITE single central dorsal vertical stabilizer (signature Photo 2 silhouette)
+    const finShape = new THREE.Shape();
+    finShape.moveTo(0.46, 0);
+    finShape.lineTo(-0.24, 0);
+    finShape.lineTo(-0.28, 0.56);
+    finShape.lineTo(0.06, 0.56);
+    finShape.closePath();
+    const finGeo = new THREE.ExtrudeGeometry(finShape, {
+      depth: 0.032,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.008,
+      bevelSegments: 2,
+    });
+    finGeo.translate(0, 0, -0.016);
+    addMesh(root, finGeo, whiteMat, -0.92, 0.16, 0);
+
+    // Black carbon-tape reinforcement strips along wing-root joins + black elevon hinge line & 3 black control linkages per wing (Photo 2!)
+    for (const side of [-1, 1]) {
+      // Longitudinal black carbon seam strip along fuselage-wing root join
+      addMesh(root, new THREE.BoxGeometry(1.68, 0.022, 0.048), carbonMat, -0.18, 0.06, side * 0.23, 0, side * 0.04, 0);
+      // Black trailing-edge elevon hinge seam strip
+      addMesh(root, new THREE.BoxGeometry(0.055, 0.022, 1.18), carbonMat, -1.07, 0.015, side * 0.88, 0, side * 0.12, 0);
+      // 3 distinct black control horns + pushrods spaced along each wing (exactly like Photo 2)
+      for (const frac of [0.22, 0.56, 0.86]) {
+        const hz = side * (0.28 + frac * 1.18);
+        const hx = -1.02 - frac * 0.1;
+        addMesh(root, new THREE.BoxGeometry(0.14, 0.026, 0.026), carbonMat, hx + 0.07, 0.045, hz);
+        addMesh(root, new THREE.BoxGeometry(0.036, 0.038, 0.016), darkMat, hx, 0.038, hz);
+      }
+      // Signature black rectangular mid-wing hatch + subtle fasteners (visible in Photo 2)
+      addMesh(root, new THREE.BoxGeometry(0.16, 0.018, 0.14), carbonMat, -0.52, 0.036, side * 0.72);
+    }
+
+    // Black vertical dorsal whip antenna standing forward of the vertical fin + Pitot + dorsal hatch seams
+    addUavPanelDetails(
+      root,
+      [
+        [0.48, 0.22, 0, 0.24, 0.016, 0.17],
+        [-0.08, 0.22, 0, 0.22, 0.016, 0.16],
+      ],
+      true,
+    );
+    addMesh(root, new THREE.CylinderGeometry(0.015, 0.02, 0.03, 8), darkMat, -0.36, 0.23, 0);
+    addMesh(root, new THREE.CylinderGeometry(0.005, 0.009, 0.25, 8), carbonMat, -0.36, 0.35, 0);
+    addUavPitotAndAntennas(root, [1.66, 0.045, 0], [0.22, 0.23, 0], undefined, [0.58, -0.1, 0]);
+
+    // Exposed silver-metallic rear pusher piston engine + curved exhaust + amber wood 2-blade prop (Photo 2!)
+    addUavPropEngineBay(root, -1.32, 0.04, 0, 0.82, 'pusher', 'inline', 'wood');
+    return root;
+  }
+
+  if (id === 'harpy-a1') {
+    // Photo 4 (БПЛА-комплекс «Гарпия-А1»): Dark charcoal-slate Shahed-136-derived cropped-delta airframe,
+    // protruding cylindrical nose + blended swept delta wings, angular wingtip endplate winglets (above & below),
+    // exposed rear pusher engine & prop, thin forward port antenna, and signature pale-grey rear starboard hatch panel!
+    const darkWingMat = getMat('harpyCharcoal');
+    const darkMat = getMat('metalDark');
+
+    const wingSpan = 1.62;
+    const wingTipX = -1.36;
+    const wingL = makeDeltaWingGeo(1.42, wingSpan, 0.56, 0.056);
+    addMesh(root, wingL, darkWingMat, -0.1, -0.024, 0);
+    const wingR = makeDeltaWingGeo(1.42, wingSpan, 0.56, 0.056);
+    wingR.scale(1, 1, -1);
+    addMesh(root, wingR, darkWingMat, -0.1, -0.024, 0);
+
+    // Smooth blended wing-root strake fillets
+    for (const side of [-1, 1]) {
+      addMesh(root, new THREE.BoxGeometry(1.86, 0.052, 0.18), darkWingMat, -0.14, 0.006, side * 0.25, 0, side * -0.08, 0);
+    }
+
+    // Protruding cylindrical dark nose & fuselage spine matching Photo 4 silhouette
+    const fusePts: THREE.Vector2[] = [
+      new THREE.Vector2(0.012, 1.96),
+      new THREE.Vector2(0.155, 1.66),
+      new THREE.Vector2(0.24, 1.06),
+      new THREE.Vector2(0.25, -0.58),
+      new THREE.Vector2(0.21, -1.44),
+      new THREE.Vector2(0.14, -1.64),
+    ];
+    const fuseGeo = new THREE.LatheGeometry(fusePts, 22);
+    fuseGeo.rotateZ(-Math.PI / 2);
+    fuseGeo.scale(1, 0.8, 0.96);
+    addMesh(root, fuseGeo, darkWingMat, 0, 0.02, 0);
+
+    // Signature pale-grey rectangular inspection hatch panel on rear starboard inner wing (matching Photo 4!)
+    addMesh(root, new THREE.BoxGeometry(0.42, 0.022, 0.28), getMat('harpyHatchGrey'), -1.04, 0.022, 0.38, 0, 0.08, 0);
+    addMesh(root, new THREE.BoxGeometry(0.42, 0.022, 0.28), getMat('harpyHatchGrey'), -1.04, -0.022, 0.38, 0, 0.08, 0);
+
+    // Fine riveted hatches & control linkages along trailing edges
+    addUavPanelDetails(
+      root,
+      [
+        [0.74, 0.19, 0, 0.3, 0.018, 0.22],
+        [-0.14, 0.18, 0, 0.24, 0.016, 0.18],
+        [-0.72, 0.025, -0.62, 0.24, 0.016, 0.18],
+      ],
+      true,
+    );
+    addUavControlLinkages(root, [
+      { x: -1.46, y: -0.01, z: 0.84, span: 0.88, chord: 0.07 },
+      { x: -1.46, y: -0.01, z: -0.84, span: 0.88, chord: 0.07 },
+    ]);
+
+    // Forward nose Pitot, CRPA disc, and angled port-side forward whip antenna (visible in Photo 4!)
+    addUavPitotAndAntennas(root, [1.98, 0.02, 0], [0.24, 0.21, 0], [-0.42, 0.2, 0], [0.8, -0.14, 0]);
+    addMesh(
+      root,
+      new THREE.CylinderGeometry(0.005, 0.009, 0.34, 8),
+      getMat('uavCarbonProp'),
+      0.54,
+      0.01,
+      -0.36,
+      0.95,
+      0,
+      -0.35,
+    );
+
+    // Exposed rear pusher boxer piston engine + cooling exhausts + 2-blade prop
+    addUavPropEngineBay(root, -1.56, 0.02, 0, 0.92, 'pusher', 'boxer', 'carbon');
+
+    // Angular endplate wingtip winglets extending above and below wingtips (matching Photo 4 silhouette!)
+    const tipZ = wingSpan - 0.01;
+    const tipX = wingTipX + 0.2;
+    const tipFinShape = new THREE.Shape();
+    tipFinShape.moveTo(0.28, -0.2);
+    tipFinShape.lineTo(-0.36, -0.2);
+    tipFinShape.lineTo(-0.46, 0.44);
+    tipFinShape.lineTo(-0.06, 0.44);
+    tipFinShape.closePath();
     const tipGeo = new THREE.ExtrudeGeometry(tipFinShape, { depth: 0.032, bevelEnabled: false });
     tipGeo.translate(0, 0, -0.016);
-    addMesh(root, tipGeo, wingMat, -1.16, 0.02, 1.54);
-    addMesh(root, tipGeo, wingMat, -1.16, 0.02, -1.54);
-    addMesh(root, new THREE.BoxGeometry(0.05, 0.44, 0.04), getMat('metalDark'), -1.24, 0.14, 1.54);
-    addMesh(root, new THREE.BoxGeometry(0.05, 0.44, 0.04), getMat('metalDark'), -1.24, 0.14, -1.54);
-    addUavNavLights(root, -1.14, -0.01, -1.56, -1.14, -0.01, 1.56);
+    addMesh(root, tipGeo, darkWingMat, tipX, 0.02, tipZ);
+    addMesh(root, tipGeo, darkWingMat, tipX, 0.02, -tipZ);
+    addMesh(root, new THREE.BoxGeometry(0.045, 0.44, 0.04), darkMat, tipX - 0.08, 0.14, tipZ);
+    addMesh(root, new THREE.BoxGeometry(0.045, 0.44, 0.04), darkMat, tipX - 0.08, 0.14, -tipZ);
+    addUavNavLights(root, tipX + 0.02, -0.01, -tipZ - 0.02, tipX + 0.02, -0.01, tipZ + 0.02);
+    return root;
+  }
+
+  if (id === 'parodya') {
+    // Photo 3 (Дрон «Пародия»): Light dove-grey boxy slab-sided fuselage, straight unswept HIGH WING,
+    // crisp white nose spinner cone + natural birch-wood 2-blade TRACTOR propeller AT THE FRONT NOSE,
+    // side cheek cooling intake slot, conventional rear tailplane + tall dark-charcoal vertical stabilizer fin!
+    const doveMat = getMat('parodyaDoveGrey');
+    const darkMat = getMat('metalDark');
+    const carbonMat = getMat('uavCarbonProp');
+
+    // Faceted boxy fuselage profile (matching Photo 3's slanted front upper nose deck & tapering rear boom)
+    const fuseProfile = new THREE.Shape();
+    fuseProfile.moveTo(1.26, -0.06);
+    fuseProfile.lineTo(1.12, 0.1);
+    fuseProfile.lineTo(0.56, 0.24);
+    fuseProfile.lineTo(-0.38, 0.24);
+    fuseProfile.lineTo(-1.38, 0.08);
+    fuseProfile.lineTo(-1.38, -0.04);
+    fuseProfile.lineTo(-0.28, -0.2);
+    fuseProfile.lineTo(0.84, -0.22);
+    fuseProfile.lineTo(1.22, -0.14);
+    fuseProfile.closePath();
+
+    const fuseGeo = new THREE.ExtrudeGeometry(fuseProfile, {
+      depth: 0.34,
+      bevelEnabled: true,
+      bevelThickness: 0.025,
+      bevelSize: 0.022,
+      bevelSegments: 2,
+    });
+    fuseGeo.translate(0, 0, -0.17);
+    addMesh(root, fuseGeo, doveMat, 0, 0, 0);
+
+    // Side vertical dark cooling intake slots on forward flanks + small upper-nose telemetry port (visible in Photo 3!)
+    for (const side of [-1, 1]) {
+      addMesh(root, new THREE.BoxGeometry(0.065, 0.16, 0.024), darkMat, 0.88, -0.04, side * 0.19);
+    }
+    addMesh(root, new THREE.CylinderGeometry(0.022, 0.026, 0.018, 10), darkMat, 0.92, 0.14, 0);
+
+    // White nose spinner cone + natural birch-wood 2-blade TRACTOR propeller at the nose (+X)
+    const spinner = new THREE.ConeGeometry(0.115, 0.24, 18);
+    spinner.rotateZ(-Math.PI / 2);
+    addMesh(root, spinner, getMat('parodyaSpinnerWhite'), 1.4, -0.08, 0);
+    const propBladeSpan = 0.82;
+    const half = propBladeSpan * 0.5;
+    for (const bSign of [-1, 1]) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.024, half, 0.072), getMat('woodPropAmber'));
+      blade.position.set(1.29, -0.08 + bSign * (half * 0.5 + 0.03), 0);
+      blade.rotation.set(0.32, bSign * 0.28, 0);
+      blade.castShadow = true;
+      root.add(blade);
+    }
+
+    // Straight rectangular HIGH WING mounted cleanly atop the flat fuselage deck (Photo 3!)
+    const halfWingSpan = 1.68;
+    const wingPanelGeo = new THREE.BoxGeometry(0.46, 0.042, halfWingSpan * 2);
+    addMesh(root, wingPanelGeo, doveMat, 0.12, 0.245, 0);
+    // Wingtip endcaps
+    for (const side of [-1, 1]) {
+      addMesh(root, new THREE.BoxGeometry(0.47, 0.056, 0.03), doveMat, 0.12, 0.245, side * halfWingSpan);
+      // Black full-span trailing-edge aileron/flap hinge seam strip + actuator pushrod horns
+      addMesh(root, new THREE.BoxGeometry(0.055, 0.02, 1.42), carbonMat, -0.12, 0.246, side * 0.92);
+      for (const hz of [0.46, 0.92, 1.38]) {
+        addMesh(root, new THREE.BoxGeometry(0.12, 0.024, 0.022), darkMat, -0.04, 0.272, side * hz);
+      }
+    }
+
+    // Conventional tail empennage: straight tapered horizontal stabilizer + tall dark-charcoal vertical fin (Photo 3!)
+    const hTailGeo = new THREE.BoxGeometry(0.28, 0.028, 1.06);
+    addMesh(root, hTailGeo, doveMat, -1.26, 0.04, 0);
+    const vFinShape = new THREE.Shape();
+    vFinShape.moveTo(0.28, 0);
+    vFinShape.lineTo(-0.22, 0);
+    vFinShape.lineTo(-0.28, 0.62);
+    vFinShape.lineTo(-0.06, 0.62);
+    vFinShape.closePath();
+    const vFinGeo = new THREE.ExtrudeGeometry(vFinShape, {
+      depth: 0.028,
+      bevelEnabled: true,
+      bevelThickness: 0.005,
+      bevelSize: 0.005,
+      bevelSegments: 1,
+    });
+    vFinGeo.translate(0, 0, -0.014);
+    addMesh(root, vFinGeo, carbonMat, -1.24, 0.07, 0);
+
+    // Subtle fuselage access hatch + Pitot + compact Luneburg radar-reflector dome behind wing
+    addUavPanelDetails(
+      root,
+      [
+        [0.45, 0.245, 0, 0.22, 0.016, 0.18],
+        [-0.56, 0.21, 0, 0.2, 0.016, 0.14],
+      ],
+      true,
+    );
+    addUavLuneburgReflector(root, -0.32, 0.24, 0, 0.52);
+    addUavPitotAndAntennas(root, [1.2, 0.12, 0.14], undefined, [-0.82, 0.17, 0], [0.22, -0.22, 0]);
     return root;
   }
 

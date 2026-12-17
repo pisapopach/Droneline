@@ -12,21 +12,21 @@ import {
   Compass,
   Crosshair,
   Eye,
-  Gift,
+  Hand,
   Joystick,
   Layers,
   Layers2,
-  Lock,
   Map as MapIcon,
   Minus,
   Moon,
   Navigation,
-  PartyPopper,
   Pause,
+  PenLine,
   Plane,
   Play,
   Plus,
   Radar,
+  Redo2,
   RefreshCw,
   RotateCcw,
   Route,
@@ -39,7 +39,6 @@ import {
   Sun,
   Swords,
   Trash2,
-  TreePine,
   Undo2,
   Volume2,
   VolumeX,
@@ -113,6 +112,14 @@ import {
   type TelegramPost,
 } from '../utils/telegramIntel';
 import { LiveSimClock } from './LiveSimClock';
+import { SettlementSearchBox } from './SettlementSearchBox';
+import type { SettlementSearchResult } from '../utils/settlementSearch';
+import type {
+  FrontlineCombatEvent,
+  FrontlineFaction,
+  FrontlineSpeed,
+  FrontlineStats,
+} from '../utils/frontlineEngine';
 
 export interface MobileTacticalEventEntry extends TacticalEventPayload {
   id: string;
@@ -126,7 +133,27 @@ type MobileCatalogTab = 'strike' | 'pvo' | 'infra' | 'units' | 'settings';
 interface MobileHudProps {
   lang: AppLang;
   onChangeLang: (lang: AppLang) => void;
-  gameMode: 'sandbox' | 'ai';
+  gameMode: 'sandbox' | 'ai' | 'frontline';
+  frontlineFaction?: FrontlineFaction;
+  onChangeFrontlineFaction?: (f: FrontlineFaction) => void;
+  frontlineSpeed?: FrontlineSpeed;
+  onChangeFrontlineSpeed?: (s: FrontlineSpeed) => void;
+  frontlinePaused?: boolean;
+  onToggleFrontlinePaused?: () => void;
+  frontlineMobileTool?: 'draw' | 'pan';
+  onChangeFrontlineMobileTool?: (tool: 'draw' | 'pan') => void;
+  frontlineGreyWidthKm?: number;
+  onChangeFrontlineGreyWidthKm?: (km: number) => void;
+  frontlineCaptureDurationSec?: number;
+  onChangeFrontlineCaptureDurationSec?: (sec: number) => void;
+  onResetFrontline?: () => void;
+  onAdvanceFrontlineDay?: () => void;
+  frontlineStats?: FrontlineStats;
+  frontlineBanner?: FrontlineCombatEvent | null;
+  frontlineCanUndo?: boolean;
+  frontlineCanRedo?: boolean;
+  onFrontlineUndo?: () => void;
+  onFrontlineRedo?: () => void;
   gameScreen: 'playing' | 'gameover';
   aiOutcome: 'defeat' | 'victory';
   simTimeMinutes: number;
@@ -169,9 +196,7 @@ interface MobileHudProps {
   buildings: PlacedBuilding[];
 
   pendingPlacement: PendingPlacement | null;
-  geran5Unlocked: boolean;
-  onOpenHolidayTree: () => void;
-  onTriggerConfetti?: () => void;
+  onOpenGerberaConfig: (kind: 'gerbera' | 'gerbera-2') => void;
   onCancelPending: () => void;
   onSelectStrikeCatalog: (id: MunitionId) => void;
   onSelectPvoCatalog: (id: AirDefenseId) => void;
@@ -242,8 +267,15 @@ interface MobileHudProps {
   onApplyFlightRoute: () => void;
   onSetFlightAltitude: (id: string, mode: AltitudeMode) => void;
   onMobileSteerChange: (dir: -1 | 0 | 1) => void;
+  onMobileThrottleDirChange?: (dir: -1 | 0 | 1) => void;
+  onMobileAltDirChange?: (dir: -1 | 0 | 1) => void;
+  onFlightControlPulse?: (id: string, deltas: { altDeltaM?: number; spdDeltaKmh?: number }) => void;
 
   onFocusCoords: (coords: { lat: number; lng: number; zoom?: number }) => void;
+  onSelectSettlement?: (item: SettlementSearchResult) => void;
+  selectedPvo?: PlacedAirDefense | null;
+  onSelectPvo?: (id: string | null) => void;
+  onTogglePvoFireDisabled?: (id: string) => void;
   onRemovePvo: (id: string) => void;
   onReloadPvo: (id: string) => void;
   onRepairPvo: (id: string) => void;
@@ -310,6 +342,26 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
     lang,
     onChangeLang,
     gameMode,
+    frontlineFaction = 'blue',
+    onChangeFrontlineFaction,
+    frontlineSpeed = 1,
+    onChangeFrontlineSpeed,
+    frontlinePaused = false,
+    onToggleFrontlinePaused,
+    frontlineMobileTool = 'draw',
+    onChangeFrontlineMobileTool,
+    frontlineGreyWidthKm = 2.0,
+    onChangeFrontlineGreyWidthKm,
+    frontlineCaptureDurationSec = 4,
+    onChangeFrontlineCaptureDurationSec,
+    onResetFrontline,
+    onAdvanceFrontlineDay,
+    frontlineStats,
+    frontlineBanner,
+    frontlineCanUndo = false,
+    frontlineCanRedo = false,
+    onFrontlineUndo,
+    onFrontlineRedo,
     gameScreen,
     aiOutcome,
     simTimeMinutes,
@@ -349,9 +401,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
     airDefenses,
     buildings,
     pendingPlacement,
-    geran5Unlocked,
-    onOpenHolidayTree,
-    onTriggerConfetti,
+    onOpenGerberaConfig,
     onCancelPending,
     onSelectStrikeCatalog,
     onSelectPvoCatalog,
@@ -418,7 +468,14 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
     onApplyFlightRoute,
     onSetFlightAltitude,
     onMobileSteerChange,
+    onMobileThrottleDirChange,
+    onMobileAltDirChange,
+    onFlightControlPulse,
     onFocusCoords,
+    onSelectSettlement,
+    selectedPvo,
+    onSelectPvo,
+    onTogglePvoFireDisabled,
     onRemovePvo,
     onReloadPvo,
     onRepairPvo,
@@ -470,15 +527,19 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
   const [airfieldPresetsExpanded, setAirfieldPresetsExpanded] = useState<boolean>(false);
   const [uaAirfieldPresetsExpanded, setUaAirfieldPresetsExpanded] = useState<boolean>(false);
   const [flightJoystickOpen, setFlightJoystickOpen] = useState<boolean>(false);
+  const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const t = getUiText(lang);
   const powerGrid = useMemo(() => computePowerGridState(buildings), [buildings]);
 
   useEffect(() => {
-    setCatalogTab(gameMode === 'ai' ? 'infra' : 'strike');
+    if (gameMode !== 'frontline') {
+      setCatalogTab(gameMode === 'ai' ? 'infra' : 'strike');
+    }
     setJournalFilter('all');
     setActiveSheet('none');
+    setSearchOpen(false);
   }, [gameMode]);
 
   useEffect(() => {
@@ -497,9 +558,11 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
   useEffect(() => {
     if (!selectedFlight) {
       onMobileSteerChange(0);
+      onMobileThrottleDirChange?.(0);
+      onMobileAltDirChange?.(0);
       setFlightJoystickOpen(false);
     }
-  }, [selectedFlight, onMobileSteerChange]);
+  }, [selectedFlight, onMobileSteerChange, onMobileThrottleDirChange, onMobileAltDirChange]);
 
   const lastActiveTimeScaleRef = useRef<number>(1);
   if (timeScale > 0) {
@@ -569,10 +632,12 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
   const pendingShip = pendingPlacement?.kind === 'ship';
 
   const hasContextualDeck =
+    gameMode !== 'frontline' &&
     activeSheet === 'none' &&
     Boolean(
       pendingPlacement ||
         selectedFlight ||
+        selectedPvo ||
         (selectedSpec && selectedLauncher) ||
         (selectedAirfield && selectedAircraftSpec && selectedAircraftMissileSpec),
     );
@@ -620,11 +685,11 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
           tapMapForStrike: 'Tap map to place',
           placeVerb: 'Deploy',
           tapMapSuffix: '— tap map',
-          altUltraLowFull: 'Ultra-low (off radar)',
-          altLowFull: 'Low (radar)',
-          altNormal: 'Normal',
-          altLow: 'Low',
-          altUltraLow: 'Ultra-low',
+          altUltraLowFull: '45 m (off radar)',
+          altLowFull: '180 m (radar)',
+          altNormal: '1200 m',
+          altLow: '180 m',
+          altUltraLow: '45 m',
           exitCam: 'Exit camera',
           deselect: 'Deselect',
           courseWord: 'Course',
@@ -663,11 +728,11 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
             tapMapForStrike: 'Натисніть на мапу для',
             placeVerb: 'Розмістити',
             tapMapSuffix: '— натисніть на мапу',
-            altUltraLowFull: 'Наднизько (поза РЛС)',
-            altLowFull: 'Низько (РЛС)',
-            altNormal: 'Звичайна',
-            altLow: 'Низько',
-            altUltraLow: 'Дуже низько',
+            altUltraLowFull: '45 м (поза РЛС)',
+            altLowFull: '180 м (РЛС)',
+            altNormal: '1200 м',
+            altLow: '180 м',
+            altUltraLow: '45 м',
             exitCam: 'Вийти з камери',
             deselect: 'Зняти вибір',
             courseWord: 'Курс',
@@ -705,11 +770,11 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
             tapMapForStrike: 'Нажмите на карту для',
             placeVerb: 'Установить',
             tapMapSuffix: '— нажмите на карту',
-            altUltraLowFull: 'Сверхнизко (вне РЛС)',
-            altLowFull: 'Низко (РЛС)',
-            altNormal: 'Обычная',
-            altLow: 'Низко',
-            altUltraLow: 'Очень низко',
+            altUltraLowFull: '45 м (вне РЛС)',
+            altLowFull: '180 м (РЛС)',
+            altNormal: '1200 м',
+            altLow: '180 м',
+            altUltraLow: '45 м',
             exitCam: 'Выйти из камеры',
             deselect: 'Снять выбор',
             courseWord: 'Курс',
@@ -778,6 +843,13 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 </strong>
               </span>
             </div>
+          ) : gameMode === 'frontline' ? (
+            <div className="flex items-center gap-1.5 md:gap-2 min-w-0 text-[11px] md:text-xs">
+              <Swords className="h-3.5 w-3.5 text-sky-300 shrink-0" />
+              <span className="font-bold text-slate-100 truncate">
+                {t.headerTitleFrontline}
+              </span>
+            </div>
           ) : (
             <div className="flex items-center gap-1.5 min-w-0 font-mono-tabular text-[11px] md:text-xs">
               <Clock className="h-3.5 w-3.5 text-sky-300 shrink-0" />
@@ -789,35 +861,100 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
         </div>
 
         <div className="flex items-center gap-1 md:gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={togglePause}
-            aria-label={timeScale <= 0 ? t.resumeBtn : t.pauseBtn}
-            title={timeScale <= 0 ? t.resumeBtn : t.pauseBtn}
-            className={`flex h-8.5 md:h-9 w-8.5 md:w-9 items-center justify-center rounded-xl border active:scale-95 transition-all cursor-pointer ${
-              timeScale <= 0
-                ? 'border-amber-300 bg-amber-400 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
-                : 'border-white/15 bg-[#152335] text-slate-200'
-            }`}
-          >
-            {timeScale <= 0 ? (
-              <Play className="h-4 w-4 fill-current" />
-            ) : (
-              <Pause className="h-4 w-4" />
-            )}
-          </button>
+          {gameMode === 'frontline' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playUiClick('tab');
+                  onToggleFrontlinePaused?.();
+                }}
+                aria-label={frontlinePaused ? t.resumeBtn : t.pauseBtn}
+                title={frontlinePaused ? t.resumeBtn : t.pauseBtn}
+                className={`flex h-8.5 md:h-9 w-8.5 md:w-9 items-center justify-center rounded-xl border active:scale-95 transition-all cursor-pointer ${
+                  frontlinePaused
+                    ? 'border-amber-300 bg-amber-400 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
+                    : 'border-white/15 bg-[#152335] text-slate-200'
+                }`}
+              >
+                {frontlinePaused ? (
+                  <Play className="h-4 w-4 fill-current" />
+                ) : (
+                  <Pause className="h-4 w-4" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playUiClick('tab');
+                  const order: FrontlineSpeed[] = [1, 2, 5];
+                  const idx = order.indexOf(frontlineSpeed);
+                  const next = order[(idx + 1) % order.length];
+                  if (frontlinePaused) {
+                    onToggleFrontlinePaused?.();
+                  }
+                  onChangeFrontlineSpeed?.(next);
+                }}
+                aria-label={t.frontlineSpeedLabel}
+                className={`flex h-8.5 md:h-9 min-w-[38px] md:px-2.5 items-center justify-center rounded-xl border px-1.5 font-mono-tabular text-xs font-bold active:scale-95 transition-all cursor-pointer ${
+                  frontlinePaused
+                    ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                    : 'border-sky-400/35 bg-sky-500/18 text-sky-200'
+                }`}
+              >
+                {frontlinePaused ? t.pausedBadge : `${frontlineSpeed}×`}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={togglePause}
+                aria-label={timeScale <= 0 ? t.resumeBtn : t.pauseBtn}
+                title={timeScale <= 0 ? t.resumeBtn : t.pauseBtn}
+                className={`flex h-8.5 md:h-9 w-8.5 md:w-9 items-center justify-center rounded-xl border active:scale-95 transition-all cursor-pointer ${
+                  timeScale <= 0
+                    ? 'border-amber-300 bg-amber-400 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
+                    : 'border-white/15 bg-[#152335] text-slate-200'
+                }`}
+              >
+                {timeScale <= 0 ? (
+                  <Play className="h-4 w-4 fill-current" />
+                ) : (
+                  <Pause className="h-4 w-4" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={cycleTimeScale}
+                aria-label={t.tempoWord}
+                className={`flex h-8.5 md:h-9 min-w-[38px] md:px-2.5 items-center justify-center rounded-xl border px-1.5 font-mono-tabular text-xs font-bold active:scale-95 transition-all cursor-pointer ${
+                  timeScale <= 0
+                    ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                    : 'border-sky-400/35 bg-sky-500/18 text-sky-200'
+                }`}
+              >
+                {timeScale <= 0 ? t.pausedBadge : `${timeScale}×`}
+              </button>
+            </>
+          )}
 
           <button
             type="button"
-            onClick={cycleTimeScale}
-            aria-label={t.tempoWord}
-            className={`flex h-8.5 md:h-9 min-w-[38px] md:px-2.5 items-center justify-center rounded-xl border px-1.5 font-mono-tabular text-xs font-bold active:scale-95 transition-all cursor-pointer ${
-              timeScale <= 0
-                ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
-                : 'border-sky-400/35 bg-sky-500/18 text-sky-200'
+            onClick={() => {
+              soundFx.playUiClick('tap');
+              setSearchOpen((v) => !v);
+            }}
+            aria-label={lang === 'uk' ? 'Пошук НП' : lang === 'en' ? 'Find place' : 'Поиск города или села'}
+            className={`flex h-8.5 md:h-9 w-8.5 md:w-9 items-center justify-center rounded-xl border active:scale-95 transition-all cursor-pointer ${
+              searchOpen
+                ? 'border-sky-400/70 bg-sky-500/25 text-sky-100 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
+                : 'border-white/15 bg-[#152335] text-sky-300'
             }`}
           >
-            {timeScale <= 0 ? t.pausedBadge : `${timeScale}×`}
+            <Search className="h-4 w-4" />
           </button>
 
           <button
@@ -840,9 +977,19 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
             type="button"
             onClick={() => {
               soundFx.playUiClick('back');
-              onClearAll();
+              if (gameMode === 'frontline' && onResetFrontline) {
+                onResetFrontline();
+              } else {
+                onClearAll();
+              }
             }}
-            aria-label={gameMode === 'ai' ? t.restartTitle : t.clearTitle}
+            aria-label={
+              gameMode === 'frontline'
+                ? t.frontlineResetBtn
+                : gameMode === 'ai'
+                  ? t.restartTitle
+                  : t.clearTitle
+            }
             className="flex h-8.5 md:h-9 w-8.5 md:w-9 items-center justify-center rounded-xl border border-white/15 bg-[#152335] text-slate-200 active:bg-rose-950/60 active:scale-95 transition-all cursor-pointer"
           >
             <RotateCcw className="h-4 w-4" />
@@ -850,11 +997,69 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
         </div>
       </header>
 
-      {/* 1b. Mobile & Tablet Primary Navigation Strip (under top bar — clears browser toolbars & bottom badges) */}
+      <SettlementSearchBox
+        lang={lang}
+        variant="mobile"
+        mobileOpen={searchOpen}
+        onMobileClose={() => setSearchOpen(false)}
+        onSelect={(item) => {
+          if (onSelectSettlement) {
+            onSelectSettlement(item);
+          } else {
+            onFocusCoords({ lat: item.lat, lng: item.lng, zoom: item.zoom });
+          }
+        }}
+      />
+
+      {/* 1b. Mobile & Tablet Primary Navigation Strip (or Force Balance Bar in Frontline mode) */}
       <nav
-        aria-label="Mobile Navigation"
+        aria-label={gameMode === 'frontline' ? t.headerTitleFrontline : 'Mobile Navigation'}
         className="fixed top-11 md:top-12 left-0 right-0 z-30 h-11 md:h-12 border-b border-emerald-300/20 bg-[#0A1422]/96 backdrop-blur-md shadow-[0_8px_22px_rgba(0,0,0,0.42)]"
       >
+        {gameMode === 'frontline' ? (
+          <div className="flex h-full items-center justify-between gap-3 px-3 md:mx-auto md:max-w-2xl">
+            <div className="flex flex-1 flex-col gap-1 min-w-0">
+              <div className="flex items-center justify-between gap-2 font-mono-tabular text-[10.5px] md:text-[11px] font-bold">
+                <span className="text-emerald-300 truncate">
+                  {t.frontlineBlueLabel} {(frontlineStats?.bluePct ?? 0).toFixed(1)}%
+                </span>
+                <span className="text-slate-300 shrink-0">
+                  {(frontlineStats?.greyPct ?? 0).toFixed(1)}%
+                </span>
+                <span className="text-rose-300 truncate text-right">
+                  {t.frontlineRedLabel} {(frontlineStats?.redPct ?? 0).toFixed(1)}%
+                </span>
+              </div>
+              <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-900 border border-white/10">
+                <div
+                  className="h-full bg-gradient-to-r from-emerald-500 to-sky-400 transition-[width] duration-150"
+                  style={{ width: `${frontlineStats?.bluePct ?? 0}%` }}
+                />
+                <div
+                  className="h-full bg-[#7a828e]/85 transition-[width] duration-150"
+                  style={{ width: `${frontlineStats?.greyPct ?? 0}%` }}
+                />
+                <div
+                  className="h-full bg-gradient-to-r from-rose-500 to-red-600 transition-[width] duration-150"
+                  style={{ width: `${frontlineStats?.redPct ?? 0}%` }}
+                />
+              </div>
+            </div>
+            <div className="shrink-0 text-right font-mono-tabular text-[10.5px] md:text-xs text-slate-300 leading-tight">
+              <div className="text-[9.5px] text-slate-400 uppercase tracking-wide">
+                {t.frontlineCapturedLabel}
+              </div>
+              <strong
+                className={
+                  (frontlineStats?.capturedNetKm2 ?? 0) >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                }
+              >
+                {(frontlineStats?.capturedNetKm2 ?? 0) >= 0 ? '+' : ''}
+                {Math.round(frontlineStats?.capturedNetKm2 ?? 0).toLocaleString('ru-RU')} {t.kmShort}²
+              </strong>
+            </div>
+          </div>
+        ) : (
         <div className="grid h-full grid-cols-4 md:mx-auto md:max-w-2xl">
           <button
             type="button"
@@ -938,6 +1143,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
             </span>
           </button>
         </div>
+        )}
       </nav>
 
       {/* 2. Top-Left Map Layers Button & Quick Popover (below 2-row header) */}
@@ -970,36 +1176,40 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
               </div>
 
               <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundFx.playUiClick('toggle');
-                    onToggleFrontline();
-                  }}
-                  className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-semibold cursor-pointer transition-colors ${
-                    showFrontline
-                      ? 'border-rose-400/65 bg-rose-500/20 text-rose-100'
-                      : 'border-white/12 bg-[#142234] text-slate-300'
-                  }`}
-                >
-                  <Swords className="h-3.5 w-3.5 shrink-0" />
-                  <span>{t.frontBtn}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundFx.playUiClick('toggle');
-                    onToggleRaions();
-                  }}
-                  className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-semibold cursor-pointer transition-colors ${
-                    showRaions
-                      ? 'border-amber-400/65 bg-amber-500/20 text-amber-100'
-                      : 'border-white/12 bg-[#142234] text-slate-300'
-                  }`}
-                >
-                  <MapIcon className="h-3.5 w-3.5 shrink-0" />
-                  <span>{t.regionsBtn}</span>
-                </button>
+                {gameMode !== 'frontline' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playUiClick('toggle');
+                        onToggleFrontline();
+                      }}
+                      className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-semibold cursor-pointer transition-colors ${
+                        showFrontline
+                          ? 'border-rose-400/65 bg-rose-500/20 text-rose-100'
+                          : 'border-white/12 bg-[#142234] text-slate-300'
+                      }`}
+                    >
+                      <Swords className="h-3.5 w-3.5 shrink-0" />
+                      <span>{t.frontBtn}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playUiClick('toggle');
+                        onToggleRaions();
+                      }}
+                      className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-semibold cursor-pointer transition-colors ${
+                        showRaions
+                          ? 'border-amber-400/65 bg-amber-500/20 text-amber-100'
+                          : 'border-white/12 bg-[#142234] text-slate-300'
+                      }`}
+                    >
+                      <MapIcon className="h-3.5 w-3.5 shrink-0" />
+                      <span>{t.regionsBtn}</span>
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1041,7 +1251,8 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
       </div>
 
       {/* 2b. Top-Right Quick Action: Touch Multi-Launcher Select */}
-      {activeSheet === 'none' &&
+      {gameMode !== 'frontline' &&
+        activeSheet === 'none' &&
         !selectedFlight &&
         !selectedAirfield &&
         !pendingPlacement &&
@@ -1097,6 +1308,9 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                   <>
                     {mt.tapMapForStrike}{' '}
                     <strong className="text-amber-300">{pendingStrikeSpec.shortName}</strong>
+                    {pendingStrikeSpec.noWarhead ? (
+                      <span className="ml-1 font-mono-tabular text-amber-200">(Без БЧ)</span>
+                    ) : null}
                   </>
                 ) : pendingPvoSpec ? (
                   <>
@@ -1132,18 +1346,20 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 ? RUSSIAN_AIRCRAFT_BY_ID[selectedFlight.carrierAircraftId].accentColor
                 : MUNITION_BY_ID[selectedFlight.munitionId].accentColor;
               const fltSpec = MUNITION_BY_ID[selectedFlight.munitionId];
+              const isDetonated = selectedFlight.flightStatus === 'DETONATED';
               const isAiReadOnly = gameMode === 'ai' && Boolean(selectedFlight.isAiStrike);
               const isSteerable =
+                !isDetonated &&
                 !isAiReadOnly &&
                 !selectedFlight.carrierAircraftId &&
                 fltSpec.profile !== 'airstrike';
+              const isUavControlled = Boolean(selectedFlight.isUavPhysics) && isSteerable;
               const canDetonate = isSteerable && !fltSpec.isRecon;
               const canAdjustAlt = Boolean(
-                !isAiReadOnly && !selectedFlight.carrierAircraftId && fltSpec.canFlyLow,
+                !isDetonated && !isAiReadOnly && !selectedFlight.carrierAircraftId && fltSpec.canFlyLow,
               );
               const canAiHuntFlight =
-                !isAiReadOnly &&
-                !selectedFlight.carrierAircraftId &&
+                isSteerable &&
                 !fltSpec.isRecon &&
                 (fltSpec.profile === 'prop-drone' ||
                   fltSpec.profile === 'jet-drone' ||
@@ -1157,12 +1373,6 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 : null;
               const curAlt: AltitudeMode =
                 selectedFlight.altitudeMode ?? (selectedFlight.lowAltitude ? 'low' : 'normal');
-              const altTierLabel =
-                curAlt === 'ultra-low'
-                  ? t.altUltraLowLabel
-                  : curAlt === 'low'
-                    ? t.altLowLabel
-                    : t.altHighLabel;
               const altTierColor =
                 curAlt === 'ultra-low'
                   ? 'text-emerald-300'
@@ -1170,19 +1380,44 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                     ? 'text-cyan-300'
                     : 'text-sky-300';
               const speedDisplay = Math.round(selectedFlight.speedKmh ?? fltSpec.realSpeedKmh);
+              const targetSpeedDisplay = Math.round(
+                selectedFlight.targetSpeedKmh ?? selectedFlight.speedKmh ?? fltSpec.realSpeedKmh,
+              );
               const altDisplay = Math.round(selectedFlight.altitudeMeters ?? 0);
+              const targetAltDisplay = Math.round(
+                selectedFlight.targetAltitudeMeters ?? selectedFlight.altitudeMeters ?? 0,
+              );
+              const vSpdRounded = Math.round((selectedFlight.verticalSpeedMps ?? 0) * 10) / 10;
+              const vSpdDisplay = `${vSpdRounded >= 0 ? '+' : ''}${vSpdRounded.toFixed(1)}`;
+              const flightStatus = selectedFlight.flightStatus ?? 'CRUISE';
               const etaDisplay = formatEtaSec(selectedFlight.etaSec ?? 0, lang);
+
+              const statusBadgeClass =
+                flightStatus === 'STALL'
+                  ? 'border-rose-400 bg-rose-500/30 text-rose-100 animate-pulse'
+                  : flightStatus === 'DETONATED'
+                    ? 'border-red-500 bg-red-600/35 text-red-100'
+                    : flightStatus === 'ATTACK'
+                      ? 'border-rose-400/70 bg-rose-500/20 text-rose-200'
+                      : flightStatus === 'DIVING'
+                        ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                        : flightStatus === 'LAUNCH'
+                          ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
+                          : 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200';
 
               const handleExitTracking = () => {
                 soundFx.playUiClick('back');
                 setFlightJoystickOpen(false);
+                onMobileSteerChange(0);
+                onMobileThrottleDirChange?.(0);
+                onMobileAltDirChange?.(0);
                 if (followCamActive) {
                   onExitFollowCam();
                 }
                 onDeselectFlight();
               };
 
-              if (isPlottingFlightRoute && !isAiReadOnly) {
+              if (isPlottingFlightRoute && !isAiReadOnly && !isDetonated) {
                 return (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs">
@@ -1233,9 +1468,189 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 );
               }
 
+              const statusLabel =
+                lang === 'en'
+                  ? flightStatus
+                  : lang === 'uk'
+                    ? flightStatus === 'LAUNCH'
+                      ? 'Зліт'
+                      : flightStatus === 'CRUISE'
+                        ? 'Політ'
+                        : flightStatus === 'DIVING'
+                          ? 'Зниження'
+                          : flightStatus === 'STALL'
+                            ? 'Звалювання'
+                            : flightStatus === 'ATTACK'
+                              ? 'Атака'
+                              : 'Детонація'
+                    : flightStatus === 'LAUNCH'
+                      ? 'Взлёт'
+                      : flightStatus === 'CRUISE'
+                        ? 'Полёт'
+                        : flightStatus === 'DIVING'
+                          ? 'Снижение'
+                          : flightStatus === 'STALL'
+                            ? 'Сваливание'
+                            : flightStatus === 'ATTACK'
+                              ? 'Атака'
+                              : 'Детонация';
+
+              const lblAlt = lang === 'en' ? 'Alt' : lang === 'uk' ? 'Висота' : 'Высота';
+              const lblSpd = lang === 'en' ? 'Speed' : lang === 'uk' ? 'Швидк.' : 'Скор.';
+              const lblVSpd = lang === 'en' ? 'Climb' : lang === 'uk' ? 'Верт.' : 'Верт.';
+              const spdUnit = lang === 'en' ? 'km/h' : lang === 'uk' ? 'км/год' : 'км/ч';
+              const vSpdUnit = lang === 'en' ? 'm/s' : 'м/с';
+              const mUnit = t.metersShort;
+              const altPlusLbl = lang === 'en' ? 'Alt +' : lang === 'uk' ? 'Висота +' : 'Высота +';
+              const altMinusLbl = lang === 'en' ? 'Alt −' : lang === 'uk' ? 'Висота −' : 'Высота −';
+              const spdPlusLbl = lang === 'en' ? 'Speed +' : lang === 'uk' ? 'Швидк. +' : 'Скор. +';
+              const spdMinusLbl = lang === 'en' ? 'Speed −' : lang === 'uk' ? 'Швидк. −' : 'Скор. −';
+
               return (
-                <div className="space-y-2">
-                  {!isAiReadOnly && flightJoystickOpen && (
+                <div className="space-y-2.5 md:mx-auto md:max-w-xl">
+                  {/* Top Header Row: Icon, Name, Distance/ETA, Status, Options & Close */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <div className="flex h-10 w-12 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-[#080E18] p-1">
+                        {selectedFlight.carrierAircraftId ? (
+                          <RussianAircraftIcon
+                            id={selectedFlight.carrierAircraftId}
+                            className="h-8 w-10"
+                          />
+                        ) : (
+                          <FlyingMunitionIcon
+                            id={selectedFlight.munitionId}
+                            className="h-8 w-10"
+                          />
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="text-xs font-bold truncate leading-tight"
+                            style={{ color: fltAccent }}
+                          >
+                            {fltName}
+                          </span>
+                          {selectedFlight.isUavPhysics ? (
+                            <span
+                              className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold leading-none shrink-0 ${statusBadgeClass}`}
+                            >
+                              {statusLabel}
+                            </span>
+                          ) : null}
+                          {aiHuntBadge && (
+                            <span className="rounded-md bg-emerald-500/20 border border-emerald-400/45 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-200 whitespace-nowrap leading-none shrink-0">
+                              {aiHuntBadge}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-2 font-mono-tabular text-[11px] text-slate-300 whitespace-nowrap">
+                          {!selectedFlight.isUavPhysics && (
+                            <>
+                              <span className="font-semibold text-slate-100">{speedDisplay} {spdUnit}</span>
+                              <span className="text-slate-600">·</span>
+                              <span className={`font-semibold ${altTierColor}`}>{altDisplay.toLocaleString('ru-RU')} {mUnit}</span>
+                              <span className="text-slate-600">·</span>
+                            </>
+                          )}
+                          <span>~{Math.round(selectedFlight.remainingKm)} {t.kmShort}</span>
+                          <span className="text-slate-600">·</span>
+                          <span className="text-slate-400">{t.etaShortLabel} {etaDisplay}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {!isDetonated && !isAiReadOnly && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFx.playUiClick('toggle');
+                            setFlightJoystickOpen((v) => !v);
+                          }}
+                          aria-label={t.joystickBtn}
+                          aria-pressed={flightJoystickOpen}
+                          className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                            flightJoystickOpen
+                              ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                              : 'border-white/15 bg-[#121B28] text-slate-200 active:bg-slate-800'
+                          }`}
+                        >
+                          <Joystick className="h-4 w-4 text-sky-300 shrink-0" />
+                          <span className="hidden min-[380px]:inline">{t.joystickBtn}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleExitTracking}
+                        aria-label={t.exitTrackBtn}
+                        className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#121B28] text-slate-300 active:bg-slate-800 cursor-pointer shrink-0"
+                      >
+                        <X className="h-4.5 w-4.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Clean 3-Cell Numeric Telemetry Strip for Flying-Wing UAVs */}
+                  {selectedFlight.isUavPhysics && (
+                    <div className="space-y-1.5">
+                      <div
+                        className={`grid grid-cols-3 gap-1.5 rounded-xl border p-1.5 font-mono-tabular ${
+                          flightStatus === 'STALL'
+                            ? 'border-rose-400/85 bg-[#2A0B12]'
+                            : flightStatus === 'DETONATED'
+                              ? 'border-red-500/85 bg-[#270A0A]'
+                              : 'border-white/10 bg-[#070D16]'
+                        }`}
+                      >
+                        <div className="rounded-lg bg-white/[0.03] px-2 py-1">
+                          <div className="text-[9.5px] uppercase tracking-wider text-slate-400">{lblAlt}</div>
+                          <div className="mt-0.5 flex items-baseline gap-1 text-xs font-bold leading-none">
+                            <span className={altTierColor}>{altDisplay}</span>
+                            <span className="text-[10px] font-normal text-slate-500">→ {targetAltDisplay}{mUnit}</span>
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg bg-white/[0.03] px-2 py-1">
+                          <div className="text-[9.5px] uppercase tracking-wider text-slate-400">{lblSpd}</div>
+                          <div className="mt-0.5 flex items-baseline gap-1 text-xs font-bold leading-none">
+                            <span className={speedDisplay < 115 ? 'text-rose-300' : 'text-slate-100'}>{speedDisplay}</span>
+                            <span className="text-[10px] font-normal text-slate-500">→ {targetSpeedDisplay}</span>
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg bg-white/[0.03] px-2 py-1">
+                          <div className="text-[9.5px] uppercase tracking-wider text-slate-400">{lblVSpd}</div>
+                          <div
+                            className={`mt-0.5 text-xs font-bold leading-none ${
+                              vSpdRounded < -6
+                                ? 'text-rose-300'
+                                : vSpdRounded > 1
+                                  ? 'text-emerald-300'
+                                  : 'text-slate-100'
+                            }`}
+                          >
+                            {vSpdDisplay} {vSpdUnit}
+                          </div>
+                        </div>
+                      </div>
+
+                      {flightStatus === 'STALL' && (
+                        <div className="rounded-lg border border-rose-400/70 bg-rose-500/20 px-2.5 py-1 text-center text-[11px] font-bold text-rose-100">
+                          {lang === 'en'
+                            ? 'Stall — hold Speed + (>120 km/h)'
+                            : lang === 'uk'
+                              ? 'Звалювання — утримуйте «Швидк. +» (>120 км/год)'
+                              : 'Сваливание — удерживайте «Скор. +» (>120 км/ч)'}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Secondary Options Popover (Altitude Presets, Route Plotting, AI Hunt) */}
+                  {!isDetonated && !isAiReadOnly && flightJoystickOpen && (
                     <div className="rounded-xl border border-white/12 bg-[#080D15] p-2.5 space-y-2">
                       {canAdjustAlt && (
                         <div className="grid grid-cols-3 gap-1.5">
@@ -1250,7 +1665,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                               key={opt.id}
                               type="button"
                               onClick={() => onSetFlightAltitude(selectedFlight.id, opt.id)}
-                              className={`min-h-[40px] rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap px-1.5 ${
+                              className={`min-h-[42px] rounded-xl border font-mono-tabular text-[11px] font-semibold cursor-pointer whitespace-nowrap px-1.5 ${
                                 curAlt === opt.id
                                   ? opt.id === 'ultra-low'
                                     ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
@@ -1266,7 +1681,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                         </div>
                       )}
 
-                      {isSteerable && (
+                      {isSteerable && !isUavControlled && (
                         <div className={`grid gap-2 ${canDetonate ? 'grid-cols-3' : 'grid-cols-2'}`}>
                           <button
                             type="button"
@@ -1352,96 +1767,251 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                     </div>
                   )}
 
-                  {/* Compact Target Tracking Bar: Sprite + Speed + Alt (tier under meters) + Dist/ETA + Joystick + Exit X */}
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <div className="flex h-10 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#080D15] p-1">
-                        {selectedFlight.carrierAircraftId ? (
-                          <RussianAircraftIcon
-                            id={selectedFlight.carrierAircraftId}
-                            className="h-8 w-10"
-                          />
+                  {/* Ergonomic 3-Zone Thumb Deck: Stacked Alt (+/-) | Steer & Detonate | Stacked Speed (+/-) */}
+                  {isUavControlled && (
+                    <div className="grid grid-cols-[1fr_1.35fr_1fr] items-stretch gap-2">
+                      {/* Left Thumb Column: Altitude + / - */}
+                      <div className="flex flex-col gap-1.5">
+                        <button
+                          type="button"
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            onMobileAltDirChange?.(1);
+                            onFlightControlPulse?.(selectedFlight.id, { altDeltaM: 20 });
+                          }}
+                          onPointerUp={() => onMobileAltDirChange?.(0)}
+                          onPointerCancel={() => onMobileAltDirChange?.(0)}
+                          onPointerLeave={() => onMobileAltDirChange?.(0)}
+                          className="min-h-[46px] flex items-center justify-center rounded-xl border border-sky-400/60 bg-sky-500/20 active:bg-sky-500/45 px-2 font-mono-tabular text-xs font-bold text-sky-100 touch-none select-none cursor-pointer whitespace-nowrap"
+                        >
+                          {altPlusLbl}
+                        </button>
+                        <button
+                          type="button"
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            onMobileAltDirChange?.(-1);
+                            onFlightControlPulse?.(selectedFlight.id, { altDeltaM: -20 });
+                          }}
+                          onPointerUp={() => onMobileAltDirChange?.(0)}
+                          onPointerCancel={() => onMobileAltDirChange?.(0)}
+                          onPointerLeave={() => onMobileAltDirChange?.(0)}
+                          className="min-h-[46px] flex items-center justify-center rounded-xl border border-amber-400/60 bg-amber-500/18 active:bg-amber-500/45 px-2 font-mono-tabular text-xs font-bold text-amber-100 touch-none select-none cursor-pointer whitespace-nowrap"
+                        >
+                          {altMinusLbl}
+                        </button>
+                      </div>
+
+                      {/* Center Column: Left / Right Turn + Detonate */}
+                      <div className="flex flex-col gap-1.5">
+                        <div className="grid grid-cols-2 gap-1.5 flex-1">
+                          <button
+                            type="button"
+                            onPointerDown={(e) => {
+                              e.preventDefault();
+                              onMobileSteerChange(-1);
+                            }}
+                            onPointerUp={() => onMobileSteerChange(0)}
+                            onPointerCancel={() => onMobileSteerChange(0)}
+                            onPointerLeave={() => onMobileSteerChange(0)}
+                            aria-label={mt.leftBtn}
+                            className="min-h-[46px] flex items-center justify-center gap-0.5 rounded-xl border border-white/18 bg-[#121B28] active:bg-sky-500/35 text-xs font-semibold text-sky-200 touch-none select-none cursor-pointer"
+                          >
+                            <ChevronLeft className="h-4.5 w-4.5 shrink-0" />
+                            <span className="hidden sm:inline">{mt.leftBtn}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onPointerDown={(e) => {
+                              e.preventDefault();
+                              onMobileSteerChange(1);
+                            }}
+                            onPointerUp={() => onMobileSteerChange(0)}
+                            onPointerCancel={() => onMobileSteerChange(0)}
+                            onPointerLeave={() => onMobileSteerChange(0)}
+                            aria-label={mt.rightBtn}
+                            className="min-h-[46px] flex items-center justify-center gap-0.5 rounded-xl border border-white/18 bg-[#121B28] active:bg-sky-500/35 text-xs font-semibold text-sky-200 touch-none select-none cursor-pointer"
+                          >
+                            <span className="hidden sm:inline">{mt.rightBtn}</span>
+                            <ChevronRight className="h-4.5 w-4.5 shrink-0" />
+                          </button>
+                        </div>
+
+                        {canDetonate ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundFx.playUiClick('confirm');
+                              onDetonateFlight();
+                            }}
+                            className="min-h-[46px] w-full flex items-center justify-center rounded-xl border border-rose-500/75 bg-rose-500/24 active:bg-rose-500/45 px-2 text-xs font-bold text-rose-100 touch-none select-none cursor-pointer"
+                          >
+                            {mt.detonateBtn}
+                          </button>
                         ) : (
-                          <FlyingMunitionIcon
-                            id={selectedFlight.munitionId}
-                            className="h-8 w-10"
-                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundFx.playUiClick('tap');
+                              setFlightJoystickOpen(false);
+                              onSetIsPlottingFlightRoute(true);
+                              onClearFlightRouteWaypoints();
+                            }}
+                            className="min-h-[46px] w-full flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/55 bg-amber-500/15 active:bg-amber-500/30 px-2 text-xs font-semibold text-amber-200 touch-none select-none cursor-pointer"
+                          >
+                            <Route className="h-4 w-4 shrink-0" />
+                            <span>{mt.pointsBtn}</span>
+                          </button>
                         )}
                       </div>
 
-                      <div className="flex items-center gap-3 min-w-0 overflow-hidden">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1 min-w-0">
-                            <span
-                              className="text-[11px] font-bold truncate leading-tight"
-                              style={{ color: fltAccent }}
-                            >
-                              {fltName}
+                      {/* Right Thumb Column: Speed + / - */}
+                      <div className="flex flex-col gap-1.5">
+                        <button
+                          type="button"
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            onMobileThrottleDirChange?.(1);
+                            onFlightControlPulse?.(selectedFlight.id, { spdDeltaKmh: 6 });
+                          }}
+                          onPointerUp={() => onMobileThrottleDirChange?.(0)}
+                          onPointerCancel={() => onMobileThrottleDirChange?.(0)}
+                          onPointerLeave={() => onMobileThrottleDirChange?.(0)}
+                          className="min-h-[46px] flex items-center justify-center rounded-xl border border-emerald-400/65 bg-emerald-500/22 active:bg-emerald-500/45 px-2 font-mono-tabular text-xs font-bold text-emerald-100 touch-none select-none cursor-pointer whitespace-nowrap"
+                        >
+                          {spdPlusLbl}
+                        </button>
+                        <button
+                          type="button"
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            onMobileThrottleDirChange?.(-1);
+                            onFlightControlPulse?.(selectedFlight.id, { spdDeltaKmh: -6 });
+                          }}
+                          onPointerUp={() => onMobileThrottleDirChange?.(0)}
+                          onPointerCancel={() => onMobileThrottleDirChange?.(0)}
+                          onPointerLeave={() => onMobileThrottleDirChange?.(0)}
+                          className="min-h-[46px] flex items-center justify-center rounded-xl border border-rose-400/60 bg-rose-500/20 active:bg-rose-500/45 px-2 font-mono-tabular text-xs font-bold text-rose-100 touch-none select-none cursor-pointer whitespace-nowrap"
+                        >
+                          {spdMinusLbl}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()
+          ) : selectedPvo ? (
+            (() => {
+              const pvoSpec = getPvoLocalized(selectedPvo.airDefenseId, lang);
+              const hasRadarLink =
+                Boolean(pvoSpec.isRadar) ||
+                airDefenses.some((r) => {
+                  const rSpec = AIR_DEFENSE_BY_ID[r.airDefenseId];
+                  if (!rSpec.isRadar || r.hp <= 0) return false;
+                  const sameSide =
+                    gameMode === 'ai'
+                      ? !r.isAi
+                      : (rSpec.faction ?? 'UA') === (pvoSpec.faction ?? 'UA');
+                  return (
+                    sameSide &&
+                    haversineDistanceKm(selectedPvo.lat, selectedPvo.lng, r.lat, r.lng) <= rSpec.rangeKm
+                  );
+                });
+              const reloadCost = Math.round(pvoSpec.cost * 0.35);
+              const repairCost = Math.round(pvoSpec.cost * 0.25);
+              const isFireHold = Boolean(selectedPvo.fireDisabled);
+              return (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {isFireHold ? (
+                        <ShieldAlert className="h-4.5 w-4.5 text-amber-400 shrink-0" />
+                      ) : (
+                        <Shield
+                          className="h-4.5 w-4.5 shrink-0"
+                          style={{ color: hasRadarLink ? pvoSpec.accentColor : '#F59E0B' }}
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-100 truncate">
+                          {pvoSpec.name}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 font-mono-tabular text-[11px] text-slate-300">
+                          <span>{Math.ceil(selectedPvo.hp)}/{selectedPvo.maxHp} HP</span>
+                          {!pvoSpec.isRadar && (
+                            <span className={selectedPvo.ammo > 0 ? 'text-emerald-300' : 'text-red-400'}>
+                              {selectedPvo.ammo}/{selectedPvo.maxAmmo}
                             </span>
-                            {aiHuntBadge && (
-                              <span className="rounded bg-emerald-500/20 border border-emerald-400/45 px-1 py-0.5 text-[9px] font-bold text-emerald-200 whitespace-nowrap leading-none">
-                                {aiHuntBadge}
-                              </span>
-                            )}
-                          </div>
-                          <div className="font-mono-tabular text-[11px] font-semibold text-slate-200 whitespace-nowrap leading-tight mt-0.5">
-                            {speedDisplay} {t.kmhShort}
-                          </div>
-                        </div>
-
-                        <div className="h-7 w-px bg-white/10 shrink-0" />
-
-                        <div className="shrink-0">
-                          <div className="font-mono-tabular text-xs font-bold text-slate-100 whitespace-nowrap leading-tight">
-                            {altDisplay.toLocaleString('ru-RU')} {t.metersShort}
-                          </div>
-                          <div className={`text-[10px] font-semibold whitespace-nowrap leading-tight mt-0.5 ${altTierColor}`}>
-                            {altTierLabel}
-                          </div>
-                        </div>
-
-                        <div className="h-7 w-px bg-white/10 shrink-0 hidden min-[390px]:block" />
-
-                        <div className="shrink-0 hidden min-[390px]:block">
-                          <div className="font-mono-tabular text-[11px] font-semibold text-slate-200 whitespace-nowrap leading-tight">
-                            {Math.round(selectedFlight.remainingKm)} {t.kmShort}
-                          </div>
-                          <div className="font-mono-tabular text-[10px] text-slate-400 whitespace-nowrap leading-tight mt-0.5">
-                            {t.etaShortLabel} {etaDisplay}
-                          </div>
+                          )}
+                          {!pvoSpec.isRadar && (
+                            <span className={hasRadarLink ? 'text-cyan-300' : 'text-amber-300'}>
+                              {hasRadarLink ? t.pvoRadarOkBadge : t.pvoRadarNoLinkBadge}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => onSelectPvo?.(null)}
+                      aria-label={t.cancelBtn}
+                      className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-[#121B28] text-slate-300 active:bg-slate-800 cursor-pointer shrink-0"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {!isAiReadOnly && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundFx.playUiClick('toggle');
-                            setFlightJoystickOpen((v) => !v);
-                          }}
-                          aria-label={t.joystickBtn}
-                          aria-pressed={flightJoystickOpen}
-                          className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                            flightJoystickOpen
-                              ? 'border-sky-400 bg-sky-500/25 text-sky-100'
-                              : 'border-white/15 bg-[#121B28] text-slate-200 active:bg-slate-800'
-                          }`}
-                        >
-                          <Joystick className="h-4 w-4 text-sky-300 shrink-0" />
-                          <span className="hidden min-[380px]:inline">{t.joystickBtn}</span>
-                        </button>
-                      )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!pvoSpec.isRadar && onTogglePvoFireDisabled && (
                       <button
                         type="button"
-                        onClick={handleExitTracking}
-                        aria-label={t.exitTrackBtn}
-                        className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#121B28] text-slate-300 active:bg-slate-800 cursor-pointer shrink-0"
+                        onClick={() => onTogglePvoFireDisabled(selectedPvo.id)}
+                        className={`flex-1 min-h-[42px] flex items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold cursor-pointer ${
+                          isFireHold
+                            ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
+                            : 'border-emerald-400/60 bg-emerald-500/18 text-emerald-100'
+                        }`}
                       >
-                        <X className="h-4.5 w-4.5" />
+                        {isFireHold ? (
+                          <ShieldAlert className="h-4 w-4 shrink-0" />
+                        ) : (
+                          <Shield className="h-4 w-4 shrink-0" />
+                        )}
+                        <span>{isFireHold ? t.pvoFireHoldBtn : t.pvoFireAllowedBtn}</span>
                       </button>
-                    </div>
+                    )}
+
+                    {!pvoSpec.isRadar && selectedPvo.ammo < selectedPvo.maxAmmo && (
+                      <button
+                        type="button"
+                        onClick={() => onReloadPvo(selectedPvo.id)}
+                        className="flex-1 min-h-[42px] flex items-center justify-center gap-1.5 rounded-xl border border-sky-400/65 bg-sky-500/20 px-3 text-xs font-semibold text-sky-100 cursor-pointer"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                        <span>{t.pvoReloadBtn(gameMode === 'ai' ? reloadCost : undefined)}</span>
+                      </button>
+                    )}
+
+                    {selectedPvo.hp < selectedPvo.maxHp && (
+                      <button
+                        type="button"
+                        onClick={() => onRepairPvo(selectedPvo.id)}
+                        className="flex-1 min-h-[42px] flex items-center justify-center gap-1.5 rounded-xl border border-emerald-400/55 bg-emerald-500/18 px-3 text-xs font-semibold text-emerald-100 cursor-pointer"
+                      >
+                        <Wrench className="h-3.5 w-3.5 shrink-0" />
+                        <span>{t.repairBtn} {gameMode === 'ai' ? `$${repairCost}` : ''}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => onRemovePvo(selectedPvo.id)}
+                      aria-label={t.deleteBtn}
+                      className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-rose-400/45 bg-rose-500/15 text-rose-200 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
                 </div>
               );
@@ -1650,6 +2220,12 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                         <span className="font-mono-tabular text-slate-300">
                           ({selectedLauncher.ammo}/{selectedLauncher.maxAmmo})
                         </span>
+                        {gameMode === 'ai' && selectedSpec.perLaunchCost && selectedSpec.cost ? (
+                          <span className="font-mono-tabular text-amber-300"> · ${selectedSpec.cost}/пуск</span>
+                        ) : null}
+                        {selectedSpec.noWarhead ? (
+                          <span className="font-mono-tabular text-amber-200"> · Без БЧ</span>
+                        ) : null}
                         {' · '}
                         {selectedSpec.id === 'su57-kab' && !su57DropPoint
                           ? mt.tapDropPt
@@ -2231,73 +2807,86 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                               m.faction !== 'UA' &&
                               !m.aiOnly &&
                               !m.airLaunchedOnly &&
-                              !m.seaLaunchedOnly,
+                              !m.seaLaunchedOnly &&
+                              m.id !== 'gerbera-foam' &&
+                              m.id !== 'gerbera-2-foam',
                           ).map((rawItem) => {
+                            const isGerberaEntry = rawItem.id === 'gerbera-warhead';
+                            const isGerbera2Entry = rawItem.id === 'gerbera-2';
+                            const isConfigurableGerbera = isGerberaEntry || isGerbera2Entry;
                             const item = getMunitionLocalized(rawItem.id, lang);
-                            const isLockedGift = rawItem.id === 'geran-5' && !geran5Unlocked;
                             const isPending =
-                              !isLockedGift &&
                               pendingPlacement?.kind === 'strike' &&
-                              pendingPlacement.id === item.id;
+                              (isGerberaEntry
+                                ? pendingPlacement.id === 'gerbera-warhead' ||
+                                  pendingPlacement.id === 'gerbera-foam'
+                                : isGerbera2Entry
+                                  ? pendingPlacement.id === 'gerbera-2' ||
+                                    pendingPlacement.id === 'gerbera-2-foam'
+                                  : pendingPlacement.id === item.id);
                             return (
                               <button
                                 key={item.id}
                                 type="button"
                                 onClick={() => {
-                                  if (isLockedGift) {
-                                    soundFx.playBlocked();
+                                  if (isGerberaEntry) {
+                                    soundFx.playUiClick('tap');
                                     setActiveSheet('none');
-                                    onOpenHolidayTree();
-                                    return;
+                                    onOpenGerberaConfig('gerbera');
+                                  } else if (isGerbera2Entry) {
+                                    soundFx.playUiClick('tap');
+                                    setActiveSheet('none');
+                                    onOpenGerberaConfig('gerbera-2');
+                                  } else {
+                                    onSelectStrikeCatalog(item.id);
+                                    setActiveSheet('none');
                                   }
-                                  onSelectStrikeCatalog(item.id);
-                                  setActiveSheet('none');
                                 }}
                                 className={`w-full min-h-[58px] flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
-                                  isLockedGift
-                                    ? 'border-amber-400/35 bg-gradient-to-r from-[#131C2B] to-[#231926] opacity-90 active:bg-[#192538]'
-                                    : isPending
-                                      ? 'border-amber-400/70 bg-amber-500/18'
-                                      : 'border-white/10 bg-[#101D2E]/95 active:bg-[#17263A]'
+                                  isPending
+                                    ? 'border-amber-400/70 bg-amber-500/18'
+                                    : 'border-white/10 bg-[#101D2E]/95 active:bg-[#17263A]'
                                 }`}
                               >
                                 <div className="relative w-12 h-8 shrink-0">
-                                  <MunitionIcon
-                                    id={item.id}
-                                    className={`w-12 h-8 ${isLockedGift ? 'grayscale opacity-50' : ''}`}
-                                  />
-                                  {isLockedGift && (
-                                    <span
-                                      aria-hidden="true"
-                                      className="absolute inset-0 flex items-center justify-center rounded bg-slate-950/55"
-                                    >
-                                      <Lock className="h-3.5 w-3.5 text-amber-300" />
-                                    </span>
-                                  )}
+                                  <MunitionIcon id={item.id} className="w-12 h-8" />
                                 </div>
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-xs font-semibold text-slate-100 truncate">
-                                      {item.name}
+                                      {isGerberaEntry
+                                        ? t.gerberaCatalogName
+                                        : isGerbera2Entry
+                                          ? t.gerbera2CatalogName
+                                          : item.name}
                                     </span>
-                                    {isLockedGift ? (
-                                      <span className="inline-flex items-center gap-1 font-mono-tabular text-[11px] font-semibold text-amber-300 whitespace-nowrap shrink-0">
-                                        <Gift className="h-3 w-3" />
-                                        {t.holidayLockedBadge}
-                                      </span>
-                                    ) : (
-                                      <span
-                                        className={`font-mono-tabular text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                                          isPending ? 'text-amber-300' : 'text-rose-300'
-                                        }`}
-                                      >
-                                        {isPending ? t.onMapWord : `-${item.damage} HP`}
-                                      </span>
-                                    )}
+                                    <span
+                                      className={`font-mono-tabular text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                                        isPending
+                                          ? 'text-amber-300'
+                                          : isConfigurableGerbera
+                                            ? 'text-amber-200'
+                                            : rawItem.noWarhead
+                                              ? 'text-amber-200/90'
+                                              : 'text-rose-300'
+                                      }`}
+                                    >
+                                      {isPending
+                                        ? t.onMapWord
+                                        : isConfigurableGerbera
+                                          ? 'БЧ / без БЧ'
+                                          : rawItem.noWarhead
+                                            ? rawItem.isRadarDecoy
+                                              ? 'РЛС-приманка'
+                                              : '0 HP'
+                                            : `-${item.damage} HP`}
+                                    </span>
                                   </div>
                                   <div className="mt-0.5 font-mono-tabular text-[11px] text-slate-400 truncate">
-                                    {isLockedGift ? (
-                                      <span className="text-amber-200/85">{t.holidayGiftLockedHint}</span>
+                                    {isGerberaEntry ? (
+                                      <span className="text-amber-200/85">{t.gerberaCatalogHint}</span>
+                                    ) : isGerbera2Entry ? (
+                                      <span className="text-amber-200/85">{t.gerbera2CatalogHint}</span>
                                     ) : (
                                       <>
                                         {item.category} · {item.realSpeedKmh} {t.kmhShort} · {t.ammoShort} {item.maxAmmo}
@@ -2306,6 +2895,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                           : item.kabMaxRangeKm
                                             ? ` · ≤${item.kabMaxRangeKm} ${t.kmShort}`
                                             : ''}
+                                        {rawItem.noWarhead && rawItem.isRadarDecoy ? ' · РЛС-приманка' : ''}
                                       </>
                                     )}
                                   </div>
@@ -2430,7 +3020,10 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                           {MUNITIONS.filter(
-                            (m) => m.faction === 'UA' && !m.aiOnly && !m.airLaunchedOnly,
+                            (m) =>
+                              m.faction === 'UA' &&
+                              !m.aiOnly &&
+                              !m.airLaunchedOnly,
                           ).map(
                             (rawItem) => {
                               const item = getMunitionLocalized(rawItem.id, lang);
@@ -2438,7 +3031,8 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                 pendingPlacement?.kind === 'strike' &&
                                 pendingPlacement.id === item.id;
                               const itemCost = item.cost ?? 200;
-                              const cantAfford = gameMode === 'ai' && money < itemCost;
+                              const cantAfford =
+                                gameMode === 'ai' && money < itemCost;
                               return (
                                 <button
                                   key={item.id}
@@ -2471,7 +3065,9 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                                 : 'text-amber-300'
                                               : rawItem.isRecon
                                                 ? 'text-cyan-300'
-                                                : 'text-rose-300'
+                                                : rawItem.noWarhead
+                                                  ? 'text-amber-200/90'
+                                                  : 'text-rose-300'
                                         }`}
                                       >
                                         {isPending
@@ -2480,12 +3076,23 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                             ? `$${itemCost}`
                                             : rawItem.isRecon
                                               ? `R ${rawItem.reconRadiusKm ?? 65} ${t.kmShort}`
-                                              : `-${item.damage} HP`}
+                                              : rawItem.noWarhead
+                                                ? rawItem.isRadarDecoy
+                                                  ? 'РЛС-приманка'
+                                                  : '0 HP'
+                                                : `-${item.damage} HP`}
                                       </span>
                                     </div>
                                     <div className="mt-0.5 font-mono-tabular text-[11px] text-slate-400 truncate">
-                                      {item.category} · {item.realSpeedKmh} {t.kmhShort} · {t.ammoShort} {item.maxAmmo} ·{' '}
-                                      {rawItem.isRecon ? t.reconDescBadge : `-${item.damage} HP`}
+                                      {item.category} · {item.realSpeedKmh} {t.kmhShort} · {t.ammoShort} {item.maxAmmo}
+                                      {item.maxRangeKm ? ` · ≤${item.maxRangeKm} ${t.kmShort}` : ''} ·{' '}
+                                      {rawItem.isRecon
+                                        ? t.reconDescBadge
+                                        : rawItem.noWarhead
+                                          ? rawItem.isRadarDecoy
+                                            ? 'РЛС-приманка · 0 HP'
+                                            : 'Без БЧ · 0 HP'
+                                          : `-${item.damage} HP`}
                                     </div>
                                   </div>
                                 </button>
@@ -2978,7 +3585,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                             const territory = getTerritoryAt(l.lat, l.lng);
                             const occupied =
                               territory === 'UA' && isPointInOccupiedTerritory(l.lat, l.lng);
-                            const reloadCost = Math.round((spec.cost ?? 150) * 0.35);
+                            const reloadCost = spec.perLaunchCost ? 0 : Math.round((spec.cost ?? 150) * 0.35);
                             const multiIndex = selectedLauncherIds.indexOf(l.id);
                             const isSelected = multiIndex !== -1;
                             return (
@@ -3050,7 +3657,7 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                     <RefreshCw className="h-3.5 w-3.5" />
                                     <span>
                                       {t.reloadBtn}{' '}
-                                      {gameMode === 'ai' ? `$${reloadCost}` : ''}
+                                      {gameMode === 'ai' && reloadCost > 0 ? `$${reloadCost}` : ''}
                                     </span>
                                   </button>
                                 )}
@@ -3078,31 +3685,55 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                               });
                             const reloadCost = Math.round(spec.cost * 0.35);
                             const repairCost = Math.round(spec.cost * 0.25);
+                            const isPvoSelected = selectedPvo?.id === p.id;
+                            const isFireHold = Boolean(p.fireDisabled);
                             return (
-                              <div key={p.id} className={`px-3 py-2 space-y-1.5 ${isDead ? 'opacity-65 bg-[#05080D]' : ''}`}>
+                              <div
+                                key={p.id}
+                                className={`px-3 py-2 space-y-1.5 ${
+                                  isDead
+                                    ? 'opacity-65 bg-[#05080D]'
+                                    : isPvoSelected
+                                      ? 'bg-emerald-500/10'
+                                      : ''
+                                }`}
+                              >
                                 <div className="flex items-center justify-between gap-2">
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      if (!isDead) {
+                                        onSelectPvo?.(p.id);
+                                      }
                                       onFocusCoords({ lat: p.lat, lng: p.lng });
                                       setActiveSheet('none');
                                     }}
                                     className="flex flex-1 min-h-[44px] items-center gap-2.5 text-left min-w-0 cursor-pointer"
                                   >
-                                    <Shield
-                                      className="h-4 w-4 shrink-0"
-                                      style={{ color: isDead ? '#475569' : hasRadarLink ? spec.accentColor : '#F59E0B' }}
-                                    />
+                                    {isFireHold && !isDead ? (
+                                      <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400" />
+                                    ) : (
+                                      <Shield
+                                        className="h-4 w-4 shrink-0"
+                                        style={{ color: isDead ? '#475569' : hasRadarLink ? spec.accentColor : '#F59E0B' }}
+                                      />
+                                    )}
                                     <div className="min-w-0">
                                       <div className={`text-xs font-semibold truncate ${isDead ? 'text-slate-400 line-through' : 'text-slate-100'}`}>
                                         {t.pvoShort} #{idx + 1} · {spec.shortName}
                                       </div>
-                                      <div className={`text-[11px] font-mono-tabular truncate ${isDead ? 'text-rose-400/90' : !hasRadarLink ? 'text-amber-300' : 'text-slate-400'}`}>
+                                      <div className={`text-[11px] font-mono-tabular truncate ${isDead ? 'text-rose-400/90' : isFireHold || !hasRadarLink ? 'text-amber-300' : 'text-slate-400'}`}>
                                         {isDead
                                           ? `0/${p.maxHp} HP`
                                           : spec.isRadar
                                             ? `${t.radarLabel} · ${Math.ceil(p.hp)}/${p.maxHp} HP`
-                                            : `${p.ammo}/${p.maxAmmo} · ${Math.ceil(p.hp)}/${p.maxHp} HP${!hasRadarLink ? ' · ⚠ Нет РЛС' : ''}`}
+                                            : `${p.ammo}/${p.maxAmmo} · ${Math.ceil(p.hp)}/${p.maxHp} HP${
+                                                isFireHold
+                                                  ? ` · ${t.pvoFireHoldBtn}`
+                                                  : !hasRadarLink
+                                                    ? ' · ⚠ Нет РЛС'
+                                                    : ''
+                                              }`}
                                       </div>
                                     </div>
                                   </button>
@@ -3115,18 +3746,37 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                     <Trash2 className="h-4 w-4" />
                                   </button>
                                 </div>
-                                {!isDead && ((!spec.isRadar && p.ammo < p.maxAmmo) || p.hp < p.maxHp) && (
-                                  <div className="flex items-center gap-2">
+                                {!isDead && (!spec.isRadar || p.hp < p.maxHp) && (
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {!spec.isRadar && onTogglePvoFireDisabled && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onTogglePvoFireDisabled(p.id)}
+                                        className={`flex-1 min-h-[40px] flex items-center justify-center gap-1 rounded border px-2 text-xs font-semibold cursor-pointer ${
+                                          isFireHold
+                                            ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                                            : 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200'
+                                        }`}
+                                      >
+                                        {isFireHold ? (
+                                          <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                                        ) : (
+                                          <Shield className="h-3.5 w-3.5 shrink-0" />
+                                        )}
+                                        <span className="truncate">
+                                          {isFireHold ? t.pvoFireHoldBtn : t.pvoFireAllowedBtn}
+                                        </span>
+                                      </button>
+                                    )}
                                     {!spec.isRadar && p.ammo < p.maxAmmo && (
                                       <button
                                         type="button"
                                         onClick={() => onReloadPvo(p.id)}
-                                        className="flex-1 min-h-[40px] flex items-center justify-center gap-1 rounded border border-sky-500/45 bg-sky-500/15 text-xs font-semibold text-sky-200 cursor-pointer"
+                                        className="flex-1 min-h-[40px] flex items-center justify-center gap-1 rounded border border-sky-500/45 bg-sky-500/15 px-2 text-xs font-semibold text-sky-200 cursor-pointer"
                                       >
-                                        <RefreshCw className="h-3.5 w-3.5" />
-                                        <span>
-                                          {t.reloadBtn}{' '}
-                                          {gameMode === 'ai' ? `$${reloadCost}` : ''}
+                                        <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                                        <span className="truncate">
+                                          {t.pvoReloadBtn(gameMode === 'ai' ? reloadCost : undefined)}
                                         </span>
                                       </button>
                                     )}
@@ -3134,9 +3784,9 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                                       <button
                                         type="button"
                                         onClick={() => onRepairPvo(p.id)}
-                                        className="flex-1 min-h-[40px] flex items-center justify-center gap-1 rounded border border-emerald-500/45 bg-emerald-500/15 text-xs font-semibold text-emerald-200 cursor-pointer"
+                                        className="flex-1 min-h-[40px] flex items-center justify-center gap-1 rounded border border-emerald-500/45 bg-emerald-500/15 px-2 text-xs font-semibold text-emerald-200 cursor-pointer"
                                       >
-                                        <Wrench className="h-3.5 w-3.5" />
+                                        <Wrench className="h-3.5 w-3.5 shrink-0" />
                                         <span>
                                           {t.repairBtn}{' '}
                                           {gameMode === 'ai' ? `$${repairCost}` : ''}
@@ -3401,40 +4051,6 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
 
                   {catalogTab === 'settings' && (
                     <div className="space-y-3">
-                      {/* Winter HQ Card */}
-                      <div className="rounded-xl border border-emerald-400/25 bg-gradient-to-br from-[#0F2326]/95 via-[#0E1928]/95 to-[#1F1522]/90 p-3 space-y-2.5 shadow-sm">
-                        <div className="flex items-center gap-2">
-                          <TreePine className="h-4 w-4 text-emerald-300 shrink-0" />
-                          <span className="text-xs font-bold text-emerald-100">
-                            {t.hudWinterTag}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              soundFx.playUiClick('tap');
-                              setActiveSheet('none');
-                              onOpenHolidayTree();
-                            }}
-                            className="min-h-[42px] flex items-center justify-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/20 text-xs font-bold text-emerald-100 cursor-pointer"
-                          >
-                            <TreePine className="h-4 w-4 text-emerald-300 shrink-0" />
-                            <span>{t.hudTreeBtn}</span>
-                          </button>
-                          {onTriggerConfetti && (
-                            <button
-                              type="button"
-                              onClick={onTriggerConfetti}
-                              className="min-h-[42px] flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/20 text-xs font-bold text-amber-100 cursor-pointer"
-                            >
-                              <PartyPopper className="h-4 w-4 text-amber-300 shrink-0" />
-                              <span className="truncate">{t.hudPopperTooltip}</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <div className="rounded-xl border border-white/12 bg-[#0D1827]/95 p-3 space-y-2">
                           <div className="text-xs font-semibold text-slate-100">
@@ -4240,6 +4856,216 @@ export const MobileHud = memo(function MobileHud(props: MobileHudProps) {
                 )}
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* 6b. Mobile & Tablet Frontline Bottom Control Dock & Combat Toast */}
+      {gameMode === 'frontline' && (
+        <div className="pointer-events-none fixed bottom-3 left-2.5 right-2.5 z-25 flex flex-col items-center gap-2 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-[min(94vw,660px)]">
+          {(frontlineBanner || frontlineStats?.activeTerrainHint) && (
+            <div className="flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-[#0D1726]/95 backdrop-blur-md px-3 py-1.5 text-[11px] font-medium text-amber-200 shadow-xl max-w-full">
+              <Swords className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+              <span className="truncate">
+                {frontlineBanner?.message ?? frontlineStats?.activeTerrainHint}
+              </span>
+            </div>
+          )}
+
+          <div className="pointer-events-auto w-full rounded-2xl border border-sky-400/25 bg-[#0B1624]/95 backdrop-blur-md p-2 shadow-[0_14px_38px_rgba(0,0,0,0.68)]">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              {/* Tool Switch: Draw vs Pan */}
+              <div className="flex items-center gap-1 rounded-xl border border-white/12 bg-[#08101A]/90 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playUiClick('tab');
+                    onChangeFrontlineMobileTool?.('draw');
+                  }}
+                  className={`flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                    frontlineMobileTool === 'draw'
+                      ? 'bg-sky-400 text-slate-950 shadow'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <PenLine className="h-4 w-4 shrink-0" />
+                  <span>{t.frontlineDrawBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playUiClick('tab');
+                    onChangeFrontlineMobileTool?.('pan');
+                  }}
+                  className={`flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                    frontlineMobileTool === 'pan'
+                      ? 'bg-emerald-400 text-slate-950 shadow'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Hand className="h-4 w-4 shrink-0" />
+                  <span>{t.frontlinePanBtn}</span>
+                </button>
+              </div>
+
+              {/* Faction Switcher */}
+              <div className="flex items-center gap-1 rounded-xl border border-white/12 bg-[#08101A]/90 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playUiClick('tab');
+                    onChangeFrontlineFaction?.('blue');
+                  }}
+                  className={`min-h-[44px] rounded-lg px-2.5 text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                    frontlineFaction === 'blue'
+                      ? 'bg-emerald-400 text-slate-950 shadow'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {t.frontlineBlueLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playUiClick('tab');
+                    onChangeFrontlineFaction?.('red');
+                  }}
+                  className={`min-h-[44px] rounded-lg px-2.5 text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                    frontlineFaction === 'red'
+                      ? 'bg-rose-500 text-white shadow'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {t.frontlineRedLabel}
+                </button>
+              </div>
+
+              {/* Speed Controls */}
+              <div className="flex items-center gap-1 rounded-xl border border-white/12 bg-[#08101A]/90 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playUiClick('tab');
+                    onToggleFrontlinePaused?.();
+                  }}
+                  aria-label={frontlinePaused ? t.resumeBtn : t.pauseBtn}
+                  className={`flex min-h-[44px] w-[44px] items-center justify-center rounded-lg transition-all cursor-pointer ${
+                    frontlinePaused
+                      ? 'bg-amber-400 text-slate-950 shadow'
+                      : 'text-slate-300 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  {frontlinePaused ? (
+                    <Play className="h-4 w-4 fill-current" />
+                  ) : (
+                    <Pause className="h-4 w-4" />
+                  )}
+                </button>
+                {([1, 2, 5] as FrontlineSpeed[]).map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    onClick={() => {
+                      soundFx.playUiClick('tab');
+                      if (frontlinePaused) {
+                        onToggleFrontlinePaused?.();
+                      }
+                      onChangeFrontlineSpeed?.(spd);
+                    }}
+                    className={`min-h-[44px] min-w-[40px] rounded-lg px-2 font-mono-tabular text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                      !frontlinePaused && frontlineSpeed === spd
+                        ? 'bg-sky-400 text-slate-950 shadow'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {spd}×
+                  </button>
+                ))}
+                <div className="mx-1 h-5 w-px bg-white/10" aria-hidden="true" />
+                <span className="px-1.5 font-mono-tabular text-[11px] font-bold text-amber-200 whitespace-nowrap">
+                  {t.frontlineGameDayLabel} {frontlineStats?.gameDay ?? 1} ·{' '}
+                  {String(frontlineStats?.gameHour ?? 0).padStart(2, '0')}:
+                  {String(frontlineStats?.gameMinute ?? 0).padStart(2, '0')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playUiClick('tab');
+                    onAdvanceFrontlineDay?.();
+                  }}
+                  title="+1 игровой день"
+                  className="min-h-[44px] rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 font-mono-tabular text-xs font-bold text-emerald-200 hover:bg-emerald-500/30 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  +1д
+                </button>
+              </div>
+            </div>
+
+            {/* Grey Zone Width & Capture Duration Sliders */}
+            <div className="mt-2 grid grid-cols-2 gap-2 border-t border-white/10 pt-2">
+              <label className="flex flex-col gap-1 rounded-lg border border-white/10 bg-[#08101A]/90 px-2.5 py-1.5">
+                <div className="flex items-center justify-between text-[11px] font-medium text-slate-300">
+                  <span>{t.frontlineGreyWidthLabel}</span>
+                  <span className="font-mono-tabular font-bold text-slate-100">
+                    {frontlineGreyWidthKm.toFixed(1)} {t.kmShort}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={6}
+                  step={0.5}
+                  value={frontlineGreyWidthKm}
+                  onChange={(e) => onChangeFrontlineGreyWidthKm?.(Number(e.target.value))}
+                  className="w-full accent-slate-300 cursor-pointer"
+                />
+              </label>
+              <label className="flex flex-col gap-1 rounded-lg border border-white/10 bg-[#08101A]/90 px-2.5 py-1.5">
+                <div className="flex items-center justify-between text-[11px] font-medium text-slate-300">
+                  <span>{t.frontlineCaptureTimeLabel}</span>
+                  <span className="font-mono-tabular font-bold text-sky-300">
+                    {frontlineCaptureDurationSec}{t.secShort}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={15}
+                  step={1}
+                  value={frontlineCaptureDurationSec}
+                  onChange={(e) => onChangeFrontlineCaptureDurationSec?.(Number(e.target.value))}
+                  className="w-full accent-sky-400 cursor-pointer"
+                />
+              </label>
+            </div>
+
+            {/* Mobile Undo / Redo for territory capture */}
+            <div className="mt-2 flex items-center gap-1.5 border-t border-white/10 pt-2">
+              <button
+                type="button"
+                disabled={!frontlineCanUndo}
+                onClick={() => {
+                  soundFx.playUiClick('tab');
+                  onFrontlineUndo?.();
+                }}
+                className="flex flex-1 min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-[#08101A]/90 px-2.5 text-xs font-semibold text-slate-200 disabled:opacity-40 cursor-pointer"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                <span>Назад</span>
+              </button>
+              <button
+                type="button"
+                disabled={!frontlineCanRedo}
+                onClick={() => {
+                  soundFx.playUiClick('tab');
+                  onFrontlineRedo?.();
+                }}
+                className="flex flex-1 min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-[#08101A]/90 px-2.5 text-xs font-semibold text-slate-200 disabled:opacity-40 cursor-pointer"
+              >
+                <Redo2 className="h-3.5 w-3.5" />
+                <span>Повтор</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

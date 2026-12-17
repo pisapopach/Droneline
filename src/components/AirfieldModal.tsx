@@ -36,17 +36,17 @@ const MISSILE_UNIT_COSTS: Partial<Record<MunitionId, number>> = {
 
 export function getAirfieldAircraftOrderCost(
   ac: RussianAircraftSpec,
-  gameMode: 'sandbox' | 'ai',
+  gameMode: 'sandbox' | 'ai' | 'frontline',
 ): number {
-  if (gameMode === 'sandbox') return 0;
+  if (gameMode !== 'ai') return 0;
   return Math.max(60, Math.round(ac.sortieCost * 0.85));
 }
 
 export function getAirfieldMissileUnitCost(
   missileId: MunitionId,
-  gameMode: 'sandbox' | 'ai',
+  gameMode: 'sandbox' | 'ai' | 'frontline',
 ): number {
-  if (gameMode === 'sandbox') return 0;
+  if (gameMode !== 'ai') return 0;
   return MISSILE_UNIT_COSTS[missileId] ?? 80;
 }
 
@@ -65,7 +65,7 @@ interface AirfieldModalProps {
   activeTab: AirfieldModalTab;
   onChangeTab: (tab: AirfieldModalTab) => void;
   onClose: () => void;
-  gameMode: 'sandbox' | 'ai';
+  gameMode: 'sandbox' | 'ai' | 'frontline';
   money: number;
   lang: AppLang;
   onOrderAircraft: (airfieldId: string, aircraftId: RussianAircraftId) => void;
@@ -383,20 +383,14 @@ export function AirfieldModal({
                         </div>
 
                         <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular text-slate-300 border-t border-slate-800/80 pt-2">
-                          <span>
-                            {t.afPriceWord}:{' '}
-                            <strong
-                              className={
-                                price === 0
-                                  ? 'text-emerald-300'
-                                  : canAfford
-                                    ? 'text-amber-300'
-                                    : 'text-rose-400'
-                              }
-                            >
-                              {price === 0 ? t.afFreePrice : `$${price}`}
-                            </strong>
-                          </span>
+                          {gameMode === 'ai' && (
+                            <span>
+                              {t.afPriceWord}:{' '}
+                              <strong className={canAfford ? 'text-amber-300' : 'text-rose-400'}>
+                                ${price}
+                              </strong>
+                            </span>
+                          )}
                           <span>
                             {t.afInHangar}:{' '}
                             <strong className="text-white">{countInHangar}</strong>
@@ -512,25 +506,22 @@ export function AirfieldModal({
                               </div>
                               <div className="text-[11px] text-slate-400 leading-snug">
                                 {carrierNames} · {t.upToWord} {offer.maxBatch}
+                                {(mSpec.kabMaxRangeKm ?? mSpec.maxRangeKm)
+                                  ? ` · ≤${mSpec.kabMaxRangeKm ?? mSpec.maxRangeKm} ${t.kmShort}`
+                                  : ''}
                               </div>
                             </div>
                           </div>
 
                           <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular text-slate-300 border-t border-slate-800/80 pt-2">
-                            <span>
-                              {t.afPriceWord}:{' '}
-                              <strong
-                                className={
-                                  unitCost === 0
-                                    ? 'text-emerald-300'
-                                    : canAffordOne
-                                      ? 'text-amber-300'
-                                      : 'text-rose-400'
-                                }
-                              >
-                                {unitCost === 0 ? t.afFreePrice : `$${unitCost}`}
-                              </strong>
-                            </span>
+                            {gameMode === 'ai' && (
+                              <span>
+                                {t.afPriceWord}:{' '}
+                                <strong className={canAffordOne ? 'text-amber-300' : 'text-rose-400'}>
+                                  ${unitCost}
+                                </strong>
+                              </span>
+                            )}
                             <span>
                               {t.afInStock}: <strong className="text-white">{stockCount}</strong>
                             </span>
@@ -662,6 +653,9 @@ export function AirfieldModal({
                         </div>
                         <div className="mt-0.5 text-[11px] text-slate-400">
                           {locAc.role} · {ac.realSpeedKmh} {t.kmhShort}
+                          {(mSpec.kabMaxRangeKm ?? mSpec.maxRangeKm)
+                            ? ` · ≤${mSpec.kabMaxRangeKm ?? mSpec.maxRangeKm} ${t.kmShort}`
+                            : ''}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono-tabular text-slate-300">
                           <span>

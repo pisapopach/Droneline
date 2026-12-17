@@ -1355,7 +1355,6 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
 
   if (id === 'shahed-136' || id === 'shahed-238') {
     const isJet = id === 'shahed-238';
-    // Realistic 3D-shaded composite delta wing (matching Screenshot 1 & 4)
     const wg = ctx.createLinearGradient(0, -20, 0, 20);
     if (isJet) {
       wg.addColorStop(0, '#5A626B');
@@ -1386,36 +1385,15 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
     ctx.fill();
     ctx.stroke();
 
-    // Wing leading-edge highlight + elevon control flap seams
-    ctx.strokeStyle = isJet ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.65)';
-    ctx.lineWidth = 0.65;
-    ctx.beginPath();
-    ctx.moveTo(22, -1);
-    ctx.lineTo(-14, -18.8);
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(20, 25, 32, 0.35)';
-    ctx.lineWidth = 0.55;
-    ctx.beginPath();
-    ctx.moveTo(-16.5, -17);
-    ctx.lineTo(-15.5, -5.5);
-    ctx.moveTo(-16.5, 17);
-    ctx.lineTo(-15.5, 5.5);
-    ctx.stroke();
-
-    // Cropped wingtip vertical endplates
-    ctx.fillStyle = isJet ? '#15181D' : '#858E98';
+    ctx.fillStyle = isJet ? '#15181D' : '#475569';
     ctx.fillRect(-20.2, -20.2, 7.5, 2.1);
     ctx.fillRect(-20.2, 18.1, 7.5, 2.1);
 
-    // Sculpted cylindrical central fuselage spine
     const fg = ctx.createLinearGradient(0, -3.5, 0, 3.5);
     fg.addColorStop(0, isJet ? '#646D77' : '#F8FAFC');
     fg.addColorStop(0.35, isJet ? '#3B424A' : '#D5DDE5');
-    fg.addColorStop(1, isJet ? '#16191E' : '#737C86');
+    fg.addColorStop(1, isJet ? '#16191E' : '#1E293B');
     ctx.fillStyle = fg;
-    ctx.strokeStyle = 'rgba(18, 22, 28, 0.72)';
-    ctx.lineWidth = 0.6;
     ctx.beginPath();
     ctx.moveTo(28, 0);
     ctx.quadraticCurveTo(16, -3.6, -21, -3.2);
@@ -1425,9 +1403,7 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
     ctx.fill();
     ctx.stroke();
 
-    // Nose radome / sensor pitot + signature blue or silver accents matching reference photos
     if (isJet) {
-      // Shahed-238 / Geran-4 jet: weathered pale silver nose cap + silver rear turbojet housing
       ctx.fillStyle = '#CBD5E1';
       ctx.beginPath();
       ctx.moveTo(28, 0);
@@ -1436,32 +1412,11 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
       ctx.quadraticCurveTo(22, 2.5, 28, 0);
       ctx.closePath();
       ctx.fill();
-
-      // Dorsal turbojet intake scoop + brushed silver jet cowling + dark exhaust nozzle
       ctx.fillStyle = '#111419';
-      ctx.strokeStyle = '#737C86';
-      ctx.lineWidth = 0.55;
-      ctx.beginPath();
-      ctx.roundRect(-10, -2.1, 13, 4.2, 1.4);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#D5DDE6';
-      ctx.fillRect(-21.8, -2.5, 5.8, 5.0);
-      ctx.fillStyle = '#161A20';
-      ctx.fillRect(-23.2, -1.7, 1.8, 3.4);
+      ctx.fillRect(-10, -2.1, 13, 4.2);
     } else {
-      // Shahed-136: streamlined light composite nosecone + royal blue circumferential collar band
       ctx.fillStyle = '#25328C';
       ctx.fillRect(16.2, -2.5, 2.2, 5.0);
-      ctx.strokeStyle = '#94A3B8';
-      ctx.lineWidth = 0.7;
-      ctx.beginPath();
-      ctx.moveTo(28, 0);
-      ctx.lineTo(31.5, 0);
-      ctx.stroke();
-
-      // Rear pusher engine + 2-blade wooden/composite prop
       ctx.fillStyle = '#252A30';
       ctx.fillRect(-22.5, -2.4, 3.2, 4.8);
       ctx.fillStyle = '#14171B';
@@ -1469,6 +1424,151 @@ function bakeMunitionSprite(id: MunitionId): HTMLCanvasElement {
       ctx.roundRect(-24.2, -7.8, 1.8, 15.6, 0.9);
       ctx.fill();
     }
+  } else if (id === 'gerbera-warhead' || id === 'gerbera-foam') {
+    // Photo 1: matte dark charcoal polystyrene cranked cropped-delta, ochre tail foam cradle & rear wood prop
+    ctx.fillStyle = '#3B4148';
+    ctx.strokeStyle = 'rgba(14, 18, 24, 0.9)';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(22.5, 0);
+    ctx.lineTo(10, -3.4);
+    ctx.lineTo(-14, -20.5);
+    ctx.lineTo(-19.5, -18.5);
+    ctx.lineTo(-14.5, -3.4);
+    ctx.lineTo(-18.5, -3.1);
+    ctx.lineTo(-18.5, 3.1);
+    ctx.lineTo(-14.5, 3.4);
+    ctx.lineTo(-19.5, 18.5);
+    ctx.lineTo(-14, 20.5);
+    ctx.lineTo(10, 3.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Central spine + ochre rear cradle + Tallysman disc + white horns + wood pusher prop
+    ctx.fillStyle = '#272C32';
+    ctx.fillRect(-17.5, -2.1, 32, 4.2);
+    ctx.fillStyle = '#D5C58A';
+    ctx.fillRect(-19.2, -2.2, 3.5, 4.4);
+    ctx.fillStyle = '#1E2329';
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#CBD5E1';
+    for (const py of [-12, -7, 7, 12]) {
+      ctx.fillRect(-16.2, py - 0.5, 2.8, 1.0);
+    }
+    ctx.fillStyle = '#A8672B';
+    ctx.beginPath();
+    ctx.roundRect(-21.2, -7.4, 1.8, 14.8, 0.9);
+    ctx.fill();
+  } else if (id === 'gerbera-2' || id === 'gerbera-2-foam') {
+    // Photo 2: crisp satin-white composite delta with longitudinal black carbon seams, black hatch & hinge, wood pusher prop
+    ctx.fillStyle = '#EEF2F6';
+    ctx.strokeStyle = 'rgba(20, 26, 36, 0.84)';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(22.5, 0);
+    ctx.lineTo(9.5, -3.4);
+    ctx.lineTo(-14, -20.5);
+    ctx.lineTo(-19.5, -18.5);
+    ctx.lineTo(-14, -3.5);
+    ctx.lineTo(-18, -3.2);
+    ctx.lineTo(-18, 3.2);
+    ctx.lineTo(-14, 3.5);
+    ctx.lineTo(-19.5, 18.5);
+    ctx.lineTo(-14, 20.5);
+    ctx.lineTo(9.5, 3.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Black carbon wing-root tape seams, hatch, elevon hinge & wood prop
+    ctx.fillStyle = '#15191F';
+    ctx.fillRect(-14, -3.6, 23, 1.1);
+    ctx.fillRect(-14, 2.5, 23, 1.1);
+    ctx.fillRect(-16.5, -17, 1.1, 34);
+    ctx.fillRect(-10.5, 9.2, 2.6, 2.2);
+    ctx.fillStyle = '#A8672B';
+    ctx.beginPath();
+    ctx.roundRect(-20.8, -7.4, 1.8, 14.8, 0.9);
+    ctx.fill();
+  } else if (id === 'harpy-a1') {
+    // Photo 4: dark charcoal Shahed-derived cropped delta, pale-grey rear starboard hatch, wingtip winglets & rear wood prop
+    ctx.fillStyle = '#262B31';
+    ctx.strokeStyle = 'rgba(10, 14, 18, 0.9)';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(27, 0);
+    ctx.quadraticCurveTo(17, -3.8, -14, -20);
+    ctx.lineTo(-21, -17.5);
+    ctx.lineTo(-17.5, -5);
+    ctx.lineTo(-20.5, -3.6);
+    ctx.lineTo(-20.5, 3.6);
+    ctx.lineTo(-17.5, 5);
+    ctx.lineTo(-21, 17.5);
+    ctx.lineTo(-14, 20);
+    ctx.quadraticCurveTo(17, 3.8, 27, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Pale-grey rear starboard hatch & dark tip plates
+    ctx.fillStyle = '#CBD5E1';
+    ctx.fillRect(-15.5, 5.2, 5.8, 2.8);
+    ctx.fillStyle = '#14171B';
+    ctx.fillRect(-20.4, -20.2, 7.6, 2.0);
+    ctx.fillRect(-20.4, 18.2, 7.6, 2.0);
+    ctx.fillStyle = '#A8672B';
+    ctx.beginPath();
+    ctx.roundRect(-23.2, -7.6, 1.8, 15.2, 0.9);
+    ctx.fill();
+  } else if (id === 'parodya') {
+    // Photo 3: dove-grey boxy fuselage, straight rectangular high wing, white front nose spinner + front wood prop, dark tail fin
+    ctx.fillStyle = '#9BA3AE';
+    ctx.strokeStyle = 'rgba(18, 22, 28, 0.86)';
+    ctx.lineWidth = 0.65;
+    ctx.beginPath();
+    ctx.moveTo(19, -1.8);
+    ctx.lineTo(13, -3.2);
+    ctx.lineTo(4, -3.2);
+    ctx.lineTo(4, -20.5);
+    ctx.lineTo(-2.5, -20.5);
+    ctx.lineTo(-2.5, -3.0);
+    ctx.lineTo(-18, -2.0);
+    ctx.lineTo(-19.5, -7.2);
+    ctx.lineTo(-22, -7.2);
+    ctx.lineTo(-22, 7.2);
+    ctx.lineTo(-19.5, 7.2);
+    ctx.lineTo(-18, 2.0);
+    ctx.lineTo(-2.5, 3.0);
+    ctx.lineTo(-2.5, 20.5);
+    ctx.lineTo(4, 20.5);
+    ctx.lineTo(4, 3.2);
+    ctx.lineTo(13, 3.2);
+    ctx.lineTo(19, 1.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // White front spinner, birch wood front tractor prop, dark vertical fin strip & Luneburg dome
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath();
+    ctx.moveTo(22.5, 0);
+    ctx.lineTo(17.5, -2.1);
+    ctx.lineTo(17.5, 2.1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#B87333';
+    ctx.beginPath();
+    ctx.roundRect(19.2, -7.5, 1.8, 15, 0.9);
+    ctx.fill();
+    ctx.fillStyle = '#2B3036';
+    ctx.fillRect(-21.5, -1.1, 6.2, 2.2);
+    ctx.fillStyle = '#CBD5E1';
+    ctx.beginPath();
+    ctx.arc(-6, 0, 1.7, 0, Math.PI * 2);
+    ctx.fill();
   } else if (id === 'geran-5') {
     // Geran-5 top-down fallback: carbon-black cylindrical body, long straight black wings, twin-fin H-tail, silver-white dorsal pod
     ctx.strokeStyle = 'rgba(12, 16, 22, 0.88)';
@@ -2724,6 +2824,12 @@ export function drawRealisticLauncherChassis(
   if (
     id === 'shahed-136' ||
     id === 'shahed-238' ||
+    id === 'gerbera-warhead' ||
+    id === 'gerbera-foam' ||
+    id === 'gerbera-2' ||
+    id === 'gerbera-2-foam' ||
+    id === 'harpy-a1' ||
+    id === 'parodya' ||
     id === 'geran-5' ||
     id === 'geran-5-k5k' ||
     id === 'lyutyi' ||

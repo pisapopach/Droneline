@@ -565,10 +565,22 @@ export function buildLauncher3DAssembly(
   }
 
   // ============================================================================
-  // 4. RUSSIAN SHAHED-136 / SHAHED-238 / GERAN-5 (KamAZ 6x6 Multi-Rail Catapult / TPK)
+  // 4. RUSSIAN / SHARED SHAHED VARIANTS & GERAN-5 (KamAZ 6x6 Multi-Rail Catapult / TPK)
   // ============================================================================
-  if (id === 'shahed-136' || id === 'shahed-238' || id === 'geran-5' || id === 'geran-5-k5k') {
-    const isJet = id === 'shahed-238' || id === 'geran-5' || id === 'geran-5-k5k';
+  if (
+    id === 'shahed-136' ||
+    id === 'shahed-238' ||
+    id === 'gerbera-warhead' ||
+    id === 'gerbera-foam' ||
+    id === 'gerbera-2' ||
+    id === 'gerbera-2-foam' ||
+    id === 'harpy-a1' ||
+    id === 'parodya' ||
+    id === 'geran-5' ||
+    id === 'geran-5-k5k'
+  ) {
+    const isJet =
+      id === 'shahed-238' || id === 'geran-5' || id === 'geran-5-k5k';
     addContactShadow(root, M.shadowMat, 4.9, 2.45);
     for (const wx of [-1.46, -0.58, 1.24]) {
       addWheel(root, wx, 0.39, -0.9, 0.39, 0.3, M.tireMat, M.ruArmorMat, M.steelMat, M.shadowMat);
@@ -609,7 +621,7 @@ export function buildLauncher3DAssembly(
     addBox(rack, 0.14, 0.52, 1.56, M.blastPlateMat, -1.08, 0.22, 0); // Rear blast deflector
 
     if (isJet) {
-      // Shahed-238 / Geran-5: 4-slot angular launch rack + 0..4 black jet UAVs
+      // Shahed-238 / Shahed-Fast / Geran-5: 4-slot angular launch rack + 0..4 jet UAVs
       const count = Math.min(4, Math.max(0, ammo));
       for (const rz of [-0.62, -0.21, 0.21, 0.62]) {
         addBox(rack, 2.1, 0.08, 0.16, M.steelMat, 0.05, 0.12, rz);
@@ -622,15 +634,13 @@ export function buildLauncher3DAssembly(
       ];
       for (let i = 0; i < count; i++) {
         const [sx, sy, sz] = slots[i];
-        const d = buildMunition3DGroup(
-          id === 'geran-5-k5k' ? 'geran-5-k5k' : id === 'geran-5' ? 'geran-5' : 'shahed-238',
-        );
+        const d = buildMunition3DGroup(id);
         d.scale.setScalar(id === 'geran-5' ? 0.33 : id === 'geran-5-k5k' ? 0.35 : 0.36);
         d.position.set(sx, sy, sz);
         rack.add(d);
       }
     } else {
-      // Shahed-136: 5-drone open-frame rocket-catapult rack
+      // Prop Shahed variants: 5-drone open-frame rocket-catapult rack
       const count = Math.min(5, Math.max(0, ammo));
       for (const rz of [-0.55, 0, 0.55]) {
         addBox(rack, 2.15, 0.08, 0.12, M.steelMat, 0.05, 0.1, rz);
@@ -644,7 +654,7 @@ export function buildLauncher3DAssembly(
       ];
       for (let i = 0; i < count; i++) {
         const [sx, sy, sz] = slots[i];
-        const d = buildMunition3DGroup('shahed-136');
+        const d = buildMunition3DGroup(id);
         d.scale.setScalar(0.34);
         d.position.set(sx, sy, sz);
         rack.add(d);

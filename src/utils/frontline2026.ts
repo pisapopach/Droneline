@@ -63,6 +63,26 @@ export const deepstateOccupiedGeoJson: FeatureCollection<
     })),
 };
 
+export const deepstateContestedGeoJson: FeatureCollection<
+  Polygon | MultiPolygon,
+  { id: string; status: 'contested'; name: string }
+> = {
+  type: 'FeatureCollection',
+  features: rawDeepState.features
+    .filter(
+      (f): f is typeof f & { properties: { status: 'contested' } } =>
+        f.properties.status === 'contested',
+    )
+    .map((f) => ({
+      ...f,
+      properties: {
+        id: f.properties.id,
+        status: 'contested',
+        name: f.properties.name,
+      },
+    })),
+};
+
 function getPrimaryRing(oblastName: string): Position[] {
   const feat = rawOblasts.features.find((f) => f.properties.name === oblastName);
   if (!feat) return [];
@@ -257,6 +277,15 @@ export function isFactionTargetAllowed(
     allowed: false,
     reason: 'Украинские цели можно пускать только по территории РФ и оккупированной территории',
   };
+}
+
+export function resolveSharedTerritoryFaction(lat: number, lng: number): 'UA' | 'RU' | null {
+  const territory = getTerritoryAt(lat, lng);
+  if (!territory) return null;
+  if (territory === 'UA' && !isPointInOccupiedTerritory(lat, lng)) {
+    return 'UA';
+  }
+  return 'RU';
 }
 
 export const AI_FORWARD_BELT_MIN_KM = 26;

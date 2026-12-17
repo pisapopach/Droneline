@@ -26,6 +26,7 @@ export interface PlannerLauncherLike {
   lng: number;
   munitionId: MunitionId;
   isAi?: boolean;
+  factionOverride?: 'UA' | 'RU';
 }
 
 export interface PlannerPvoLike {
@@ -104,9 +105,10 @@ export interface AiRoutePlanResult {
 export function buildThreateningPvoCircles(
   launcher: PlannerLauncherLike,
   airDefenses: PlannerPvoLike[],
-  gameMode: 'sandbox' | 'ai',
+  gameMode: 'sandbox' | 'ai' | 'frontline',
 ): ThreatPvoCircle[] {
   const mSpec = MUNITION_BY_ID[launcher.munitionId];
+  const launcherFaction = launcher.factionOverride ?? mSpec.faction;
   const isBallistic = mSpec.profile === 'ballistic';
   const isPlayerPlanner = !launcher.isAi;
   const activeRadars = airDefenses.filter((r) => {
@@ -144,7 +146,7 @@ export function buildThreateningPvoCircles(
     } else {
       if (p.hp <= 0 || p.ammo <= 0) continue;
       const pvoFaction = pSpec.faction ?? 'UA';
-      if (mSpec.faction === pvoFaction) continue;
+      if (launcherFaction === pvoFaction) continue;
     }
 
     // Ballistic missiles are only engaged by ATBM-capable systems

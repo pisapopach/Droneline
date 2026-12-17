@@ -872,8 +872,35 @@ export function drawFlyingMunition(
   ctx.rotate(renderHeadingRad);
   ctx.scale(scale, scale);
 
-  if (spec.id === 'shahed-136' || spec.id === 'lyutyi' || spec.id === 'fp-1' || spec.id === 'bober' || spec.id === 'recon-drone' || spec.id === 'orlan-recon') {
-    const propX = spec.id === 'lyutyi' || spec.id === 'fp-1' || spec.id === 'recon-drone' || spec.id === 'orlan-recon' ? -4.5 : spec.id === 'bober' ? -13.0 : -18.0;
+  if (
+    spec.id === 'shahed-136' ||
+    spec.id === 'gerbera-warhead' ||
+    spec.id === 'gerbera-foam' ||
+    spec.id === 'gerbera-2' ||
+    spec.id === 'gerbera-2-foam' ||
+    spec.id === 'harpy-a1' ||
+    spec.id === 'parodya' ||
+    spec.id === 'lyutyi' ||
+    spec.id === 'fp-1' ||
+    spec.id === 'bober' ||
+    spec.id === 'recon-drone' ||
+    spec.id === 'orlan-recon'
+  ) {
+    const propX =
+      spec.id === 'parodya'
+        ? 13.5
+        : spec.id === 'lyutyi' ||
+            spec.id === 'fp-1' ||
+            spec.id === 'recon-drone' ||
+            spec.id === 'orlan-recon'
+          ? -4.5
+          : spec.id === 'bober' ||
+              spec.id === 'gerbera-warhead' ||
+              spec.id === 'gerbera-foam' ||
+              spec.id === 'gerbera-2' ||
+              spec.id === 'gerbera-2-foam'
+            ? -13.0
+            : -18.0;
     const propSpan = spec.id === 'lyutyi' || spec.id === 'fp-1' ? 4.1 : 4.2;
     const bladePhase = Math.sin(timeSec * 62);
     // Subtle translucent spinning prop disc
@@ -1049,7 +1076,6 @@ function drawMunitionSilhouettePath(
       return;
     }
 
-    // Authentic matte composite Geran-2 (dark grey-olive) / Geran-3 (radar-absorbing charcoal)
     const wingGrad = ctx.createLinearGradient(0, -12, 0, 12);
     if (isJet) {
       wingGrad.addColorStop(0, '#282D34');
@@ -1066,22 +1092,7 @@ function drawMunitionSilhouettePath(
     ctx.fill();
     ctx.stroke();
 
-    // Subtle wing structural spar shading
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-    ctx.lineWidth = 0.55;
-    ctx.beginPath();
-    ctx.moveTo(12, 0);
-    ctx.lineTo(-9, -10.8);
-    ctx.moveTo(12, 0);
-    ctx.lineTo(-9, 10.8);
-    ctx.stroke();
-
-    // Central blended fuselage tube
-    const bodyGrad = ctx.createLinearGradient(0, -2.1, 0, 2.1);
-    bodyGrad.addColorStop(0, isJet ? '#383E46' : '#6E757C');
-    bodyGrad.addColorStop(0.5, isJet ? '#242930' : '#4C5258');
-    bodyGrad.addColorStop(1, isJet ? '#13161B' : '#2C3035');
-    ctx.fillStyle = bodyGrad;
+    ctx.fillStyle = isJet ? '#383E46' : '#555C63';
     ctx.beginPath();
     ctx.moveTo(17, 0);
     ctx.quadraticCurveTo(10, -2.2, -13, -1.9);
@@ -1090,7 +1101,6 @@ function drawMunitionSilhouettePath(
     ctx.closePath();
     ctx.fill();
 
-    // Nose radome / Pitot
     ctx.fillStyle = '#181B20';
     ctx.beginPath();
     ctx.moveTo(17, 0);
@@ -1104,10 +1114,96 @@ function drawMunitionSilhouettePath(
       ctx.fillRect(-7.5, -1.1, 6.5, 2.2);
     }
 
-    // Cropped wingtip vertical endplates
     ctx.fillStyle = isJet ? '#111418' : '#2A2E33';
     ctx.fillRect(-12.6, -12.2, 4.6, 1.4);
     ctx.fillRect(-12.6, 10.8, 4.6, 1.4);
+    return;
+  }
+
+  if (id === 'gerbera-warhead' || id === 'gerbera-foam' || id === 'gerbera-2' || id === 'gerbera-2-foam') {
+    ctx.beginPath();
+    ctx.moveTo(14.2, 0);
+    ctx.lineTo(5.8, -2.4);
+    ctx.lineTo(-9, -12.4);
+    ctx.lineTo(-12.5, -11.5);
+    ctx.lineTo(-8.8, -2.2);
+    ctx.lineTo(-12, -2);
+    ctx.lineTo(-12, 2);
+    ctx.lineTo(-8.8, 2.2);
+    ctx.lineTo(-12.5, 11.5);
+    ctx.lineTo(-9, 12.4);
+    ctx.lineTo(5.8, 2.4);
+    ctx.closePath();
+    if (shadowOnly) {
+      ctx.fill();
+      return;
+    }
+    const isV2 = id === 'gerbera-2' || id === 'gerbera-2-foam';
+    ctx.fillStyle = isV2 ? '#E8EDF3' : '#3C424A';
+    ctx.strokeStyle = 'rgba(18, 22, 28, 0.85)';
+    ctx.lineWidth = 0.6;
+    ctx.fill();
+    ctx.stroke();
+    return;
+  }
+
+  if (id === 'harpy-a1') {
+    ctx.beginPath();
+    ctx.moveTo(16.5, 0);
+    ctx.quadraticCurveTo(10.5, -2.5, -9, -12.2);
+    ctx.lineTo(-13, -10.5);
+    ctx.lineTo(-11, -3.2);
+    ctx.lineTo(-12.5, -2.4);
+    ctx.lineTo(-12.5, 2.4);
+    ctx.lineTo(-11, 3.2);
+    ctx.lineTo(-13, 10.5);
+    ctx.lineTo(-9, 12.2);
+    ctx.quadraticCurveTo(10.5, 2.5, 16.5, 0);
+    ctx.closePath();
+    if (shadowOnly) {
+      ctx.fill();
+      return;
+    }
+    ctx.fillStyle = '#252A31';
+    ctx.strokeStyle = 'rgba(10, 14, 18, 0.88)';
+    ctx.lineWidth = 0.65;
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#CBD5E1';
+    ctx.fillRect(-9.5, 3.2, 3.4, 1.6);
+    return;
+  }
+
+  if (id === 'parodya') {
+    ctx.beginPath();
+    ctx.moveTo(13, -1.2);
+    ctx.lineTo(8.5, -2.2);
+    ctx.lineTo(2.5, -2.2);
+    ctx.lineTo(2.5, -12.8);
+    ctx.lineTo(-1.8, -12.8);
+    ctx.lineTo(-1.8, -2.0);
+    ctx.lineTo(-11.5, -1.2);
+    ctx.lineTo(-12.5, -4.6);
+    ctx.lineTo(-14.2, -4.6);
+    ctx.lineTo(-14.2, 4.6);
+    ctx.lineTo(-12.5, 4.6);
+    ctx.lineTo(-11.5, 1.2);
+    ctx.lineTo(-1.8, 2.0);
+    ctx.lineTo(-1.8, 12.8);
+    ctx.lineTo(2.5, 12.8);
+    ctx.lineTo(2.5, 2.2);
+    ctx.lineTo(8.5, 2.2);
+    ctx.lineTo(13, 1.2);
+    ctx.closePath();
+    if (shadowOnly) {
+      ctx.fill();
+      return;
+    }
+    ctx.fillStyle = '#9BA3AE';
+    ctx.strokeStyle = 'rgba(18, 22, 28, 0.84)';
+    ctx.lineWidth = 0.6;
+    ctx.fill();
+    ctx.stroke();
     return;
   }
 
@@ -2346,9 +2442,11 @@ export function drawAirDefenseUnit(
     isPreview?: boolean;
     previewValid?: boolean;
     hovered?: boolean;
+    selected?: boolean;
     isTargetLocked?: boolean;
     isAi?: boolean;
     radarOffline?: boolean;
+    fireDisabled?: boolean;
     scale?: number;
     seed?: number;
     timeSec: number;
@@ -2367,9 +2465,11 @@ export function drawAirDefenseUnit(
     isPreview = false,
     previewValid = true,
     hovered = false,
+    selected = false,
     isTargetLocked = false,
     isAi = false,
     radarOffline = false,
+    fireDisabled = false,
     scale = 1,
     seed: unitSeedOpt,
     timeSec,
@@ -2595,6 +2695,21 @@ export function drawAirDefenseUnit(
     }
   }
 
+  if (selected && !isPreview && !isDead) {
+    const selPulse = 1 + Math.sin(timeSec * 5) * 0.06;
+    ctx.save();
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 22.5 * selPulse, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 21, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   if (isTargetLocked && !isPreview && !isDead) {
     const lockPulse = 1 + Math.sin(timeSec * 8) * 0.09;
     ctx.save();
@@ -2609,6 +2724,35 @@ export function drawAirDefenseUnit(
     ctx.beginPath();
     ctx.arc(0, 0, 20, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
+  }
+
+  // On-unit visual fire-control indicator (emerald active dot vs crimson crossed-out hold-fire icon)
+  if (!isPreview && !isDead && !isRadar) {
+    ctx.save();
+    if (fireDisabled) {
+      ctx.fillStyle = 'rgba(127, 29, 29, 0.94)';
+      ctx.strokeStyle = '#F87171';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(14, -14, 6.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#FECACA';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(10.8, -17.2);
+      ctx.lineTo(17.2, -10.8);
+      ctx.stroke();
+    } else if (!radarOffline) {
+      ctx.fillStyle = '#22C55E';
+      ctx.strokeStyle = 'rgba(7, 13, 23, 0.9)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(14, -14, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -2707,7 +2851,21 @@ export function drawAirDefenseUnit(
             : '#F8FAFC';
     ctx.fillText(badgeText, bx + 5, by + 11);
 
-    if (radarOffline && !isDead && !isRadar) {
+    if (fireDisabled && !isDead && !isRadar) {
+      const holdText = 'ОГОНЬ ЗАПР.';
+      const hw = measureTextCached(ctx, 'pvo10', holdText) + 12;
+      const hx = -hw / 2;
+      const hy = by + 17;
+      ctx.fillStyle = 'rgba(127, 29, 29, 0.95)';
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.92)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(hx, hy, hw, 14, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FECACA';
+      ctx.fillText(holdText, hx + 6, hy + 10.2);
+    } else if (radarOffline && !isDead && !isRadar) {
       const noRadarText = 'Нет связи с РЛС';
       const nw = measureTextCached(ctx, 'pvo10', noRadarText) + 12;
       const nx = -nw / 2;

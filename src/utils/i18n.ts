@@ -509,6 +509,26 @@ export interface UiText {
   loadingBootSub: string;
   loadingMapSandboxTitle: string;
   loadingMapAiTitle: string;
+  loadingMapFrontlineTitle: string;
+  frontlineTitle: string;
+  frontlineDesc: string;
+  frontlineTag1: string;
+  frontlineTag2: string;
+  frontlineOpenBtn: string;
+  headerTitleFrontline: string;
+  frontlineBlueLabel: string;
+  frontlineGreyLabel: string;
+  frontlineRedLabel: string;
+  frontlinePlayAsLabel: string;
+  frontlineSpeedLabel: string;
+  frontlineCapturedLabel: string;
+  frontlineResetBtn: string;
+  frontlineDrawBtn: string;
+  frontlinePanBtn: string;
+  frontlineLegendHint: string;
+  frontlineGreyWidthLabel: string;
+  frontlineCaptureTimeLabel: string;
+  frontlineGameDayLabel: string;
   loadingStageTiles: string;
   loadingStageModels: string;
   loadingStageSystems: string;
@@ -517,6 +537,31 @@ export interface UiText {
   hudTreeTooltip: string;
   hudPopperTooltip: string;
   hudWinterTag: string;
+  newShahedsSectionTitle: string;
+  perLaunchCostTag: string;
+  bothSidesTag: string;
+  gerberaCatalogName: string;
+  gerberaCatalogHint: string;
+  gerberaModalTitle: string;
+  gerberaModalSub: string;
+  gerberaOptWarheadTitle: string;
+  gerberaOptWarheadDesc: string;
+  gerberaOptFoamTitle: string;
+  gerberaOptFoamDesc: string;
+  gerbera2CatalogName: string;
+  gerbera2CatalogHint: string;
+  gerbera2ModalTitle: string;
+  gerbera2ModalSub: string;
+  gerbera2OptWarheadTitle: string;
+  gerbera2OptWarheadDesc: string;
+  gerbera2OptFoamTitle: string;
+  gerbera2OptFoamDesc: string;
+  pvoFireControlTitle: string;
+  pvoFireAllowedBtn: string;
+  pvoFireHoldBtn: string;
+  pvoReloadBtn: (cost?: number) => string;
+  pvoRadarOkBadge: string;
+  pvoRadarNoLinkBadge: string;
 }
 
 const UI_TEXT: Record<AppLang, UiText> = {
@@ -885,9 +930,9 @@ const UI_TEXT: Record<AppLang, UiText> = {
     lastSeenPrefix: 'Посл. контакт',
     firingFlashTag: 'ЗАСЕЧЁН ПУСК',
     metersShort: 'м',
-    altHighLabel: 'Высоко',
-    altLowLabel: 'Низко',
-    altUltraLowLabel: 'Очень низко',
+    altHighLabel: '1200 м',
+    altLowLabel: '180 м',
+    altUltraLowLabel: '45 м',
     etaShortLabel: 'Подлёт',
     joystickBtn: 'Джойстик',
     exitTrackBtn: 'Закрыть',
@@ -952,6 +997,26 @@ const UI_TEXT: Record<AppLang, UiText> = {
     loadingBootSub: 'Инициализация командного пункта и ресурсов...',
     loadingMapSandboxTitle: 'Загрузка карты · Песочница',
     loadingMapAiTitle: 'Загрузка карты · Против ИИ',
+    loadingMapFrontlineTitle: 'Загрузка карты · Режим Фронт',
+    frontlineTitle: 'Фронт',
+    frontlineDesc: 'Тактическая карта линии соприкосновения в стиле DeepStateMap: обводите участки наступления ЛКМ от фронта и наблюдайте плавную волну захвата.',
+    frontlineTag1: 'Обводка ЛКМ · Без ИИ',
+    frontlineTag2: 'DeepStateMap · Серая зона',
+    frontlineOpenBtn: 'Открыть фронт',
+    headerTitleFrontline: 'Режим Фронт',
+    frontlineBlueLabel: 'Украина',
+    frontlineGreyLabel: 'Серая зона',
+    frontlineRedLabel: 'РФ',
+    frontlinePlayAsLabel: 'Сторона',
+    frontlineSpeedLabel: 'Скорость',
+    frontlineCapturedLabel: 'Занято',
+    frontlineResetBtn: 'Сброс фронта',
+    frontlineDrawBtn: 'Рисовать',
+    frontlinePanBtn: 'Карта',
+    frontlineLegendHint: 'ЛКМ от фронта — захват · ПКМ — двигать карту',
+    frontlineGreyWidthLabel: 'Серая зона',
+    frontlineCaptureTimeLabel: 'Время захвата',
+    frontlineGameDayLabel: 'День',
     loadingStageTiles: 'Прогрузка спутниковых тайлов и рельефа...',
     loadingStageModels: 'Подготовка 3D-моделей ракет, ППО и авиации...',
     loadingStageSystems: 'Калибровка радаров, ПУ и зон тревоги...',
@@ -960,6 +1025,31 @@ const UI_TEXT: Record<AppLang, UiText> = {
     hudTreeTooltip: 'Новогодняя ёлка и подарки',
     hudPopperTooltip: 'Запустить праздничную хлопушку',
     hudWinterTag: 'Зимний штаб',
+    newShahedsSectionTitle: 'Новые модели БПЛА',
+    perLaunchCostTag: 'Оплата за пуск',
+    bothSidesTag: 'ВСУ и РФ · Свободно',
+    gerberaCatalogName: 'Гербера',
+    gerberaCatalogHint: 'Выбор оснащения: с БЧ или без БЧ («пенопласт»)',
+    gerberaModalTitle: 'Настройка БПЛА «Гербера»',
+    gerberaModalSub: 'Выберите вариант полезной нагрузки перед размещением пусковой установки',
+    gerberaOptWarheadTitle: 'С боевой частью (БЧ)',
+    gerberaOptWarheadDesc: 'Боевая часть (-24 HP), дальность до 600 км · взрывается при поражении цели',
+    gerberaOptFoamTitle: 'Без БЧ («пенопласт»)',
+    gerberaOptFoamDesc: 'Облегчённая фальш-цель (0 HP), дальность до 600 км · истощает ПВО, не взрывается',
+    gerbera2CatalogName: 'Гербера-2',
+    gerbera2CatalogHint: 'Выбор оснащения: с БЧ или без БЧ',
+    gerbera2ModalTitle: 'Настройка БПЛА «Гербера-2»',
+    gerbera2ModalSub: 'Выберите вариант оснащения для модернизированной «Герберы-2»',
+    gerbera2OptWarheadTitle: 'С боевой частью (БЧ)',
+    gerbera2OptWarheadDesc: 'Усиленная БЧ (-32 HP), дальность до 1000 км · взрывается при поражении цели',
+    gerbera2OptFoamTitle: 'Без БЧ (фальш-цель)',
+    gerbera2OptFoamDesc: 'Облегчённый вариант без БЧ (0 HP), дальность до 1200 км · отвлекает и истощает ПВО',
+    pvoFireControlTitle: 'Управление огнём ПВО',
+    pvoFireAllowedBtn: 'Огонь разрешён',
+    pvoFireHoldBtn: 'Не стрелять',
+    pvoReloadBtn: (cost) => (cost && cost > 0 ? `Перезарядить ПВО ($${cost})` : 'Перезарядить ПВО'),
+    pvoRadarOkBadge: 'РЛС активна',
+    pvoRadarNoLinkBadge: 'Нет связи с РЛС',
   },
   uk: {
     appName: 'Оперативний штаб ППО',
@@ -1326,9 +1416,9 @@ const UI_TEXT: Record<AppLang, UiText> = {
     lastSeenPrefix: 'Ост. контакт',
     firingFlashTag: 'ЗАФІКСОВАНО ПУСК',
     metersShort: 'м',
-    altHighLabel: 'Високо',
-    altLowLabel: 'Низько',
-    altUltraLowLabel: 'Дуже низько',
+    altHighLabel: '1200 м',
+    altLowLabel: '180 м',
+    altUltraLowLabel: '45 м',
     etaShortLabel: 'Підліт',
     joystickBtn: 'Джойстик',
     exitTrackBtn: 'Закрити',
@@ -1393,6 +1483,26 @@ const UI_TEXT: Record<AppLang, UiText> = {
     loadingBootSub: 'Ініціалізація командного пункту та ресурсів...',
     loadingMapSandboxTitle: 'Завантаження мапи · Пісочниця',
     loadingMapAiTitle: 'Завантаження мапи · Проти ШІ',
+    loadingMapFrontlineTitle: 'Завантаження мапи · Режим Фронт',
+    frontlineTitle: 'Фронт',
+    frontlineDesc: 'Тактична мапа лінії зіткнення у стилі DeepStateMap: обводьте ділянки наступу ЛКМ від фронту та спостерігайте плавну хвилю захоплення.',
+    frontlineTag1: 'Обвід ЛКМ · Без ШІ',
+    frontlineTag2: 'DeepStateMap · Сіра зона',
+    frontlineOpenBtn: 'Відкрити фронт',
+    headerTitleFrontline: 'Режим Фронт',
+    frontlineBlueLabel: 'Україна',
+    frontlineGreyLabel: 'Сіра зона',
+    frontlineRedLabel: 'РФ',
+    frontlinePlayAsLabel: 'Сторона',
+    frontlineSpeedLabel: 'Швидкість',
+    frontlineCapturedLabel: 'Зайнято',
+    frontlineResetBtn: 'Скинути фронт',
+    frontlineDrawBtn: 'Малювати',
+    frontlinePanBtn: 'Мапа',
+    frontlineLegendHint: 'ЛКМ від фронту — захоплення · ПКМ — рухати мапу',
+    frontlineGreyWidthLabel: 'Сіра зона',
+    frontlineCaptureTimeLabel: 'Час захоплення',
+    frontlineGameDayLabel: 'День',
     loadingStageTiles: 'Провантаження супутникових тайлів і рельєфу...',
     loadingStageModels: 'Підготовка 3D-моделей ракет, ППО й авіації...',
     loadingStageSystems: 'Калібрування радарів, ПУ та зон тривоги...',
@@ -1401,6 +1511,31 @@ const UI_TEXT: Record<AppLang, UiText> = {
     hudTreeTooltip: 'Новорічна ялинка та подарунки',
     hudPopperTooltip: 'Запустити святкову хлопавку',
     hudWinterTag: 'Зимовий штаб',
+    newShahedsSectionTitle: 'Нові моделі БПЛА',
+    perLaunchCostTag: 'Оплата за пуск',
+    bothSidesTag: 'ЗСУ і РФ · Вільно',
+    gerberaCatalogName: 'Гербера',
+    gerberaCatalogHint: 'Вибір оснащення: з БЧ або без БЧ («пінопласт»)',
+    gerberaModalTitle: 'Налаштування БПЛА «Гербера»',
+    gerberaModalSub: 'Оберіть варіант спорядження перед розміщенням пускової установки',
+    gerberaOptWarheadTitle: 'З бойовою частиною (БЧ)',
+    gerberaOptWarheadDesc: 'Бойова частина (-24 HP), дальність до 600 км · вибухає при влучанні',
+    gerberaOptFoamTitle: 'Без БЧ («пінопласт»)',
+    gerberaOptFoamDesc: 'Полегшена хибна ціль (0 HP), дальність до 600 км · виснажує ППО, не вибухає',
+    gerbera2CatalogName: 'Гербера-2',
+    gerbera2CatalogHint: 'Вибір оснащення: з БЧ або без БЧ',
+    gerbera2ModalTitle: 'Налаштування БПЛА «Гербера-2»',
+    gerbera2ModalSub: 'Оберіть варіант спорядження для модернізованої «Гербери-2»',
+    gerbera2OptWarheadTitle: 'З бойовою частиною (БЧ)',
+    gerbera2OptWarheadDesc: 'Посилена БЧ (-32 HP), дальність до 1000 км · вибухає при влучанні',
+    gerbera2OptFoamTitle: 'Без БЧ (хибна ціль)',
+    gerbera2OptFoamDesc: 'Полегшений варіант без БЧ (0 HP), дальність до 1200 км · відволікає та виснажує ППО',
+    pvoFireControlTitle: 'Управління вогнем ППО',
+    pvoFireAllowedBtn: 'Вогонь дозволено',
+    pvoFireHoldBtn: 'Не стріляти',
+    pvoReloadBtn: (cost) => (cost && cost > 0 ? `Перезарядити ППО ($${cost})` : 'Перезарядити ППО'),
+    pvoRadarOkBadge: 'РЛС активна',
+    pvoRadarNoLinkBadge: 'Немає звʼязку з РЛС',
   },
   en: {
     appName: 'Air Defense HQ',
@@ -1767,9 +1902,9 @@ const UI_TEXT: Record<AppLang, UiText> = {
     lastSeenPrefix: 'Last seen',
     firingFlashTag: 'FIRING DETECTED',
     metersShort: 'm',
-    altHighLabel: 'High',
-    altLowLabel: 'Low',
-    altUltraLowLabel: 'Very low',
+    altHighLabel: '1200 m',
+    altLowLabel: '180 m',
+    altUltraLowLabel: '45 m',
     etaShortLabel: 'ETA',
     joystickBtn: 'Joystick',
     exitTrackBtn: 'Close',
@@ -1834,6 +1969,26 @@ const UI_TEXT: Record<AppLang, UiText> = {
     loadingBootSub: 'Initializing command center & visual assets...',
     loadingMapSandboxTitle: 'Loading Tactical Map · Sandbox',
     loadingMapAiTitle: 'Loading Tactical Map · Vs AI',
+    loadingMapFrontlineTitle: 'Loading Tactical Map · Frontline',
+    frontlineTitle: 'Frontline',
+    frontlineDesc: 'DeepStateMap-style tactical frontline: draw offensive contours with LMB from your active front and watch territory advance in smooth waves.',
+    frontlineTag1: 'LMB Draw · Manual Only',
+    frontlineTag2: 'DeepStateMap · Grey Zone',
+    frontlineOpenBtn: 'Launch Frontline',
+    headerTitleFrontline: 'Frontline Mode',
+    frontlineBlueLabel: 'Ukraine',
+    frontlineGreyLabel: 'Grey Zone',
+    frontlineRedLabel: 'Russia',
+    frontlinePlayAsLabel: 'Faction',
+    frontlineSpeedLabel: 'Speed',
+    frontlineCapturedLabel: 'Net Area',
+    frontlineResetBtn: 'Reset Front',
+    frontlineDrawBtn: 'Draw',
+    frontlinePanBtn: 'Pan Map',
+    frontlineLegendHint: 'LMB from front — capture · RMB — pan map',
+    frontlineGreyWidthLabel: 'Grey Zone',
+    frontlineCaptureTimeLabel: 'Capture Time',
+    frontlineGameDayLabel: 'Day',
     loadingStageTiles: 'Streaming satellite terrain tiles...',
     loadingStageModels: 'Warming 3D missile, ADS & aircraft models...',
     loadingStageSystems: 'Calibrating radars & air-raid zones...',
@@ -1842,6 +1997,31 @@ const UI_TEXT: Record<AppLang, UiText> = {
     hudTreeTooltip: 'Holiday tree & gifts',
     hudPopperTooltip: 'Fire holiday confetti popper',
     hudWinterTag: 'Winter HQ',
+    newShahedsSectionTitle: 'New UAV Models',
+    perLaunchCostTag: 'Pay per launch',
+    bothSidesTag: 'UA & RU · Free',
+    gerberaCatalogName: 'Gerbera',
+    gerberaCatalogHint: 'Configure payload: Warhead or No Warhead (Foam)',
+    gerberaModalTitle: 'Configure Gerbera UAV',
+    gerberaModalSub: 'Select payload configuration before deploying launcher',
+    gerberaOptWarheadTitle: 'With Warhead',
+    gerberaOptWarheadDesc: 'Explosive warhead (-24 HP), 600 km range · detonates on impact',
+    gerberaOptFoamTitle: 'No Warhead (Foam)',
+    gerberaOptFoamDesc: 'Lightweight foam decoy (0 HP), 600 km range · drains ADS ammo, no blast',
+    gerbera2CatalogName: 'Gerbera-2',
+    gerbera2CatalogHint: 'Configure payload: With or Without Warhead',
+    gerbera2ModalTitle: 'Configure Gerbera-2 UAV',
+    gerbera2ModalSub: 'Select payload option for upgraded Gerbera-2 airframe',
+    gerbera2OptWarheadTitle: 'With Warhead',
+    gerbera2OptWarheadDesc: 'Upgraded warhead (-32 HP), 1000 km range · detonates on impact',
+    gerbera2OptFoamTitle: 'No Warhead (Decoy)',
+    gerbera2OptFoamDesc: 'Unarmed decoy configuration (0 HP), 1200 km range · draws ADS interceptors',
+    pvoFireControlTitle: 'ADS Fire Control',
+    pvoFireAllowedBtn: 'Weapons Free',
+    pvoFireHoldBtn: 'Hold Fire',
+    pvoReloadBtn: (cost) => (cost && cost > 0 ? `Reload ADS ($${cost})` : 'Reload ADS'),
+    pvoRadarOkBadge: 'Radar Link OK',
+    pvoRadarNoLinkBadge: 'No Radar Link',
   },
 };
 
@@ -1859,6 +2039,30 @@ const MUNITION_TRANSLATIONS: Partial<
   'shahed-238': {
     uk: { name: 'Шахед-238', shortName: 'Шахед-238', category: 'Реактивний БПЛА' },
     en: { name: 'Shahed-238', shortName: 'Shahed-238', category: 'Jet UAV' },
+  },
+  'gerbera-warhead': {
+    uk: { name: 'Гербера (з БЧ)', shortName: 'Гербера (БЧ)', category: 'Компактний ударний БПЛА' },
+    en: { name: 'Gerbera (Warhead)', shortName: 'Gerbera (WH)', category: 'Compact Strike UAV' },
+  },
+  'gerbera-foam': {
+    uk: { name: 'Гербера (без БЧ)', shortName: 'Гербера (без БЧ)', category: 'Хибна ціль (пінопласт)' },
+    en: { name: 'Gerbera (No WH)', shortName: 'Gerbera (Foam)', category: 'Foam Decoy UAV' },
+  },
+  'gerbera-2': {
+    uk: { name: 'Гербера-2 (з БЧ)', shortName: 'Гербера-2 (БЧ)', category: 'Модернізований ударний БПЛА' },
+    en: { name: 'Gerbera-2 (Warhead)', shortName: 'Gerbera-2 (WH)', category: 'Upgraded Strike UAV' },
+  },
+  'gerbera-2-foam': {
+    uk: { name: 'Гербера-2 (без БЧ)', shortName: 'Гербера-2 (без БЧ)', category: 'Модернізована хибна ціль' },
+    en: { name: 'Gerbera-2 (No WH)', shortName: 'Gerbera-2 (Decoy)', category: 'Upgraded Decoy UAV' },
+  },
+  'harpy-a1': {
+    uk: { name: 'Гарпія-А1', shortName: 'Гарпія-А1', category: 'Ударний БПЛА' },
+    en: { name: 'Harpy-A1', shortName: 'Harpy-A1', category: 'Long-Range Strike UAV' },
+  },
+  parodya: {
+    uk: { name: 'Пародія', shortName: 'Пародія', category: 'БПЛА-приманка (РЛС)' },
+    en: { name: 'Parodya', shortName: 'Parodya', category: 'Radar Decoy UAV' },
   },
   'geran-5': {
     uk: { name: 'Герань-5', shortName: 'Герань-5', category: 'Реактивний БПЛА' },

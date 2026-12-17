@@ -3,7 +3,7 @@ import { getUiText, type AppLang } from '../utils/i18n';
 
 interface TacticalLoadingOverlayProps {
   variant: 'boot' | 'map';
-  mode?: 'sandbox' | 'ai';
+  mode?: 'sandbox' | 'ai' | 'frontline';
   lang: AppLang;
   progress: number;
   visible: boolean;
@@ -24,7 +24,9 @@ export function TacticalLoadingOverlay({
       ? t.appName
       : mode === 'ai'
         ? t.loadingMapAiTitle
-        : t.loadingMapSandboxTitle;
+        : mode === 'frontline'
+          ? t.loadingMapFrontlineTitle
+          : t.loadingMapSandboxTitle;
 
   const stageLabel =
     clampedPct >= 96
